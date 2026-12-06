@@ -511,3 +511,13 @@ test("a different outside-the-change finding is not swallowed by a shared marker
     "different words are a new finding and must be reported",
   );
 });
+
+test("a diff that ends with a newline does not invent a line past the file", () => {
+  // `text.split("\n")` leaves a trailing "" for a diff ending in a newline, and counting it as context offered one line
+  // past the end of every file — measured on a 12-line file, which offered line 13. A finding then clamps onto it and
+  // GitHub answers 422, losing the whole review.
+  const tiny = ["diff --git a/x.ts b/x.ts", "--- a/x.ts", "+++ b/x.ts", "@@ -1,2 +1,3 @@", " const a = 1;", "+const b = 2;", " const c = 3;", ""].join("\n");
+  const f = parseDiff(tiny).get("x.ts");
+  assert.deepEqual(f.added.map((l) => l.line), [2]);
+  assert.deepEqual(f.context.map((l) => l.line), [1, 3], "three lines in the file, three in the map");
+});

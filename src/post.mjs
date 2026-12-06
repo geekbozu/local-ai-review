@@ -78,7 +78,7 @@ async function main() {
   // The floor comes from the commit, not from the working tree: the agent holds `write`/`edit`, and a floor it can
   // raise is a review that can silence itself. The review step resolves it against the base ref and freezes it.
   const floor = frozen ? frozen.floor : (loadConfigFromRef(base, ws) || loadConfig())?.severityFloor || "low";
-  const { posted, dropped } = buildReview({
+  const { posted, unplaced, dropped } = buildReview({
     findings: loadFindings(findingsFile),
     diff,
     floor,
@@ -128,7 +128,7 @@ async function main() {
   const fresh = posted.filter((p) => !existing.has(p.marker));
   const skipped = posted.length - fresh.length;
 
-  const body = summarise({ posted: fresh, dropped, uncovered: missing, turns: coverage.turns });
+  const body = summarise({ posted: fresh, unplaced, dropped, uncovered: missing, turns: coverage.turns });
   const comments = fresh.map(({ path, line, side, body: text }) => ({ path, line, side, body: text }));
 
   if (comments.length || body) {
@@ -141,6 +141,7 @@ async function main() {
   const report = {
     posted: fresh.length,
     alreadyPresent: skipped,
+    outside: unplaced.length,
     dropped: dropped.length,
     uncovered: missing,
     turns: coverage.turns,

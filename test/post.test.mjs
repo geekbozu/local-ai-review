@@ -91,15 +91,52 @@ const findings = [
   { path: "src/services/nope.ts", quote: "x", severity: "low", body: "file not in diff" },
 ];
 
-test("posts what can be anchored and drops the rest with a reason", () => {
-  const { posted, dropped } = buildReview({ findings, diff: DIFF });
+test("a finding anchored by line posts at that line", () => {
+  const { posted, unplaced } = buildReview({
+    findings: [{ path: "src/services/scores.ts", line: 25, severity: "high", confidence: 9, body: "not awaited" }],
+    diff: DIFF,
+  });
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].line, 25);
+  assert.equal(posted[0].clamped, false);
+  assert.equal(unplaced.length, 0);
+});
+
+test("a line outside every hunk clamps to the nearest line in the diff instead of being lost", () => {
+  // 5 is a base-branch line the diff never shows. GitHub cannot take it, and dropping the finding would throw away a
+  // correct review, so it moves to the nearest line that exists and says it moved.
+  const { posted } = buildReview({
+    findings: [{ path: "src/services/scores.ts", line: 5, severity: "critical", confidence: 9, body: "wrong place" }],
+    diff: DIFF,
+  });
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].line, 20);
+  assert.equal(posted[0].clamped, true);
+});
+
+test("a path the diff never touches is reported outside the change, not posted and not dropped", () => {
+  const { posted, unplaced, dropped } = buildReview({
+    findings: [{ path: "README.md", line: 3, severity: "low", confidence: 9, body: "README now contradicts the code" }],
+    diff: DIFF,
+  });
+  assert.equal(posted.length, 0);
+  assert.equal(dropped.length, 0);
+  assert.equal(unplaced.length, 1);
+  assert.equal(unplaced[0].path, "README.md");
+});
+
+test("posts what can be anchored and reports the rest as outside the diff", () => {
+  const { posted, unplaced, dropped } = buildReview({ findings, diff: DIFF });
   assert.equal(posted.length, 2);
   assert.deepEqual(
     posted.map((p) => p.line),
     [20, 25],
   );
-  assert.equal(dropped.length, 3);
-  assert.ok(dropped.every((d) => typeof d.reason === "string" && d.reason.length > 0));
+  // A finding the diff cannot carry is not dropped: the summary can name any file in the repository, and only the inline
+  // channel is limited to the diff.
+  assert.equal(unplaced.length, 3);
+  assert.equal(dropped.length, 0);
+  assert.ok(unplaced.every((d) => typeof d.reason === "string" && d.reason.length > 0));
   assert.match(posted[0].body, /^\*\*critical\*\* /);
   assert.match(posted[0].body, /<!-- ai-review:[0-9a-f]{16} -->$/);
 });
@@ -148,24 +185,25 @@ test("markers in existing comments are read back so a re-run can skip them", () 
   assert.equal(existingMarkers([{ body: "unrelated comment" }]).size, 0);
 });
 
-test("the same defect reworded is the same finding, and a re-rating is not", () => {
+test("identity is the content: identical text is one comment, different text is two", () => {
   const original = buildReview({ findings: [findings[0]], diff: DIFF }).posted[0];
+
+  // Same words, same place: one comment. This is the whole point of the marker — a push must not re-post it.
+  const identical = buildReview({ findings: [{ ...findings[0] }], diff: DIFF }).posted[0];
+  assert.equal(original.marker, identical.marker);
+
+  // A different body is different content, so it is a different comment. Trusting the reviewer means letting it say
+  // something new, even about the same line — the cost is a possible re-post after a push, and the cost of the other
+  // choice is silently swallowing a second defect.
   const reworded = buildReview({
     findings: [{ ...findings[0], body: "The same defect, in different words." }],
     diff: DIFF,
   }).posted[0];
-  assert.equal(original.marker, reworded.marker);
+  assert.notEqual(original.marker, reworded.marker);
 
   // A re-rating can take a finding across the floor, so it is a different finding: it has to post.
   const rerated = buildReview({ findings: [{ ...findings[0], severity: "medium" }], diff: DIFF }).posted[0];
   assert.notEqual(original.marker, rerated.marker);
-
-  // Indentation is how it was indented, not which defect it is: the anchor tolerates it, so identity has to.
-  const reindented = buildReview({
-    findings: [{ ...findings[0], quote: `    ${findings[0].quote}` }],
-    diff: DIFF,
-  }).posted[0];
-  assert.equal(original.marker, reindented.marker);
 });
 
 test("a body cannot mention, beacon or run long", () => {
@@ -188,15 +226,15 @@ test("a body cannot mention, beacon or run long", () => {
   assert.match(body, /<!-- ai-review:[0-9a-f]{16} -->$/, "the marker survives the sanitiser");
 });
 
-test("the summary names uncovered files and counts dropped findings", () => {
-  const { posted, dropped } = buildReview({ findings, diff: DIFF });
-  const text = summarise({ posted, dropped, uncovered: ["src/services/scores.test.ts"], turns: 12 });
+test("the summary names uncovered files, outside findings and dropped ones", () => {
+  const { posted, unplaced, dropped } = buildReview({ findings, diff: DIFF });
+  const text = summarise({ posted, unplaced, dropped, uncovered: ["src/services/scores.test.ts"], turns: 12 });
   assert.match(text, /AI review: 2 inline comments/);
   assert.match(text, /Not reviewed:.*scores\.test\.ts/);
-  assert.match(text, /3 findings not posted/);
+  // Outside the diff is a channel, not a rejection: the file is named so a reader can open it.
+  assert.match(text, /Outside the change\*\* \(3\)/);
+  assert.match(text, /src\/services\/scores\.ts/);
   assert.match(text, /12 turns/);
-  // Severity is the model's own, and it is not stable across runs: a low has to be legible without the artifact.
-  assert.match(text, /- \*\*low\*\* cannot anchor to a line in the diff — `src\/services\/scores\.ts`\n  ambiguous/);
 });
 
 test("a CRLF diff parses the same as an LF one", () => {
@@ -299,3 +337,27 @@ test("a finding below the confidence floor is folded, not posted", () => {
   assert.ok(dropped.some((d) => d.confidence === 4), "the folded entry keeps the number, so the reader can see why");
 });
 
+
+test("two defects on one line are two comments; the same words twice are one", () => {
+  // A hunk can hold more than one defect, so place alone cannot decide identity. Content can: two findings that say
+  // different things are two comments, and the same finding filed twice is one.
+  const two = buildReview({
+    findings: [
+      { name: "unawaited-query", path: "src/services/scores.ts", line: 25, severity: "high", confidence: 9, body: "the builder is not awaited" },
+      { name: "unchecked-error", path: "src/services/scores.ts", line: 25, severity: "high", confidence: 9, body: "the error is discarded" },
+    ],
+    diff: DIFF,
+  });
+  assert.equal(two.posted.length, 2);
+  assert.equal(two.dropped.length, 0);
+
+  const same = buildReview({
+    findings: [
+      { name: "a", path: "src/services/scores.ts", line: 25, severity: "high", confidence: 9, body: "the builder is not awaited" },
+      { name: "b", path: "src/services/scores.ts", line: 25, severity: "high", confidence: 9, body: "the  builder is not awaited " },
+    ],
+    diff: DIFF,
+  });
+  assert.equal(same.posted.length, 1, "whitespace and a different name are not different content");
+  assert.ok(same.dropped.some((d) => d.reason.includes("duplicate")));
+});

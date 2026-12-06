@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../src/review.mjs";
@@ -98,6 +98,42 @@ test("a whole review runs against a stand-in client", async () => {
   assert.ok(existsSync(join(repo, "transcript.md")), "a transcript was rendered");
 });
 
+// Measured: `finish_review` was registered by the extension and left out of the client's `--tools` list, and pi treats an
+// unnamed custom tool as absent. A real run then spent 26 turns discovering that the tool it was told to call did not
+// exist, and the sweep built on it measured nothing. The two lists are checked against each other here.
+test("every tool the findings extension registers is offered to the client", () => {
+  const root = join(import.meta.dirname, "..");
+  const extension = readFileSync(join(root, "src", "extensions", "report-finding.js"), "utf8");
+  const registered = [...extension.matchAll(/name: "([a-z_]+)",\s*\n\s*label:/g)].map((m) => m[1]);
+  assert.ok(registered.length >= 3, `expected the finding tools, parsed ${JSON.stringify(registered)}`);
+
+  const workflow = readFileSync(join(root, "src", "review.mjs"), "utf8");
+  const offered = workflow.match(/"--tools",\s*"([^"]+)"/)[1].split(",");
+  for (const name of registered) assert.ok(offered.includes(name), `${name} is registered but not offered to the client`);
+
+  // The other direction, which is the same defect with the opposite sign: a name left in --tools after its tool was
+  // deleted is a promise to the client that nothing can keep.
+  const builtin = new Set(["read", "bash", "edit", "write", "grep", "find", "ls", "codemode"]);
+  for (const name of offered) {
+    if (builtin.has(name)) continue;
+    assert.ok(registered.includes(name), `${name} is offered to the client but no extension registers it`);
+  }
+});
+
+// The same class of failure one level down: every file in src/extensions/ is copied into the agent's directory, but the
+// `-e` list is hand-written and an extension that is copied and not named is loaded by nothing. New behaviour added as a
+// file would then be absent from every run with no error anywhere.
+test("every extension file is loaded by the client", () => {
+  const root = join(import.meta.dirname, "..");
+  const files = readdirSync(join(root, "src", "extensions")).filter((f) => f.endsWith(".js"));
+  assert.ok(files.length, "expected the extension directory to hold files");
+
+  const workflow = readFileSync(join(root, "src", "review.mjs"), "utf8");
+  for (const file of files) {
+    assert.ok(workflow.includes(`join(extDir, "${file}")`), `src/extensions/${file} is copied but never registered with -e`);
+  }
+});
+
 // Measured on gemma: five runs answered with token soup, made no tool call and filed nothing, and passed as a clean
 // review because stopReason was "stop" and nothing errored.
 test("a model that reads nothing and reports nothing fails the run", async () => {
@@ -110,7 +146,23 @@ test("a model that reads nothing and reports nothing fails the run", async () =>
           clientArgv: [process.execPath, join(import.meta.dirname, "fixtures", "fake-pi.mjs"), "silent"],
         }),
       ),
-    /read nothing and reported nothing/,
+    /the review stalled/,
+  );
+});
+
+// The other half of the same measurement: a client that read the change and then ended its turn, which must stop being
+// counted as a clean review now that finish_review exists.
+test("a model that reads and stops without finishing stalls the run", async () => {
+  const repo = tempRepo();
+  await assert.rejects(
+    () =>
+      withRepo(repo, () =>
+        run({
+          sandbox: false,
+          clientArgv: [process.execPath, join(import.meta.dirname, "fixtures", "fake-pi.mjs"), "read-then-stop"],
+        }),
+      ),
+    /no finding and no finish_review/,
   );
 });
 

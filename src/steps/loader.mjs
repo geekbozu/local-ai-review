@@ -25,8 +25,6 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const failure = (message, environmental) => Object.assign(new Error(message), { environmental });
 
 // "The box is not serving this model" as opposed to "the box answered and said no". The first is a skip; the second is
-// a misconfiguration and belongs in a red build.
-// "The box is not serving this model" as opposed to "the box answered and said no". The first is a skip; the second is
 // a misconfiguration and belongs in a red build. A timeout is the first: an endpoint that accepts a connection and then
 // says nothing is down, not wrong.
 const notReady = (status, text) => /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|EAI_AGAIN|fetch failed|socket hang up|aborted|timed out|timeout|5\d\d|shutting down|not loaded|loading|out of memory/i.test(`${status} ${text}`);

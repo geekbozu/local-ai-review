@@ -143,3 +143,35 @@ test("the review container is built for the host it runs on", async () => {
   }).join(" ");
   assert.ok(mapped.includes("-v /srv/ai-review/runs/x/work:/work"), "sibling mounts use the host path");
 });
+
+test("a repository in another org gets its own installation token", async () => {
+  // Two orgs are two installations. A single cached token read one org's repos and 404s on the other's.
+  const { github } = await import("../src/service/github.mjs");
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const dir = mkdtempSync(join(tmpdir(), "gh-"));
+  const keyFile = join(dir, "app.pem");
+  writeFileSync(keyFile, privateKey.export({ type: "pkcs8", format: "pem" }));
+
+  const minted = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith("/repos/org-one/repo/installation")) return new Response(JSON.stringify({ id: 11 }), { status: 200 });
+    if (u.endsWith("/repos/org-two/repo/installation")) return new Response(JSON.stringify({ id: 22 }), { status: 200 });
+    const m = /app\/installations\/(\d+)\/access_tokens/.exec(u);
+    if (m) {
+      minted.push(m[1]);
+      return new Response(JSON.stringify({ token: `tok-${m[1]}`, expires_at: new Date(Date.now() + 3600_000).toISOString() }), { status: 200 });
+    }
+    return new Response("{}", { status: 404 });
+  };
+  try {
+    const gh = github({ appId: 1, keyFile });
+    assert.equal(await gh.tokenFor("org-one/repo"), "tok-11");
+    assert.equal(await gh.tokenFor("org-two/repo"), "tok-22", "the second org mints its own");
+    assert.equal(await gh.tokenFor("org-one/repo"), "tok-11", "and each is reused");
+    assert.deepEqual(minted, ["11", "22"], "one mint per installation, not one per call");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

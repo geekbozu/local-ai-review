@@ -23,7 +23,9 @@ export function appJwt(appId, privateKey, now = Date.now()) {
 
 export function github({ appId, keyFile, log = console.error }) {
   const key = readFileSync(keyFile);
-  let cached = null; // { token, expiresAt, installation }
+  // One token per installation: a repo in another org belongs to another installation, and that installation's token is
+  // the only one that can read it. A single cached token worked on one account and 404s across two.
+  const tokens = new Map(); // installation id -> { token, expiresAt }
 
   const call = async (path, { method = "GET", token, body, headers = {} } = {}) => {
     const res = await fetch(path.startsWith("http") ? path : `${API}${path}`, {
@@ -46,18 +48,20 @@ export function github({ appId, keyFile, log = console.error }) {
     return JSON.parse(res.body).id;
   };
 
-  // Cached until a minute before it dies. A 401 mid-run means the cache lied or the clock did; either way it stops.
+  // Cached per installation until a minute before it dies. A 401 mid-run means the cache lied or the clock did; either way
+  // it stops rather than looping.
   const tokenFor = async (repo) => {
-    if (cached && cached.expiresAt - 60_000 > Date.now() && cached.repos.has(repo)) return cached.token;
     const installation = await installationOf(repo);
+    const held = tokens.get(installation);
+    if (held && held.expiresAt - 60_000 > Date.now()) return held.token;
     const res = await call(`/app/installations/${installation}/access_tokens`, {
       method: "POST",
       token: appJwt(appId, key),
     });
-    if (!res.ok) throw new Error(`GitHub answered ${res.status} minting a token: ${res.body.slice(0, 160)}`);
+    if (!res.ok) throw new Error(`GitHub answered ${res.status} minting a token for installation ${installation}: ${res.body.slice(0, 160)}`);
     const { token, expires_at } = JSON.parse(res.body);
-    cached = { token, expiresAt: Date.parse(expires_at), repos: (cached?.repos || new Set()).add(repo) };
-    log(`[github] minted an installation token for ${repo}, valid until ${expires_at}`);
+    tokens.set(installation, { token, expiresAt: Date.parse(expires_at) });
+    log(`[github] minted a token for installation ${installation} (${repo}), valid until ${expires_at}`);
     return token;
   };
 

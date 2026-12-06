@@ -1,0 +1,112 @@
+// One review, in its own container.
+//
+// Stage, run, clean — in that order, and the clean happens whatever else did. The checkout is a git worktree of a bare
+// mirror so a PR costs a fetch rather than a clone; the container is created for this review and destroyed with it, so
+// there is nothing to prune afterwards except the folder it used.
+//
+// The host decides the boundary: a machine with bubblewrap runs `sandbox: bwrap` inside a plain container; a machine
+// with gVisor passes `--runtime=runsc` and `AI_REVIEW_BOUNDARY=container`, and the review stops running bwrap. Both are
+// one config value in the PR's repository, and the run records which one it got.
+
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const git = (args, opts = {}) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
+
+// The mirror is fetched, never checked out: repo content is untrusted, and a hook or a filter would run outside the
+// container. Hooks off and no submodules is the whole hardening this needs.
+const GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "protocol.ext=never", "-c", "protocol.file=never"];
+
+export function worker({ settings, tokenFor, log = console.error, runContainer = execFileSync }) {
+  const { workdir, image, runtime } = settings;
+
+  const mirrorFor = async (repo, token) => {
+    const dir = join(workdir, "mirrors", repo.replace("/", "__") + ".git");
+    const url = `https://x-access-token:${token}@github.com/${repo}.git`;
+    if (!existsSync(dir)) {
+      mkdirSync(dir, { recursive: true });
+      git(["init", "-q", "--bare", dir]);
+      git(["-C", dir, ...GIT_SAFE, "remote", "add", "origin", url]);
+    } else {
+      git(["-C", dir, ...GIT_SAFE, "remote", "set-url", "origin", url]);
+    }
+    return dir;
+  };
+
+  const stage = async ({ repo, pr, sha, base = "main" }) => {
+    const token = await tokenFor(repo);
+    const mirror = await mirrorFor(repo, token);
+    git(["-C", mirror, ...GIT_SAFE, "fetch", "-q", "--prune", "origin", `+refs/heads/${base}:refs/heads/${base}`, `+refs/pull/${pr}/head:refs/pull/${pr}/head`]);
+    // The review diffs `<baseRef>...HEAD`, so the base has to be reachable as a remote-tracking ref from inside the
+    // worktree, which is how the action finds it on a runner.
+    const head = git(["-C", mirror, "rev-parse", `refs/pull/${pr}/head`]).trim();
+    git(["-C", mirror, "update-ref", `refs/remotes/origin/${base}`, `refs/heads/${base}`]);
+
+    const root = join(workdir, "runs", `${repo.replace("/", "__")}-${pr}-${head.slice(0, 8)}`);
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(join(root, "io"), { recursive: true });
+    git(["--git-dir", mirror, "worktree", "add", "--force", "--detach", join(root, "work"), head]);
+    return { root, work: join(root, "work"), io: join(root, "io"), base: `origin/${base}`, head };
+  };
+
+  return {
+    async review(item, { base = "main" } = {}) {
+      const staged = await stage({ ...item, base });
+      const token = await tokenFor(item.repo);
+      // The policy the poster must not read from the working tree is frozen by review.mjs against the base ref; these
+      // two paths are where it writes them.
+      mkdirSync(join(staged.io, "frozen"), { recursive: true });
+
+      const env = [
+        `AI_REVIEW_BASE_URL=${settings.baseUrl || process.env.AI_REVIEW_BASE_URL || ""}`,
+        `AI_REVIEW_API_KEY=${process.env.AI_REVIEW_API_KEY || ""}`,
+        `GITHUB_TOKEN=${token}`,
+        `GITHUB_REPOSITORY=${item.repo}`,
+        `PR_NUMBER=${item.pr}`,
+        `BASE_REF=${staged.base}`,
+        "GITHUB_WORKSPACE=/work",
+        "RUNNER_TEMP=/io",
+        "FINDINGS_FILE=/io/findings.jsonl",
+        "EVENTS_FILE=/io/events.jsonl",
+        "NOTES_FILE=/io/notes.txt",
+        "PROMPT_FILE=/io/prompt.txt",
+        "TRANSCRIPT_FILE=/io/transcript.md",
+        "FROZEN_DIR=/io/frozen",
+        "PI_CODING_AGENT_DIR=/io/pi-cache",
+        ...(runtime === "runsc" ? ["AI_REVIEW_BOUNDARY=container"] : []),
+      ];
+
+      const argv = [
+        "run", "--rm",
+        "--label", "ai-review-worker",
+        // bubblewrap inside a container needs these; with gVisor they are unnecessary, and harmless to leave out.
+        ...(runtime === "runsc" ? ["--runtime", "runsc"] : ["--cap-add", "SYS_ADMIN", "--cap-add", "SYS_PTRACE", "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"]),
+        "-v", `${staged.work}:/work`,
+        "-v", `${staged.io}:/io`,
+        "-v", `${process.env.AI_REVIEW_SOURCE || "/app"}:/action:ro`,
+        "-w", "/work",
+        ...env.flatMap((e) => ["-e", e]),
+        image,
+        "sh", "-c", "mkdir -p /io && node /action/src/review.mjs && node /action/src/post.mjs",
+      ];
+
+      try {
+        const out = runContainer("docker", argv, { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+        writeFileSync(join(staged.io, "container.log"), String(out || ""));
+        return { ok: true, root: staged.root, sha: staged.head };
+      } catch (err) {
+        const log = String(err.stdout || "") + String(err.stderr || "");
+        writeFileSync(join(staged.io, "container.log"), log);
+        const skip = /AI review skipped, outside the action's control: (.*)/.exec(log)?.[1]?.slice(0, 300) || null;
+        return { ok: false, root: staged.root, sha: staged.head, skip, failure: String(err.message || err).slice(0, 400) };
+      } finally {
+        // The worktree is registered in the mirror; leaving it there makes the next fetch complain.
+        try {
+          git(["--git-dir", join(workdir, "mirrors", item.repo.replace("/", "__") + ".git"), "worktree", "prune"]);
+        } catch {}
+        rmSync(staged.root, { recursive: true, force: true });
+      }
+    },
+  };
+}

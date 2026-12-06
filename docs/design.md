@@ -10,8 +10,9 @@ that holds the credential.**
 
 | Finding | Consequence |
 |---|---|
-| The model copies a line well and counts line numbers badly | Findings are anchored by quoted text, never by a number the model supplies |
-| A review comment attaches only to lines in the diff | A quote that cannot be placed is dropped, not guessed at |
+| Asked to quote, a model anchors the enclosing function; asked for a line, it names the defect line | Findings carry `line` and an optional `to`, not quoted text (Qwen3.6: `labels.ts:9`→`6`, `stock.ts:9`→`10`) |
+| A comment can only attach to a line the diff contains | A line outside every hunk is clamped to the nearest one and reported as clamped |
+| A finding on an untouched file has no line to attach to | It is reported in the review summary, not dropped: 0 of 16 runs could deliver a README defect any other way |
 | Thinking level counts toward the output ceiling | The ceiling is set in both places it can be set; a model that thinks without room returns nothing |
 | Decode speed depends on what is generated (67 tok/s counting, ~24 prose on the same model) | Plan on the slow number; wall time is what a review costs |
 | A prompt cache survives an append-only transcript but not a mid-conversation *system* message | Governance messages are sent as user messages |
@@ -22,6 +23,9 @@ that holds the credential.**
 | A 201k-token context made each turn take five minutes and then time out | Result caps per tool; `contextBudget` for deployments that need it |
 | Low temperature makes a model re-emit its highest-probability continuation | Samplers are the deployment's, and a looping model needs repetition controls (DRY, frequency penalty) rather than a colder temperature |
 | One run reported the same concern 33 times, and another eight times on one file | Findings are a list the agent can see and edit; markers dedupe across runs |
+| Of 51 scored runs with zero findings, 15 had made one to eleven tool calls and read as clean; 36 had made none | A review ends by calling `finish_review`; the harness records **reported / clean / stalled** and only stalled fails |
+| A run that hit `server is shutting down` was scored as a model that found nothing | A run with no assistant message is `skipped`, excluded from the table |
+| Two sweeps against different endpoints killed each other: one global lock, one global container prune | Lock and container label are per endpoint |
 
 ## Decisions
 
@@ -29,8 +33,8 @@ that holds the credential.**
 |---|---|---|
 | D1 | An **agent over the whole pull request** with tools, not a prompt per file | A pipeline cannot follow a lead, and following a lead is the value |
 | D2 | Findings arrive through a **tool during the run** | Structured by construction, and it lands while the agent still has context to correct itself |
-| D3 | A **list the agent can edit**: report, list, update, withdraw | The agent is the only thing that knows two entries are one defect. A report-only tool made every restatement permanent |
-| D4 | **Quoted text → diff line**, and ambiguity is dropped rather than guessed | This is the whole guarantee that comments land on lines that exist |
+| D3 | `report_finding` **creates or replaces by name**; `list_findings` reads the list | Five tools were four too many: across nine runs `update_finding` and `withdraw_finding` were never called, and naming is how a model revises without a second tool |
+| D4 | **Line + optional range**, clamped into the diff when it falls outside | A comment can only land on a line the diff contains, and a number taken from a tool beats text that has to be matched |
 | D5 | **Confidence 0–10 with bands**, and a floor the poster enforces | Severity alone was unstable: one unchanged defect came back high, medium and low. A number with a rubric can be compared to a threshold |
 | D6 | One review, `COMMENT`, with all its comments; re-runs skip what a marker says is already posted | One call for N threads, and `COMMENT` cannot approve or block |
 | D7 | Advisory (`continue-on-error`), in **its own workflow** | A model's opinion must not stop a merge, and CI's `cancel-in-progress` would kill a long review with the run |
@@ -44,6 +48,9 @@ that holds the credential.**
 | D15 | Output is **posted through a sanitiser**: no raw HTML, images, mentions or forged markers, and caps on length | Markdown is not inert, and a dropped finding is still model output |
 | D16 | **Defaults describe a reviewer; deployments describe hardware** | A hardware-tuned default silently shortens every other deployment |
 | D17 | A rule change in the diff is **acknowledged, not filed**: one line on what the rule now requires, no severity; a finding only when it contradicts another rule, grants an exemption the repository forbids, cannot fire, or contradicts its own frontmatter. The acknowledgement goes to the run log (clipped at 400 characters) and the transcript — nowhere else; the findings pipeline has no severity-free channel | Rules are restored from the base ref (D12), so the diff is the only place the reviewer sees the change that governs every future review — but a clean rule-only PR must not manufacture a defect to justify having read it |
+| D18 | A review **ends by calling `finish_review`**; the harness names the outcome `reported`, `clean` or `stalled` | A zero without a reason is read as a clean pass, so a delivery failure and a capability result were the same row |
+| D19 | Findings the diff cannot carry are reported in the **review summary** | GitHub carries an inline comment only on a line in the diff; the summary is the only channel that can name any file |
+| D20 | One lock and one container label **per endpoint** | Two endpoints are independent hardware; a global lock serialised them and a global prune killed the other sweep |
 
 Model measurements and the sampler rows that came from them: [`model-testing.md`](model-testing.md).
 
@@ -72,13 +79,17 @@ src/lib/prompt.mjs        prompt assembly — the facts and the policy
 src/lib/rules.mjs         rule files, restored from the base ref
 src/lib/diff.mjs          diff → per-file line maps; quote → line
 src/lib/coverage.mjs      tool stream → which files were opened
+src/lib/outcome.mjs       event stream + findings → reported / clean / stalled
 src/lib/triage.mjs        risk hints: which changed files deserve attention first
 src/lib/trace.mjs         event stream → the run's trace, written as it arrives
 src/lib/transcript.mjs    event stream → a readable transcript
 src/lib/url.mjs           endpoint normalisation (the /v1 that is always missing)
 src/render-transcript.mjs the always-run step that renders a checkable transcript
-src/extensions/           report/list/update/withdraw findings, the budget, per-tool result caps
+src/extensions/           report/list/update/withdraw findings, finish, the budget, per-tool result caps
 tools/proxy.mjs           dev only: logs what the client puts on the wire
+tools/eval.mjs            the sweep: fixture, settings matrix, container run, one row per run
+tools/report.mjs          a sweep as JSON: planted defects + everything filed
+tools/tokrate.mjs         the server's own prefill and decode rates, and what they cost
 tools/leak-audit.mjs      dev only: what a public copy would leak
 ```
 
@@ -109,6 +120,9 @@ bypass: `npm run eval -- --repo ../YourRepo --settings tools/eval/samplers.json 
 | A finished review exits | **Proven** — an `http` server once held the event loop open, leaving completed reviews to be cancelled |
 | Quoted anchoring, CRLF and multi-line quotes | **Proven in tests**, and on every posted comment |
 | Finding tools dedupe | **Proven** — 15 reports became 7 findings; 33 report/withdraw cycles became 2/1 |
+| Line anchoring and clamping | **Proven in tests** — a line posts where it points, a base-branch line clamps to the nearest line in the diff |
+| A finding outside the diff is delivered | **Proven in tests and in the review body** — filed as `Outside the change` with path and body |
+| A stall is not a clean review | **Proven in tests** — reading and stopping fails the run; a clean finish passes it |
 | Confidence gates posting | **Proven in tests**; live distribution not yet characterised |
 | The wrap-up is enforced | **Proven** — the nudge alone was ignored for sixty more turns |
 | The coverage gate names changed files the agent never opened | **Proven** — in tests, and in every run summary |

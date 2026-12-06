@@ -185,23 +185,30 @@ test("markers in existing comments are read back so a re-run can skip them", () 
   assert.equal(existingMarkers([{ body: "unrelated comment" }]).size, 0);
 });
 
-test("identity is the content: identical text is one comment, different text is two", () => {
+test("a re-run does not re-post a reworded finding, and one run still posts two defects on one line", () => {
   const original = buildReview({ findings: [findings[0]], diff: DIFF }).posted[0];
 
-  // Same words, same place: one comment. This is the whole point of the marker — a push must not re-post it.
-  const identical = buildReview({ findings: [{ ...findings[0] }], diff: DIFF }).posted[0];
-  assert.equal(original.marker, identical.marker);
+  // The marker is the place, so a push that re-runs the review with different words does not post a second comment.
+  const reworded = buildReview({ findings: [{ ...findings[0], body: "The same defect, in different words." }], diff: DIFF }).posted[0];
+  assert.equal(original.marker, reworded.marker, "a reworded finding is the same comment across runs");
 
-  // A different body is different content, so it is a different comment. Trusting the reviewer means letting it say
-  // something new, even about the same line — the cost is a possible re-post after a push, and the cost of the other
-  // choice is silently swallowing a second defect.
-  const reworded = buildReview({
-    findings: [{ ...findings[0], body: "The same defect, in different words." }],
+  // Two different defects at one place are two comments inside one run — the body is what separates them there.
+  const pair = buildReview({
+    findings: [
+      { ...findings[0], body: "the builder is not awaited" },
+      { ...findings[0], body: "the error is discarded" },
+    ],
     diff: DIFF,
-  }).posted[0];
-  assert.notEqual(original.marker, reworded.marker);
+  });
+  assert.equal(pair.posted.length, 2, "two defects on one line both post");
+  assert.equal(pair.posted[0].marker, pair.posted[1].marker, "and share the place marker a re-run reads back");
 
-  // A re-rating can take a finding across the floor, so it is a different finding: it has to post.
+  // The same finding filed twice in one run is one comment.
+  const twice = buildReview({ findings: [findings[0], { ...findings[0] }], diff: DIFF });
+  assert.equal(twice.posted.length, 1);
+  assert.ok(twice.dropped.some((d) => d.reason.includes("duplicate")));
+
+  // A re-rating crosses the floor, so it has to be its own comment.
   const rerated = buildReview({ findings: [{ ...findings[0], severity: "medium" }], diff: DIFF }).posted[0];
   assert.notEqual(original.marker, rerated.marker);
 });
@@ -312,18 +319,79 @@ test("a marker from someone else's comment does not count", () => {
 
 // findings.jsonl is a writable bind, so the agent can append a line the tool schema would never allow: an invalid
 // severity drops the finding, and the dropped list printed severity and path raw until this was found.
-test("a hand-written finding cannot smuggle markdown through the dropped line", () => {
+test("a hand-written finding is sanitised on the outside-the-change channel too", () => {
   const hostile = {
     path: "x](<u> @team ![a](https://evil.example/b) " + "A".repeat(50000),
-    quote: "q",
-    severity: "nonsense @team ![b](https://evil.example/c)",
+    line: 3,
+    severity: "low",
     body: "b",
   };
-  const { dropped } = buildReview({ findings: [hostile], diff: DIFF });
-  const text = summarise({ posted: [], dropped, uncovered: [], turns: 1 });
-  assert.ok(!/(?<!\\)@team/.test(text), "no mention survives, in the head line either");
+  // The path is not in the diff, so this routes to unplaced rather than dropped — a distinction that matters, because
+  // the test above used to claim it covered `dropped` while actually exercising the summary channel.
+  const { dropped, unplaced } = buildReview({ findings: [hostile], diff: DIFF });
+  assert.equal(dropped.length, 0);
+  assert.equal(unplaced.length, 1);
+  const text = summarise({ posted: [], unplaced, dropped, uncovered: [], turns: 1 });
+  assert.ok(!/(?<!\\)@team/.test(text), "no mention survives");
   assert.ok(!text.includes("evil.example"), "no image survives");
-  assert.ok(text.length < 2000, "and the head line is capped, so it cannot fail the POST");
+  assert.ok(text.length < 2000, "and the line is capped, so it cannot fail the POST");
+});
+
+test("a line that is not a positive integer never reaches the poster", () => {
+  // The findings file is a writable bind, so `line` can arrive from anything, not only the tool. `Number("")`,
+  // `Number(true)` and `Number(null)` are all finite and would clamp to the first line of the first hunk.
+  // A value that is present but unusable still has a location field, so it is reported as outside the change. A value
+  // that is not a number at all leaves the finding with no location, which is a missing field.
+  for (const line of ["", true, null, 0, -4, 1.5]) {
+    const { posted, unplaced, dropped } = buildReview({
+      findings: [{ path: "src/services/scores.ts", line, severity: "high", confidence: 9, body: "junk line" }],
+      diff: DIFF,
+    });
+    assert.equal(posted.length, 0, `line=${JSON.stringify(line)} must not post`);
+    assert.equal(unplaced.length, 1, `line=${JSON.stringify(line)} is unplaced`);
+  }
+});
+
+test("a range becomes one multi-line comment when both ends are in the diff", () => {
+  const { posted } = buildReview({
+    findings: [{ path: "src/services/scores.ts", line: 25, to: 27, severity: "high", confidence: 9, body: "spans three lines" }],
+    diff: DIFF,
+  });
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].line, 27);
+  assert.equal(posted[0].start_line, 25);
+  assert.equal(posted[0].start_side, "RIGHT");
+});
+
+test("a range whose end is far outside the diff clamps into the file rather than spanning nothing", () => {
+  const { posted } = buildReview({
+    findings: [{ path: "src/services/scores.ts", line: 25, to: 900, severity: "high", confidence: 9, body: "end is far away" }],
+    diff: DIFF,
+  });
+  assert.equal(posted.length, 1);
+  // The end clamps to the last postable line, so the comment still spans a real range instead of being dropped.
+  assert.ok(posted[0].start_line <= posted[0].line);
+});
+
+// Context lines are only postable within three lines of an added one: GitHub computes its hunks at -U3 whatever the
+// review asked git for, and a comment outside them fails the whole review POST with a 422.
+test("a line only visible in the wide context is not treated as postable", () => {
+  const { posted, unplaced } = buildReview({
+    findings: [{ path: "src/services/scores.ts", line: 2, severity: "high", confidence: 9, body: "deep in the context" }],
+    diff: DIFF,
+  });
+  assert.equal(posted.length, 1, "it still lands somewhere in the diff");
+  assert.ok(posted[0].clamped, "and says that it moved");
+  assert.equal(unplaced.length, 0);
+});
+
+test("the reporting block files by name and line, and does not ask for a quote", async () => {
+  const { buildPrompt } = await import("../src/lib/prompt.mjs");
+  const prompt = buildPrompt({ touched: ["a.ts"], baseRef: "origin/main", severityFloor: "medium" });
+  const block = prompt.slice(prompt.indexOf("## Reporting"), prompt.indexOf("## When you are finished"));
+  assert.ok(block.includes("name:"), "the name is asked for");
+  assert.ok(block.includes("line:"), "the line is asked for");
+  assert.ok(!block.includes("quote:"), "a quote is not");
 });
 
 // A finding the agent was not confident in used to arrive indistinguishable from one it was sure of.

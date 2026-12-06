@@ -5,7 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { parseDiff, resolveLine, resolveQuote, normalise } from "./diff.mjs";
+import { parseDiff, resolveLine, resolveRange, resolveQuote, normalise } from "./diff.mjs";
 import { matchesAny } from "./config.mjs";
 
 export function loadFindings(file) {
@@ -33,18 +33,17 @@ export function loadFindings(file) {
 // quoted `"npm:pi-background"` and a run that quoted it with its four leading spaces were two comments on one line.
 // The body is deliberately not in the key: the same defect in different words is the same defect. Severity is,
 // because a re-rating across the floor is a finding that just became visible and should post. Two distinct defects on
-// one line still post separately, since their quotes differ.
-// Dedupe on content, because content is the only thing that can truly be deduped.
+// Two identities, because they answer two questions.
 //
-// Path, line, severity and the body: two findings that say the same thing in the same place at the same severity are one
-// comment however they were named, and two findings that say different things are two comments even when they land on the
-// same line — a hunk can hold more than one defect, and so can a line. The name is not part of this: it is how the model
-// edits its own list during a run, not an identity a reader can see.
-const marker = (f, line) =>
+// `marker` is what a re-run reads back, so it has to be stable across runs: path, line and severity. It used to hash the
+// body, which meant the same defect re-posted whenever the model reworded it — and the model rewords constantly.
+// `content` is what decides whether two filings inside ONE run are the same finding: the body is part of it, so two
+// different defects on one line both post, while the same finding filed twice does not.
+const place = (f, line) =>
+  createHash("sha256").update(`${normalise(f.path)}\u0000${line}\u0000${normalise(f.severity)}`).digest("hex").slice(0, 16);
+const content = (f, line) =>
   createHash("sha256")
-    .update(
-      `${normalise(f.path)}\u0000${line}\u0000${normalise(f.severity)}\u0000${normalise(String(f.body ?? "").replace(/\s+/g, " ").trim())}`,
-    )
+    .update(`${normalise(f.path)}\u0000${line}\u0000${normalise(f.severity)}\u0000${normalise(String(f.body ?? "").replace(/\s+/g, " ").trim())}`)
     .digest("hex")
     .slice(0, 16);
 
@@ -65,7 +64,6 @@ const inline = (value, limit) =>
 
 export const sanitise = (body) =>
   String(body)
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     // Images, inline and reference-style. A reference-style image needs its definition line too, or the `![x][r]` is
     // inert text and the beacon is the definition — so both go.
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
@@ -124,10 +122,14 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
       continue;
     }
 
-    // A finding carries a line. The quote is still accepted for rows written before the schema changed, and it resolves
-    // exactly as it always did — but a model is no longer asked to reproduce text, only to name the place.
-    const hit = Number.isFinite(Number(f.line)) ? resolveLine(files, f.path, f.line) : resolveQuote(files, f.path, f.quote);
-    if (!hit) {
+    // A finding carries a line. The quote is still accepted for findings written before the schema changed, and it
+    // resolves exactly as it always did — but a model is no longer asked to reproduce text, only to name the place.
+    // The gate is an integer: `Number("")`, `Number(true)` and `Number(null)` are all finite, and the findings file is a
+    // writable bind inside the sandbox, so a hand-written line could otherwise anchor itself at the top of the first hunk.
+    const named = typeof f.line === "number" && Number.isInteger(f.line) && f.line >= 1;
+    const end = typeof f.to === "number" && Number.isInteger(f.to) && f.to >= 1 ? f.to : undefined;
+    const hit = named ? resolveRange(files, f.path, f.line, end) : { start: resolveQuote(files, f.path, f.quote) };
+    if (!hit || !hit.start) {
       // A finding the diff cannot anchor is not a finding to throw away. GitHub will not carry an inline comment to a
       // file this pull request never touched — not with a line, and not with subject_type file, which also has to be in
       // the diff — so the summary is the only channel that can name anything in the repository. Measured reason this
@@ -136,28 +138,34 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
       unplaced.push({
         reason: "cannot be placed in the diff",
         path: f.path,
-        line: Number.isFinite(Number(f.line)) ? Number(f.line) : undefined,
+        line: named ? Number(f.line) : undefined,
         quote: f.quote,
         severity: f.severity,
         body: f.body,
+        // Carried into the summary so a later run can tell which outside findings it has already reported. Without it the
+        // same paragraph is repeated in every review body.
+        marker: place(f, named ? Number(f.line) : 0),
       });
       continue;
     }
 
-    const id = marker(f, hit.line);
-    if (seen.has(id)) {
+    const id = place(f, hit.start.line);
+    if (seen.has(content(f, hit.start.line))) {
       dropped.push({ reason: "duplicate within this review", path: f.path, quote: f.quote, severity: f.severity, body: f.body });
       continue;
     }
-    seen.add(id);
+    seen.add(content(f, hit.start.line));
 
     posted.push({
       path: normalise(f.path),
-      line: hit.line,
+      line: hit.end ? hit.end.line : hit.start.line,
+      // Multi-line when the range resolved inside one hunk; GitHub rejects a start outside the diff's hunks, and
+      // resolveRange already refuses to span them.
+      ...(hit.end ? { start_line: hit.start.line, start_side: "RIGHT" } : {}),
       side: "RIGHT",
       severity: f.severity,
       marker: id,
-      clamped: Boolean(hit.clamped),
+      clamped: Boolean(hit.start.clamped || hit.end?.clamped),
       body: `**${f.severity}** — ${sanitise(f.body)}\n\n<!-- ai-review:${id} -->`,
     });
   }
@@ -184,8 +192,13 @@ export function existingMarkers(comments, { login = null } = {}) {
   return ids;
 }
 
-export function summarise({ posted, unplaced = [], dropped, uncovered: missing = [], turns }) {
+export function summarise({ posted, unplaced = [], dropped, uncovered: missing = [], turns, clamped = 0 }) {
   const lines = [`AI review: ${posted.length} inline comment${posted.length === 1 ? "" : "s"}.`];
+  // A clamped comment is not on the line the model named. It is posted anyway, and the reader is told how many moved,
+  // because a comment that silently drifts is worse than one that says it drifted.
+  if (clamped) {
+    lines.push(`${clamped} of them ${clamped === 1 ? "is" : "are"} on the nearest line in the diff, not the line named.`);
+  }
   // Findings the diff cannot carry, named by path. The model is expected to exercise judgement about what belongs to a
   // pull request at all, so a defect it decided was caused by this change has to be readable even when GitHub will not
   // let a comment land on the line.
@@ -198,7 +211,9 @@ export function summarise({ posted, unplaced = [], dropped, uncovered: missing =
         const sev = u.severity ? `**${inline(u.severity, 40)}** ` : "";
         const where = u.path ? `\`${inline(u.path, 200)}\` ` : "";
         const quote = u.quote ? `\`${inline(String(u.quote).split("\n")[0], 120)}\`` : "";
-        return `- ${sev}${where}${quote}\n  ${sanitise(u.body || "").slice(0, 400)}`;
+        // The marker lets the next run tell "already reported" from "new", so this paragraph is not repeated every push.
+        const marker = u.marker ? ` <!-- ai-review:${u.marker} -->` : "";
+        return `- ${sev}${where}${quote}\n  ${sanitise(u.body || "").slice(0, 400)}${marker}`;
       }),
       unplaced.length > 15 ? `- …and ${unplaced.length - 15} more, in this run's notes` : "",
     );

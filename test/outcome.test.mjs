@@ -51,7 +51,7 @@ test("truncation is counted on a run that still delivered, without changing the 
 });
 
 test("a call written as prose is counted, and does not deliver anything", () => {
-  const events = [call("read"), said('report_finding(path="a.ts", quote="x", severity="high", body="y")')];
+  const events = [call("read"), said('report_finding(path="a.ts", line=4, severity="high", body="y")')];
   const result = reviewOutcome(events, 0);
   assert.equal(result.outcome, "stalled");
   assert.equal(result.prose, 1);

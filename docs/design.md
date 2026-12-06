@@ -85,7 +85,7 @@ src/lib/trace.mjs         event stream → the run's trace, written as it arrive
 src/lib/transcript.mjs    event stream → a readable transcript
 src/lib/url.mjs           endpoint normalisation (the /v1 that is always missing)
 src/render-transcript.mjs the always-run step that renders a checkable transcript
-src/extensions/           report/list/update/withdraw findings, finish, the budget, per-tool result caps
+src/extensions/           report/list findings, finish, the budget, per-tool result caps
 tools/proxy.mjs           dev only: logs what the client puts on the wire
 tools/eval.mjs            the sweep: fixture, settings matrix, container run, one row per run
 tools/report.mjs          a sweep as JSON: planted defects + everything filed

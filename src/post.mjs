@@ -124,12 +124,28 @@ async function main() {
     seenComments.push(...batch);
     if (batch.length < 100) break;
   }
-  const existing = existingMarkers(seenComments, { login: me });
+  // Review bodies are where outside-the-change findings live, so their markers have to be read back as well or the same
+  // paragraph is posted on every run. One page is enough: the paragraph repeats, it does not accumulate.
+  const priorReviews = await api(`/repos/${repo}/pulls/${pr}/reviews?per_page=100`)
+    .then((r) => (Array.isArray(r) ? r : []))
+    .catch(() => []);
+  const existing = existingMarkers(
+    [...seenComments, ...priorReviews.filter((r) => !me || r.user?.login === me).map((r) => ({ body: r.body, user: r.user }))],
+    { login: me },
+  );
+  const outside = unplaced.filter((u) => !existing.has(u.marker));
   const fresh = posted.filter((p) => !existing.has(p.marker));
   const skipped = posted.length - fresh.length;
 
-  const body = summarise({ posted: fresh, unplaced, dropped, uncovered: missing, turns: coverage.turns });
-  const comments = fresh.map(({ path, line, side, body: text }) => ({ path, line, side, body: text }));
+  const clamped = fresh.filter((p) => p.clamped).length;
+  const body = summarise({ posted: fresh, unplaced: outside, dropped, uncovered: missing, turns: coverage.turns, clamped });
+  const comments = fresh.map(({ path, line, start_line, start_side, side, body: text }) => ({
+    path,
+    line,
+    side,
+    ...(start_line ? { start_line, start_side } : {}),
+    body: text,
+  }));
 
   if (comments.length || body) {
     await api(`/repos/${repo}/pulls/${pr}/reviews`, {
@@ -141,11 +157,19 @@ async function main() {
   const report = {
     posted: fresh.length,
     alreadyPresent: skipped,
-    outside: unplaced.length,
+    outside: outside.length,
+    outsideAlreadyReported: unplaced.length - outside.length,
+    clamped,
     dropped: dropped.length,
     uncovered: missing,
     turns: coverage.turns,
   };
+  if (process.env.AI_REVIEW_NOTES && outside.length) {
+    appendFileSync(
+      process.env.AI_REVIEW_NOTES,
+      outside.map((u) => `[outside] ${u.severity || "?"} ${u.path || "?"}:${u.line ?? "?"}\n  ${u.body || ""}\n`).join(""),
+    );
+  }
   console.log(JSON.stringify(report));
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${body}\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n`);

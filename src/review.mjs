@@ -309,7 +309,20 @@ export async function run(options = {}) {
   if (lastText) console.error(`[review] agent said: ${lastText.slice(0, 400)}`);
   const findings = (() => {
     try {
-      return readFileSync(findingsFile, "utf8").split("\n").filter(Boolean).length;
+      // Only findings that carry the fields a comment needs. The findings file is a writable bind, so its line count is
+      // not evidence: a hand-written or half-written line used to satisfy "reported" and let a stalled run read clean.
+      const usable = readFileSync(findingsFile, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          try {
+            return JSON.parse(line);
+          } catch {
+            return null;
+          }
+        })
+        .filter((f) => f && f.path && f.severity && f.body && (Number.isInteger(Number(f.line)) || f.quote));
+      return usable.length;
     } catch {
       return 0;
     }

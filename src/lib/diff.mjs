@@ -62,15 +62,29 @@ export function parseDiff(text) {
 // line endings are ignored on both sides, because neither survives a round trip through a model reliably.
 // Full match first, then leading-whitespace-insensitive — each only when it lands on exactly one line, because
 // two candidates is the same failure as none and is dropped rather than guessed.
-// A line the model names, resolved against the diff. GitHub carries an inline comment only on a line the diff contains,
-// so a number outside every hunk has to become the nearest line that does exist rather than a refusal: a comment two
-// lines off is a comment, and the alternative is losing the finding. `clamped` says it moved, which the caller reports
-// and nobody hides.
-export function resolveLine(files, path, line) {
+// A line the model names, resolved against the diff.
+//
+// GitHub carries an inline comment only on a line it considers part of the pull request's diff, which is computed with
+// three lines of context — not the ten this review asks `git diff` for. A line that only exists in the wider context is
+// rejected by the API with a 422 that fails the whole review, so the candidates here are the lines GitHub accepts:
+// added lines, and context lines within `context` of one.
+//
+// A number outside those has to become the nearest line that does exist rather than a refusal: a comment two lines off
+// is a comment, and the alternative is losing the finding. `clamped` says it moved, and the report counts it.
+export function resolveLine(files, path, line, { context = 3 } = {}) {
   const file = files.get(normalise(path));
   const wanted = Number(line);
   if (!file || !Number.isFinite(wanted)) return null;
-  const candidates = [...file.added.map((l) => ({ ...l, side: "added" })), ...file.context.map((l) => ({ ...l, side: "context" }))];
+
+  const added = file.added.map((l) => ({ ...l, side: "added" }));
+  const postable = new Set(added.map((l) => l.line));
+  for (const a of added) {
+    for (let d = 1; d <= context; d += 1) {
+      postable.add(a.line - d);
+      postable.add(a.line + d);
+    }
+  }
+  const candidates = [...added, ...file.context.filter((l) => postable.has(l.line)).map((l) => ({ ...l, side: "context" }))];
   if (!candidates.length) return null;
 
   const exact = candidates.find((c) => c.line === wanted);
@@ -84,6 +98,16 @@ export function resolveLine(files, path, line) {
     }
   }
   return best ? { ...best.candidate, clamped: true } : null;
+}
+
+// The last line of a range, resolved the same way. Returns null when the end is not in the same hunk as the start, which
+// is the only case a multi-line comment cannot express.
+export function resolveRange(files, path, from, to, options = {}) {
+  const start = resolveLine(files, path, from, options);
+  if (!start || to === undefined) return start ? { start } : null;
+  const end = resolveLine(files, path, to, options);
+  if (!end || !start || end.line <= start.line) return { start };
+  return { start, end };
 }
 
 export function resolveQuote(files, path, quote) {

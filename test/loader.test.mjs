@@ -179,3 +179,12 @@ test("an endpoint that accepts a connection and then says nothing is a dead box,
     server.close(r);
   });
 });
+
+// review.mjs calls loader() with neither knob; sleep(undefined) is a 1 ms timer, which once turned the poll into a
+// 240-iteration burst that always failed. The interval default lives in the adapter, and the live proof is a smoke run
+// against the device (out/smoke-loader*.jsonl) rather than a unit test.
+test("constructing a loader without internal knobs is valid", () => {
+  const backend = loader({ kind: "tiiny", baseUrl: "http://box:8080/v1" });
+  assert.equal(backend.describe(), "tiiny http://box:8080");
+  assert.equal(typeof backend.ensure, "function");
+});

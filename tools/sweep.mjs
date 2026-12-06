@@ -11,7 +11,7 @@
 // Requires AI_REVIEW_BASE_URL and AI_REVIEW_API_KEY in the environment, and Docker.
 
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -152,8 +152,9 @@ for (const combo of combos) {
 
     const started = Date.now();
     let failure = null;
+    let containerLog = "";
     try {
-      execFileSync("docker", [
+      const run = spawnSync("docker", [
         "run", "--rm",
         "--label", "ai-review-eval",
         "--label", `ai-review-endpoint=${endpoint}`,
@@ -179,10 +180,18 @@ for (const combo of combos) {
         image,
         "sh", "-c", "mkdir -p /io && node /action/src/review.mjs",
       ], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+      containerLog = String(out || "");
     } catch (err) {
       // A failed run is a row, not the end of the sweep: the reason is the most useful thing a sweep can print.
+      containerLog = String(err.stdout || "") + String(err.stderr || "");
       failure = String(err.stderr || err.stdout || err.message).trim().split(String.fromCharCode(10)).slice(-4).join(" | ");
     }
+
+    // A skip exits 0, so nothing in the row explains it. The container log is the only record of why.
+    try {
+      writeFileSync(join(io, "container.log"), containerLog);
+    } catch {}
+    const skipReason = /AI review skipped, outside the action.s control: (.*)/.exec(containerLog)?.[1]?.slice(0, 300);
 
     // The evidence the row is scored from lived in tmpdir and a reboot ate it: 290 of 311 rows became unscoreable.
     const evidence = join(dirname(out), "evidence", String(started), `${(combo.name || "unnamed").replace(/[^\w.]+/g, "-")}-r${run}`);
@@ -216,6 +225,8 @@ for (const combo of combos) {
       combo: combo.name || "unnamed",
       run,
       ...(failure ? { error: failure.slice(0, 400) } : {}),
+      // A skipped run has no error; its reason is the point.
+      ...(skipReason ? { skipReason } : {}),
       ...metrics(join(io, "events.jsonl"), join(io, "findings.jsonl"), Math.round((Date.now() - started) / 1000)),
     };
     rows.push(row);

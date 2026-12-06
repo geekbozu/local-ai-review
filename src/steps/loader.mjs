@@ -30,7 +30,8 @@ const BUDGET_MS = 6 * 60 * 1000;
 // How long to wait for somebody else's generation to finish before giving up for this run.
 const BUSY_MS = 60 * 1000;
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A missing interval must not become a busy loop: sleep(undefined) is setTimeout(undefined) === 1 ms.
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, Number.isFinite(Number(ms)) ? Number(ms) : 3000));
 
 const failure = (message, environmental) => Object.assign(new Error(message), { environmental });
 
@@ -62,7 +63,7 @@ const json = (text) => {
 
 // llama-swap swaps on demand and lists its whole catalogue at `/v1/models`, so listing proves nothing; its own
 // `ensure` is a request that survives a swap. Unchanged by the gateway rules above: there is no second port to avoid.
-const llamaSwap = ({ baseUrl, key, requestMs, retryMs }) => ({
+const llamaSwap = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000 }) => ({
   name: "llama-swap",
   describe: () => `llama-swap ${baseUrl}`,
   async ensure(model) {
@@ -86,7 +87,7 @@ const llamaSwap = ({ baseUrl, key, requestMs, retryMs }) => ({
   },
 });
 
-const tiiny = ({ baseUrl, key, requestMs, retryMs, budgetMs = BUDGET_MS, busyMs = BUSY_MS }) => {
+const tiiny = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budgetMs = BUDGET_MS, busyMs = BUSY_MS }) => {
   // The management API is the gateway: `/api/v1/...` for management, `/v1/...` for inference, same origin and same key.
   const origin = new URL(baseUrl).origin;
   const headers = { ...(key ? { authorization: `Bearer ${key}` } : {}) };

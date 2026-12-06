@@ -1,8 +1,8 @@
 // One review, in its own container.
 //
-// Stage, run, clean — in that order, and the clean happens whatever else did. The checkout is a git worktree of a bare
-// mirror so a PR costs a fetch rather than a clone; the container is created for this review and destroyed with it, so
-// there is nothing to prune afterwards except the folder it used.
+// Stage, run, clean — in that order, and the clean happens whatever else did. The checkout is a local clone of a bare
+// mirror, so a PR costs a fetch and a shared-object checkout rather than a full clone of the repository; the container is
+// created for this review and destroyed with it, so there is nothing to prune afterwards except the folder it used.
 //
 // The host decides the boundary: a machine with bubblewrap runs `sandbox: bwrap` inside a plain container; a machine
 // with gVisor passes `--runtime=runsc` and `AI_REVIEW_BOUNDARY=container`, and the review stops running bwrap. Both are
@@ -39,6 +39,7 @@ export function reviewArgv({ settings, staged, item, token, source = process.env
     "TRANSCRIPT_FILE=/io/transcript.md",
     "FROZEN_DIR=/io/frozen",
     "PI_CODING_AGENT_DIR=/io/pi-cache",
+    ...(settings.model ? [`AI_REVIEW_MODEL=${settings.model}`] : []),
     ...(settings.runtime === "runsc" ? ["AI_REVIEW_BOUNDARY=container"] : []),
   ];
 
@@ -80,14 +81,18 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
     const mirror = await mirrorFor(repo, token);
     git(["-C", mirror, ...GIT_SAFE, "fetch", "-q", "--prune", "origin", `+refs/heads/${base}:refs/heads/${base}`, `+refs/pull/${pr}/head:refs/pull/${pr}/head`]);
     // The review diffs `<baseRef>...HEAD`, so the base has to be reachable as a remote-tracking ref from inside the
-    // worktree, which is how the action finds it on a runner.
+    // checkout, which is how the action finds it on a runner.
     const head = git(["-C", mirror, "rev-parse", `refs/pull/${pr}/head`]).trim();
     git(["-C", mirror, "update-ref", `refs/remotes/origin/${base}`, `refs/heads/${base}`]);
 
     const root = join(workdir, "runs", `${repo.replace("/", "__")}-${pr}-${head.slice(0, 8)}`);
     rmSync(root, { recursive: true, force: true });
     mkdirSync(join(root, "io"), { recursive: true });
-    git(["--git-dir", mirror, "worktree", "add", "--force", "--detach", join(root, "work"), head]);
+    // --local shares objects with the mirror instead of copying them, and the checkout carries its own .git, so the
+    // review container needs nothing but /work and /io.
+    git([...GIT_SAFE, "clone", "-q", "--local", "--no-checkout", mirror, join(root, "work")]);
+    git(["-C", join(root, "work"), ...GIT_SAFE, "checkout", "-q", "--detach", head]);
+
     return { root, work: join(root, "work"), io: join(root, "io"), base: `origin/${base}`, head };
   };
 
@@ -101,20 +106,25 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
 
       const argv = reviewArgv({ settings, staged, item, token });
 
+      const keep = (text) => {
+        try {
+          mkdirSync(join(workdir, "logs"), { recursive: true });
+          writeFileSync(join(workdir, "logs", `${item.repo.replace("/", "__")}-${item.pr}-${staged.head.slice(0, 8)}.log`), text);
+        } catch {}
+      };
+
       try {
         const out = runContainer("docker", argv, { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
         writeFileSync(join(staged.io, "container.log"), String(out || ""));
+        keep(String(out || ""));
         return { ok: true, root: staged.root, sha: staged.head };
       } catch (err) {
         const log = String(err.stdout || "") + String(err.stderr || "");
         writeFileSync(join(staged.io, "container.log"), log);
+        keep(log);
         const skip = /AI review skipped, outside the action's control: (.*)/.exec(log)?.[1]?.slice(0, 300) || null;
         return { ok: false, root: staged.root, sha: staged.head, skip, failure: String(err.message || err).slice(0, 400) };
       } finally {
-        // The worktree is registered in the mirror; leaving it there makes the next fetch complain.
-        try {
-          git(["--git-dir", join(workdir, "mirrors", item.repo.replace("/", "__") + ".git"), "worktree", "prune"]);
-        } catch {}
         rmSync(staged.root, { recursive: true, force: true });
       }
     },

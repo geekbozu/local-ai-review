@@ -21,7 +21,7 @@ export function appJwt(appId, privateKey, now = Date.now()) {
   return `${header}.${payload}.${signer.sign(privateKey, "base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
 }
 
-export function github({ appId, keyFile, log = console.error }) {
+export function github({ appId, keyFile, owners = [], log = console.error }) {
   const key = readFileSync(keyFile);
   // One token per installation: a repo in another org belongs to another installation, and that installation's token is
   // the only one that can read it. A single cached token worked on one account and 404s across two.
@@ -42,10 +42,20 @@ export function github({ appId, keyFile, log = console.error }) {
     return { status: res.status, ok: res.ok, headers: res.headers, body: res.ok || res.status !== 204 ? await res.text() : "" };
   };
 
+  // An App that can be installed anywhere will be installed somewhere by strangers. GitHub offers no allowlist for that,
+  // so the service keeps one: a repo whose installation belongs to an account that is not listed is refused before a
+  // token is ever minted for it. Empty owners means any installation is served.
   const installationOf = async (repo) => {
     const res = await call(`/repos/${repo}/installation`, { token: appJwt(appId, key) });
     if (!res.ok) throw new Error(`GitHub answered ${res.status} asking for the installation of ${repo}: ${res.body.slice(0, 160)}`);
-    return JSON.parse(res.body).id;
+    const installation = JSON.parse(res.body);
+    const account = installation.account?.login ?? "";
+    if (owners.length && !owners.includes(account)) {
+      throw new Error(
+        `${repo} belongs to ${account || "an unknown account"}, which is not in owners; refusing to review it`,
+      );
+    }
+    return installation.id;
   };
 
   // Cached per installation until a minute before it dies. A 401 mid-run means the cache lied or the clock did; either way

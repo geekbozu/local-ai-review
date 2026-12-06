@@ -175,3 +175,36 @@ test("a repository in another org gets its own installation token", async () => 
     globalThis.fetch = realFetch;
   }
 });
+
+test("an installation from an account that is not listed is refused before a token is minted", async () => {
+  const { github } = await import("../src/service/github.mjs");
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const dir = mkdtempSync(join(tmpdir(), "gh-owners-"));
+  const keyFile = join(dir, "app.pem");
+  writeFileSync(keyFile, privateKey.export({ type: "pkcs8", format: "pem" }));
+
+  let minted = 0;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.endsWith("/repos/stranger/repo/installation")) {
+      return new Response(JSON.stringify({ id: 99, account: { login: "stranger" } }), { status: 200 });
+    }
+    if (u.endsWith("/repos/me/repo/installation")) {
+      return new Response(JSON.stringify({ id: 11, account: { login: "me" } }), { status: 200 });
+    }
+    if (u.includes("/access_tokens")) {
+      minted += 1;
+      return new Response(JSON.stringify({ token: "t", expires_at: new Date(Date.now() + 3600_000).toISOString() }), { status: 200 });
+    }
+    return new Response("{}", { status: 404 });
+  };
+  try {
+    const gh = github({ appId: 1, keyFile, owners: ["me", "my-org"] });
+    assert.equal(await gh.tokenFor("me/repo"), "t");
+    await assert.rejects(() => gh.tokenFor("stranger/repo"), /not in owners; refusing to review it/);
+    assert.equal(minted, 1, "no token was minted for the stranger's installation");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

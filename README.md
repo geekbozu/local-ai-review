@@ -129,6 +129,7 @@ Then, on the App's page:
 {
   "repos": ["owner/name"],
   "app": { "id": 1234567, "keyFile": "/data/app.pem" },
+  "owners": ["your-login", "your-org"],
   "trust": { "sameRepo": true, "authors": [] },
   "image": "ai-review-eval:latest",
   "runtime": null,
@@ -136,6 +137,9 @@ Then, on the App's page:
 }
 ```
 
+- `owners` is the installations this service will serve. GitHub has no per-App install allowlist, so an App that can be
+  installed anywhere will be installed by strangers; with `owners` set, a repository outside it is refused before a token
+  is minted. Empty means any installation.
 - `trust.sameRepo` skips pull requests from forks; `trust.authors` limits reviews to named logins. Both empty reviews
   everything.
 - `runtime`: `"runsc"` puts each review in gVisor (which needs `AI_REVIEW_BOUNDARY=container`, set for you, and a

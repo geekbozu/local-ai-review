@@ -19,7 +19,7 @@ export async function main({ log = console.error, once = false } = {}) {
   mkdirSync(join(settings.workdir, "runs"), { recursive: true });
   mkdirSync(join(settings.workdir, "mirrors"), { recursive: true });
 
-  const gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, log });
+  const gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, log });
   const ledger = openLedger(join(settings.workdir, "ledger.json"));
   const run = worker({ settings, tokenFor: (repo) => gh.tokenFor(repo), log });
 

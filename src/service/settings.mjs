@@ -12,6 +12,9 @@ const DEFAULTS = {
   // Cards and boxes go quiet at their own pace; a PR older than this is dropped rather than reviewed late.
   maxAgeMinutes: 720,
   // The container the review runs in, and the runtime that holds it. "runsc" is gVisor; omit for the default runtime.
+  // The model this deployment reviews with. Passed as AI_REVIEW_MODEL, which is the action input a workflow would
+  // otherwise supply; a repository can still override it in .ai-review.json.
+  model: null,
   image: "ai-review:local",
   runtime: null, // null = Docker's default runtime (bwrap provides the boundary)
   workdir: "/data",
@@ -23,6 +26,9 @@ const DEFAULTS = {
   // has no useful loopback.
   admin: { port: null, token: null },
   app: { id: null, keyFile: "/data/app.pem" },
+  // Accounts whose installation this service will serve: your user and your orgs. Empty means any installation, which is
+  // what GitHub offers by default and what most deployments should narrow.
+  owners: [],
   trust: { sameRepo: true, authors: [] },
 };
 
@@ -54,6 +60,9 @@ function validate(s, file) {
   if (!Number.isInteger(s.pollSeconds) || s.pollSeconds < 10) throw new Error(`${file}: pollSeconds must be an integer of 10 or more`);
   if (!Number.isInteger(s.maxAgeMinutes) || s.maxAgeMinutes < 1) throw new Error(`${file}: maxAgeMinutes must be an integer of 1 or more`);
   if (!s.app.id) throw new Error(`${file}: app.id is required (the GitHub App's numeric id)`);
+  if (!Array.isArray(s.owners) || s.owners.some((o) => typeof o !== "string" || !o.trim())) {
+    throw new Error(`${file}: owners must be an array of account logins`);
+  }
   if (!Array.isArray(s.trust.authors) || s.trust.authors.some((a) => typeof a !== "string" || !a.trim())) {
     throw new Error(`${file}: trust.authors must be an array of logins`);
   }

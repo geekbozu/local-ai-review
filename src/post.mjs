@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { openedFiles, uncovered } from "./lib/coverage.mjs";
 import { parseDiff } from "./lib/diff.mjs";
 import { loadConfig, loadConfigFromRef } from "./lib/config.mjs";
-import { buildReview, existingMarkers, loadFindings, summarise } from "./lib/posting.mjs";
+import { buildReview, existingMarkers, loadFindings, wasReported, summarise } from "./lib/posting.mjs";
 
 
 async function api(path, init = {}) {
@@ -78,7 +78,7 @@ async function main() {
   // The floor comes from the commit, not from the working tree: the agent holds `write`/`edit`, and a floor it can
   // raise is a review that can silence itself. The review step resolves it against the base ref and freezes it.
   const floor = frozen ? frozen.floor : (loadConfigFromRef(base, ws) || loadConfig())?.severityFloor || "low";
-  const { posted, dropped } = buildReview({
+  const { posted, unplaced, dropped } = buildReview({
     findings: loadFindings(findingsFile),
     diff,
     floor,
@@ -124,12 +124,31 @@ async function main() {
     seenComments.push(...batch);
     if (batch.length < 100) break;
   }
-  const existing = existingMarkers(seenComments, { login: me });
-  const fresh = posted.filter((p) => !existing.has(p.marker));
+  // Review bodies are where outside-the-change findings live, so their markers have to be read back as well or the same
+  // paragraph is posted on every run. One page is enough: the paragraph repeats, it does not accumulate.
+  const priorReviews = await api(`/repos/${repo}/pulls/${pr}/reviews?per_page=100`)
+    .then((r) => (Array.isArray(r) ? r : []))
+    .catch(() => []);
+  const existing = existingMarkers(
+    [...seenComments, ...priorReviews.filter((r) => !me || r.user?.login === me).map((r) => ({ body: r.body, user: r.user }))],
+    { login: me },
+  );
+  const outside = unplaced.filter((u) => !wasReported(existing, u.marker, u.body));
+  // A marker that already exists is only a duplicate if the words agree — for the inline channel and the summary channel
+  // alike. The marker is a place, and a later run can find a different defect at the same one; suppressing that loses a
+  // real finding with no trace.
+  const fresh = posted.filter((p) => !wasReported(existing, p.marker, p.body));
   const skipped = posted.length - fresh.length;
 
-  const body = summarise({ posted: fresh, dropped, uncovered: missing, turns: coverage.turns });
-  const comments = fresh.map(({ path, line, side, body: text }) => ({ path, line, side, body: text }));
+  const clamped = fresh.filter((p) => p.clamped).length;
+  const body = summarise({ posted: fresh, unplaced: outside, dropped, uncovered: missing, turns: coverage.turns, clamped });
+  const comments = fresh.map(({ path, line, start_line, start_side, side, body: text }) => ({
+    path,
+    line,
+    side,
+    ...(start_line ? { start_line, start_side } : {}),
+    body: text,
+  }));
 
   if (comments.length || body) {
     await api(`/repos/${repo}/pulls/${pr}/reviews`, {
@@ -141,10 +160,19 @@ async function main() {
   const report = {
     posted: fresh.length,
     alreadyPresent: skipped,
+    outside: outside.length,
+    outsideAlreadyReported: unplaced.length - outside.length,
+    clamped,
     dropped: dropped.length,
     uncovered: missing,
     turns: coverage.turns,
   };
+  if (process.env.AI_REVIEW_NOTES && outside.length) {
+    appendFileSync(
+      process.env.AI_REVIEW_NOTES,
+      outside.map((u) => `[outside] ${u.severity || "?"} ${u.path || "?"}:${u.line ?? "?"}\n  ${u.body || ""}\n`).join(""),
+    );
+  }
   console.log(JSON.stringify(report));
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${body}\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n`);

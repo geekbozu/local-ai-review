@@ -12,7 +12,7 @@ separate step posts them, so the thing that comments never holds a credential th
 ```
 pull request → own workflow → checkout (fetch-depth: 0, no persisted credentials)
              → pi agent in bubblewrap, model calls via a loopback proxy
-             → findings as JSONL → quoted-text anchoring → one PR review, inline comments
+             → findings as JSONL → line anchoring → one PR review, inline comments
 ```
 
 ## What it needs

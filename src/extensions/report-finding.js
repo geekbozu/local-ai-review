@@ -1,13 +1,21 @@
-// The finding tools. Findings arrive as tool calls while the agent still has context to correct itself, which is the
-// reason this is a tool rather than a JSON block parsed out of the final message.
+// The finding tools.
 //
-// Three tools rather than one, because deduplication is the agent's own job: it is the only part of the system that
-// knows two entries are the same defect described twice. `report_finding` alone made every restatement permanent — one
-// measured run reported 29 findings, 13 of them variations of a concern it had already recorded. So it can look at what
-// it has (`list_findings`), fix a wording or a severity (`update_finding`), or take one back (`withdraw_finding`).
+// One tool files a finding, and the model names it. Filing the same name again replaces it — so "I worded that badly",
+// "that severity is wrong", and "on reflection the two entries are one defect" are all the same call, and there is no
+// second tool to learn, no id to carry between turns, and nothing to withdraw. `list_findings` is the only other one:
+// names are how a model remembers what it has already said.
+//
+// Measured reason for the collapse: the previous surface was five tools (report, list, update, withdraw, finish), and
+// across nine scored runs the model withdrew nothing and updated nothing while using list once. update_finding and
+// withdraw_finding existed to fix a 33-report/33-withdraw loop; the loop is gone because the files are a list the model
+// can see, not because a model was ever taught to withdraw.
+//
+// What deliberately did NOT survive: the hard cap of three findings per file per severity. It fired as an error at the
+// fourth and cost a turn to work around. Replacing a name is now the cheap way out of a restatement, so the count is
+// reported in the result text and never refused.
 //
 // The list is held in memory and the JSONL is rewritten on every change, so the poster still reads a file and never the
-// model's prose, and the file always reflects the agent's current opinion rather than its history.
+// model's prose, and the file always reflects the model's current opinion rather than its history.
 
 import { writeFileSync } from "node:fs";
 import { Type } from "typebox";
@@ -23,31 +31,55 @@ export default function (pi) {
   const out = process.env.AI_REVIEW_FINDINGS;
   if (!out) throw new Error("AI_REVIEW_FINDINGS is not set; the finding tools have nowhere to write");
 
-  let nextId = 1;
-  let items = [];
-  // Identity of a finding: the three things that make two reports the same defect. A withdrawn finding that is reported
-  // again unchanged is not a new finding, it is the model going round in a circle — measured: 33 reports and 33
-  // withdrawals of one medium finding on one file across 120 turns.
-  const withdrawn = new Set();
-  const identity = (f) => JSON.stringify([f.path, f.severity, f.quote]);
+  // Insertion order is the order the model filed them, so the list reads as the review's shape.
+  const items = new Map();
+  let finished = false;
 
-  // Rewrite rather than append: an edit must not leave the superseded version in the file for the poster to read.
-  const flush = () => writeFileSync(out, items.map((item) => JSON.stringify(item)).join("\n") + (items.length ? "\n" : ""));
+  // Rewrite rather than append: a replacement must not leave the superseded version in the file for the poster to read.
+  const flush = () =>
+    writeFileSync(out, [...items.values()].map((item) => JSON.stringify(item)).join("\n") + (items.size ? "\n" : ""));
 
-  const find = (id) => items.find((item) => item.id === id);
+  // Two entries are the same defect when they point at the same place at the same severity. Used only to point at the
+  // other name — never to refuse a filing, because a model that has to argue with an error spends turns on the harness.
+  const identity = (f) => JSON.stringify([f.path, f.line, f.severity]);
+
   const summary = (item) =>
-    `${item.id}  ${item.severity.padEnd(8)} ${String(item.confidence ?? "?").padStart(2)}  ${item.path} — ${oneLine(item.body, 80)}`;
+    `${item.name}  ${item.severity.padEnd(8)} ${String(item.confidence ?? "?").padStart(2)}  ${item.path} — ${oneLine(item.body, 80)}`;
+
+  const closed = () =>
+    finished
+      ? {
+          content: [{ type: "text", text: "the review is finished: finish_review was already called, so these are the findings that get posted" }],
+          isError: true,
+        }
+      : null;
 
   pi.registerTool({
     name: "report_finding",
     label: "Report finding",
     description:
-      "Record one review finding, anchored to a line of the change. Quote the line exactly as it appears in the file, " +
-      "character for character: the quote is how the comment is placed, so a paraphrase cannot be posted. Returns an " +
-      "id you can use with update_finding or withdraw_finding.",
+      "File one review finding, or replace one you filed earlier by using the same name. A name is yours to choose: a " +
+      "short label for the defect, like unescaped-label or missing-await. Filing a name that already exists overwrites " +
+      "that entry, so fix wording, severity or confidence by filing it again rather than filing a second copy. Give the " +
+      "line the defect is on, taken from a tool rather than counted by hand.",
     parameters: Type.Object({
+      name: Type.String({
+        description: "Short stable label for this defect, e.g. missing-await. Reusing a name replaces that finding.",
+      }),
       path: Type.String({ description: "File path exactly as it appears in the diff, e.g. src/services/events.ts" }),
-      quote: Type.String({ description: "The exact text of the line, copied from the file, no line number" }),
+      line: Type.Integer({
+        minimum: 1,
+        description:
+          "The 1-based line in that file as it is after the change, where the defect is. Get it from a tool — grep -n " +
+          "prints file:line:, and read shows the numbers — rather than counting: a wrong number puts the comment in the " +
+          "wrong place, and this is the only anchor there is.",
+      }),
+      to: Type.Optional(
+        Type.Integer({
+          minimum: 1,
+          description: "Last line, when the defect spans several lines. The comment attaches at `line`.",
+        }),
+      ),
       severity: SEVERITY,
       confidence: Type.Integer({
         minimum: 0,
@@ -57,82 +89,42 @@ export default function (pi) {
           "you and can name the input or path that triggers it. 7-8: very likely, resting on a reasonable assumption " +
           "about code you can see. 5-6: plausible but you could not confirm it. 3-4: a suspicion. 0-2: a guess. Only " +
           "findings at 7 or above are posted, so a low number is not a failure — it is the difference between a " +
-          "review and a rumour.",
+          "review and a rumour, and filing an existing name at a low confidence is how you take it back.",
       }),
       body: Type.String({ description: "One or two sentences: what is wrong and what it costs" }),
     }),
     async execute(_toolCallId, params) {
-      // Already in the list: measured, one run reported the same .gitignore finding five times because identity was
-      // only checked against *withdrawn* entries, so duplicates stacked up and then had to be withdrawn one by one.
-      const same = items.find((item) => identity(item) === identity(params));
-      if (same) {
-        return {
-          content: [
-            {
-              type: "text",
-              text:
-                `that is already recorded as ${same.id} (${same.severity} ${same.path}). Use update_finding if the ` +
-                `wording or the severity should change, or withdraw_finding if it should go — do not report it again.`,
-            },
-          ],
-          isError: true,
-        };
-      }
+      const shut = closed();
+      if (shut) return shut;
 
-      // Three is the cap for one file at one severity. Beyond that the model is describing one problem several ways, and
-      // each copy costs a turn now and a comment later.
-      const onPath = items.filter((item) => item.path === params.path && item.severity === params.severity);
-      if (onPath.length >= 3) {
-        return {
-          content: [
-            {
-              type: "text",
-              text:
-                `${onPath.length} findings are already recorded on ${params.path} at ${params.severity} ` +
-                `(${onPath.map((i) => i.id).join(", ")}). If this is a fourth distinct defect, say so in one entry that ` +
-                `covers it with update_finding; otherwise withdraw the weaker ones first.`,
-            },
-          ],
-          isError: true,
-        };
-      }
-
-      if (withdrawn.has(identity(params))) {
-        return {
-          content: [
-            {
-              type: "text",
-              text:
-                `this exact finding was withdrawn earlier in this review (${params.severity} ${params.path}). ` +
-                `It is settled: do not report it again. If you now believe it is a defect, say why in the body and ` +
-                `report it with different wording — otherwise finish.`,
-            },
-          ],
-          isError: true,
-        };
-      }
-      const item = { id: `f${nextId++}`, ...params, at: Date.now() };
-      items.push(item);
+      const previous = items.get(params.name);
+      items.set(params.name, { ...params, at: Date.now() });
       flush();
-      // Measured: one run spent the whole cap of three on a single concern, phrased three ways. The identical-finding
-      // refusal above cannot see that, and the cap only complains at the fourth, so the second and third went in
-      // silently. Naming the siblings is the whole fix — the model already has update_finding and withdraw_finding.
-      const siblings = items.filter((i) => i.id !== item.id && i.path === item.path && i.severity === item.severity);
+
+      const others = [...items.values()].filter((item) => item.name !== params.name);
+      const twin = others.find((item) => identity(item) === identity(params));
+      const siblings = others.filter((item) => item.path === params.path && item.severity === params.severity);
       return {
         content: [
           {
             type: "text",
             text:
-              `recorded as ${item.id} (${items.length} finding(s) so far; confidence ${item.confidence}/10` +
-              `${item.confidence < 7 ? ", which will not be posted" : ""})` +
+              (previous
+                ? `replaced ${params.name} (${items.size} finding(s) total)`
+                : `recorded ${params.name} (${items.size} finding(s) so far; confidence ${params.confidence}/10` +
+                  `${params.confidence < 7 ? ", which will not be posted" : ""})`) +
+              (twin
+                ? `. The same line and severity are already filed as ${twin.name} — if this is that defect, file ${twin.name} ` +
+                  `instead and this name will not be posted twice.`
+                : "") +
               (siblings.length
-                ? `. ${siblings.length} other ${item.severity} finding(s) already sit in ${item.path} ` +
-                  `(${siblings.map((i) => i.id).join(", ")}). If this is that concern in different words, say so in one ` +
-                  `entry with update_finding and withdraw the weaker one — three phrasings of one defect read as noise.`
+                ? `. ${siblings.length} other ${params.severity} finding(s) sit in ${params.path} ` +
+                  `(${siblings.map((i) => i.name).join(", ")}). If this is one of them in different words, file that name ` +
+                  `instead — three phrasings of one defect read as noise.`
                 : ""),
           },
         ],
-        details: { id: item.id, recorded: items.length, siblings: siblings.map((i) => i.id) },
+        details: { name: params.name, replaced: Boolean(previous), recorded: items.size },
       };
     },
   });
@@ -143,75 +135,66 @@ export default function (pi) {
     name: "list_findings",
     label: "List findings",
     description:
-      "List every finding recorded so far, with its id. Use this before finishing: the same defect stated twice is one " +
-      "defect, and you are the only one who knows they are the same.",
+      "List every finding recorded so far, with its name and severity. Use this before finishing: the same defect " +
+      "stated twice is one defect, and you are the only one who knows they are the same.",
     parameters: Type.Object({}),
     async execute() {
       lists += 1;
-      const text = items.length ? items.map(summary).join("\n") : "no findings recorded yet";
+      const text = items.size ? [...items.values()].map(summary).join("\n") : "no findings recorded yet";
       // A measured run listed 35 times, reporting and withdrawing the same finding in a circle, and did one read in the
       // whole window: the list had become the thing it was working on instead of the review. It is the same list every
       // time, so past the third read the tool says so, in the result the model actually reads.
       const nudge =
         lists > 3
-          ? "\n\nThis is the same list you have already been given. Reporting a finding and withdrawing it again is not a " +
-            "review: decide once, then finish. If nothing here is a defect you are confident in, report nothing."
+          ? "\n\nThis is the same list you have already been given. Filing a name and replacing it again is not a " +
+            "review: decide once, then finish. If nothing here is a defect you are confident in, finish with clean: true."
           : "";
-      return { content: [{ type: "text", text: text + nudge }], details: { count: items.length, lists } };
+      return { content: [{ type: "text", text: text + nudge }], details: { count: items.size, lists } };
     },
   });
 
+  // The ending. Without one, a review that analysed correctly and then stopped mid-thought was indistinguishable from a
+  // review that concluded there was nothing to say — both are an empty findings file — and the harness counted the first
+  // as the second. `clean` is required rather than optional so the empty case is a claim the harness can check.
   pi.registerTool({
-    name: "update_finding",
-    label: "Update finding",
+    name: "finish_review",
+    label: "Finish review",
     description:
-      "Change a finding you already recorded — merge a restatement into it, fix its wording, or correct its severity. " +
-      "Only the fields you pass are changed.",
+      "End the review. Call it once, when you have filed every finding you are confident in, or with clean: true if you " +
+      "read the change and there is nothing worth a comment. Nothing after it is posted, so file first.",
     parameters: Type.Object({
-      id: Type.String({ description: "The id report_finding returned, e.g. f3" }),
-      path: Type.Optional(Type.String({ description: "Replacement path" })),
-      quote: Type.Optional(Type.String({ description: "Replacement quote, still character for character" })),
-      severity: Type.Optional(SEVERITY),
-      confidence: Type.Optional(Type.Integer({ minimum: 0, maximum: 10, description: "Replacement confidence, 0-10" })),
-      body: Type.Optional(Type.String({ description: "Replacement body" })),
+      clean: Type.Boolean({
+        description: "true only when you are filing nothing; false after you have filed at least one finding",
+      }),
     }),
     async execute(_toolCallId, params) {
-      const item = find(params.id);
-      if (!item) {
+      if (finished) {
+        return { content: [{ type: "text", text: "already finished; the review is filed. Stop here." }], isError: true };
+      }
+      if (params.clean && items.size) {
         return {
-          content: [{ type: "text", text: `no finding ${params.id}; call list_findings to see the ids` }],
+          content: [
+            {
+              type: "text",
+              text:
+                `${items.size} finding(s) are filed (${[...items.keys()].join(", ")}), so this review is not clean. ` +
+                `Call finish_review with clean: false, or file those names at a low confidence if you no longer believe them.`,
+            },
+          ],
           isError: true,
         };
       }
-      for (const key of ["path", "quote", "severity", "confidence", "body"]) {
-        if (params[key] !== undefined) item[key] = params[key];
-      }
-      flush();
-      return { content: [{ type: "text", text: `updated ${item.id}: ${summary(item)}` }], details: { id: item.id } };
-    },
-  });
-
-  pi.registerTool({
-    name: "withdraw_finding",
-    label: "Withdraw finding",
-    description: "Remove a finding you recorded — a restatement of one you kept, or something you no longer think is a defect.",
-    parameters: Type.Object({
-      id: Type.String({ description: "The id report_finding returned, e.g. f5" }),
-    }),
-    async execute(_toolCallId, params) {
-      const item = find(params.id);
-      if (!item) {
-        return {
-          content: [{ type: "text", text: `no finding ${params.id}; call list_findings to see the ids` }],
-          isError: true,
-        };
-      }
-      items = items.filter((entry) => entry.id !== item.id);
-      withdrawn.add(identity(item));
-      flush();
+      finished = true;
       return {
-        content: [{ type: "text", text: `withdrew ${item.id} (${items.length} finding(s) remain)` }],
-        details: { id: item.id, remaining: items.length },
+        content: [
+          {
+            type: "text",
+            text: params.clean
+              ? "review finished: nothing filed, recorded as a clean review"
+              : `review finished with ${items.size} finding(s) filed`,
+          },
+        ],
+        details: { clean: params.clean, findings: items.size },
       };
     },
   });

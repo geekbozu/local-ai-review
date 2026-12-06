@@ -17,52 +17,58 @@ Numbers are only comparable within one fixture, prompt and preset.
 
 - Each row is a whole `.ai-review.json`; the harness writes it into the fixture and runs the action in the container, so the sandboxed path is what is measured.
 - `tokPerSec` is aggregate throughput — `outputTokens / wall`, prefill and tool time included — not a decode rate.
-- `found` = defects reported, of six. `kept` = findings the model left in its list. `wall` = seconds.
+- `found` = the six planted defects a run reported, judged by reading each comment and its line. `beyond` = findings that answer none of them. There is no matcher: a token list scored `missing await` differently from a backticked variant and read 1 of 6 on a run whose five comments were all correct.
 - Rows recorded before the harness stopped writing into the work tree were measured on a tree that also held the previous run's transcript and findings. A model that read it could see a review of the same diff — one said "already reviewed by someone else" and stopped — so a pre-fix row that looks unusually good is a row to re-measure, not a result.
-- `contextBudget` is **64k for every row**. A row measured at a different budget is not comparable: one model
-  measured at 16k scored a defect higher than the same model at 64k with nothing else changed, which is variance,
-  not a setting worth tuning per model.
-- Two to five runs per row; the run count is in the `found` column. Identical runs of one model span one to two defects, so a single run cannot rank two models.
+- `contextBudget` is **64k for every row**, and `maxTokens` is named on every row: a row measured at a different budget is not comparable.
+- Two to five runs per row. Identical settings span one to two defects, so a single run cannot rank two models.
+- Wall time compares only within one endpoint. A 4060 Ti at IQ2 and an NPU at higher precision are not the same machine.
 - Every score on quantised local inference is a floor for that model, not a verdict.
-- Wall times move with whatever else the machine is doing: the same settings were measured at 116 s and 326 s.
 - A frontier model (GLM-5.3) reviews each fixture as an oracle check: `vending-supabase` 5 of 5, `vending` 5 of 6, no fabrications. A fixture the oracle cannot answer is a broken test, not a bad model.
 
 ## Results
 
-`vending-supabase`, six defects, shipped prompt, 64k context, two runs unless stated.
+`vending-supabase`, six defects, three runs per row, each model at its own card's samplers. `mt` = `maxTokens`.
 
-| model | preset | found | mean | wall |
-|---|---|---|---|---|
-| **Qwen3.6-35B-Turbo** | card instruct: 0.7 / 0.8 / presence 1.5 | 5 · 5 | **5.0** | 222 s |
-| **tiel-coder-35b** | backend defaults | 6 · 4 | **5.0** | 204 s |
-| inkling-2-mini-96k | `reasoning_effort: low` | 4 · 5 | 4.5 | 256 s |
-| Ornith-1.5-35B-Turbo | card row | 3 · 6 | 4.5 | 677 s |
-| Qwen3.6-35B (standard) | card instruct: 0.7 / 0.8 / presence 1.5 | 4 · 4 | 4.0 | 236 s |
-| Qwen3.6-35B (standard) | 0.6 / 0.95 / presence 0 | 4 · 3 | 3.5 | 236 s |
-| GLM-4.7-Flash | card agentic: 0.7 / 1.0 | 3 · 4 | 3.5 | 509 s |
-| Qwen3.5-9B-Turbo | thinking, general: 1.0 / 0.95 / 1.5 (3 runs) | 4 · 3 · 3 | 3.33 | 176 s |
-| Qwen3.5-9B-Turbo | instruct, general: 0.7 / 0.8 / 1.5 (3 runs) | 4 · 2 · 3 | 3.00 | **136 s** |
-| Mellum2.1 | card: temperature 1.0 | 2 · 4 | 3.00 | 141 s |
-| Qwen3-Coder-Next (80B, 3B active) | card row | 4 · 2 | 3.00 | 256 s |
-| LFM2.5-2.6B | card | 2 · 1 | 1.50 | 124 s |
+| model | endpoint | mode · samplers | limits | found | wall |
+|---|---|---|---|---|---|
+| **Qwen4-35B-A3B-IQ2** | llama-swap | thinking · 1.0 / 0.95 / 20 / pres 0 | ctx 64k · mt 64k | 5 · 5 · 6 | 116 s |
+| **Qwen3.6-35B-Turbo** | tiiny | thinking · 0.6 / 0.95 / 20 / pres 0 | ctx 64k · mt 32k | 6 · 5 · 2 | 286 s |
+| Qwen4-35B-A3B-IQ2 | llama-swap | non-thinking · 0.7 / 0.80 / 20 / pres 1.5 | ctx 64k · mt 32k | 6 · 4 · 5 | 115 s |
+| Qwen3-Coder-Next | tiiny | non-thinking · 1.0 / 0.95 / 40 / pres 0 | ctx 64k · mt 32k | 5 · 5 · 5 | 255 s |
+| gemma-4-31B-it | tiiny | thinking · 0.6 / 0.95 / 20 / pres 0 | ctx 64k · mt 16k | 5 · 5 · 3 | 536 s |
+
+Per defect over the 15 runs: `unescaped-markup` 15, `stale-timeout-comment` 15, `pull-request-target` 14,
+`strict-single-read` 12, `missing-await` 12, **`readme-drift` 4**. Five defects are solved by every model worth keeping;
+the README is the only one that separates them, and it separates them on judgement, not ability: models mention the
+drift inside the `stock.ts` comment instead of filing it.
 
 ### What to run
 
-- **A gate that catches the most: `Qwen3.6-35B-Turbo`** on its card's instruct preset. Five of six, ~4 minutes. The
-  standard build of the same model is a defect behind at the same speed, so the Turbo build is the one to load.
-- **A cheaper gate: `Qwen3.5-9B-Turbo`**, three of six in ~2½ minutes on a tenth of the memory.
-- **Not recommended:** `LFM2.5-2.6B` (1.5 of 6) and `GLM-4.7-Flash` (3.5 of 6 in 8 minutes).
+- **Qwen4-35B-A3B-IQ2 in thinking mode**: five, five and six of six, every comment factually right, ~2 minutes.
+- **Qwen3.6-35B-Turbo in thinking mode**: six of six once, five, then two — with one comment that inverts the severity
+  of the `pull_request_target` risk. Fast, and uneven.
+- **Not recommended:** Qwen3-Coder-Next posts three comments on one line every run; gemma-31B is accurate but files
+  five comments in nine minutes.
 
-### Settings that changed nothing
+### Settings that changed
 
-Measured on this fixture, each with two or more runs:
+- **Thinking on vs off, same model, same endpoint**: Qwen3.6 filed both `stock.ts` defects in two of three thinking
+  runs and one of three with thinking off, at no wall-time cost on that box. Qwen4's coverage was the same either way
+  with better depth when thinking. The cards specify different samplers per mode and both were being mixed.
+- **Card samplers vs a neighbour's row**: Coder-Next at `top_k` 40 filed 15 times in 255 s; at a copied `top_k` 20 it
+  filed 24 times in 380 s. Qwen3.6 was measured on its *instruct* row while running thinking mode.
 
-- **Thinking on vs off** — no recall difference on the 9B, the 35B, Mellum2.1 or Ornith; the 35B and Mellum were
-  40–100% slower with it on.
-- **`enable_thinking: false` on Ornith is accepted and ignored**: with the flag set it still wrote 52k and 74k characters of
-  reasoning, and throughput stayed at ~38 tok/s in every arm. There is no thinking control on this build for that model.
-- **`preserve_thinking`** was not tested: it only matters if thinking can be switched, and on this build it cannot.
-- **Card preset vs the older sampler on the 35B** — 4.0 against 3.5, inside the run-to-run spread.
+### Cost
+
+Measured from the server's own `timings` on an idle box, at 45 W and $0.25/kWh.
+
+| model | decode | prefill | $/1M output | $/1M input |
+|---|---|---|---|---|
+| Qwen3.6-35B-A3B | 34.2 tok/s | 684 tok/s | $0.091 | $0.0046 |
+| Qwen3.8-27B-heretic-ara-Turbo | 30.7 tok/s | 394 tok/s | $0.102 | $0.0079 |
+
+A review is ~125k tokens, ~93% of it prefill, and the prompt cache serves most of that: electricity is dominated by
+context size, not by what the model writes — the opposite of API pricing.
 
 ## Measuring
 

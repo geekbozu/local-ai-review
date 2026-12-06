@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { loadConfig, loadConfigFromRef } from "./lib/config.mjs";
 import { normaliseBaseUrl } from "./lib/url.mjs";
 import { openedFiles, uncovered } from "./lib/coverage.mjs";
+import { reviewOutcome } from "./lib/outcome.mjs";
 
 import { parseDiff, touchedPaths, diffStats } from "./lib/diff.mjs";
 import { buildPrompt } from "./lib/prompt.mjs";
@@ -189,7 +190,7 @@ export async function run(options = {}) {
     // codemode lets the agent do several lookups in one turn â€” grep a name across four files, filter the result,
     // then read the two lines that mattered â€” instead of a round trip each. On a device that serves one request at a
     // time, turns are the expensive unit.
-    "--tools", "read,bash,edit,write,grep,find,ls,codemode,report_finding,list_findings,update_finding,withdraw_finding",
+    "--tools", "read,bash,edit,write,grep,find,ls,codemode,report_finding,list_findings,finish_review",
     // Standing instructions belong in the system prompt, where they are weighted more heavily than a user message.
     // The user message is then only the kickoff, and the change's facts are in the system prompt too.
     "--append-system-prompt", systemPromptFile,
@@ -308,26 +309,50 @@ export async function run(options = {}) {
   if (lastText) console.error(`[review] agent said: ${lastText.slice(0, 400)}`);
   const findings = (() => {
     try {
-      return readFileSync(findingsFile, "utf8").split("\n").filter(Boolean).length;
+      // Only findings that carry the fields a comment needs. The findings file is a writable bind, so its line count is
+      // not evidence: a hand-written or half-written line used to satisfy "reported" and let a stalled run read clean.
+      const usable = readFileSync(findingsFile, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          try {
+            return JSON.parse(line);
+          } catch {
+            return null;
+          }
+        })
+        .filter((f) => f && f.path && f.severity && f.body && ((typeof f.line === "number" && Number.isInteger(f.line) && f.line >= 1) || f.quote));
+      return usable.length;
     } catch {
       return 0;
     }
   })();
 
-  // Measured on gemma: five runs answered with token soup ("<find<|\"|>..."), made no tool call and filed nothing, and
-  // every one of them passed the `answered` check above because the stop reason was "stop" and there was no error. A
-  // review that read nothing is not a clean review. The action refuses an empty diff before this point, so a legitimate
-  // pass has at least one tool call and cannot be confused with this.
-  const toolCalls = decoded.filter((e) => e.type === "tool_execution_start").length;
-  if (toolCalls === 0 && findings === 0) {
+  // A review ends in one of three ways and only one of them is a failure. Measured: gemma answered five runs with token
+  // soup, made no tool call and filed nothing, and every one passed the "answered" check because the stop reason was
+  // stop and there was no error. A review that read nothing is not a clean review. The action refuses an empty diff
+  // before this point, so a legitimate pass has at least one tool call and cannot be confused with this.
+  const ending = reviewOutcome(decoded, findings);
+  if (ending.outcome === "stalled") {
     throw new Error(
-      "the model read nothing and reported nothing: no tool call was made, so this is not a clean review -- " +
-        `check the endpoint serves this model (${failures.length} failure(s), last stop reason ${decoded.at(-1)?.message?.stopReason ?? "unknown"})`,
+      `the review stalled: ${ending.calls} tool call(s), no finding and no finish_review` +
+        (ending.truncated
+          ? ` -- ${ending.truncated} turn(s) hit the output ceiling, so the model reasoned and returned nothing; ` +
+            `raise maxTokens rather than changing the prompt`
+          : "") +
+        (ending.prose ? `, and ${ending.prose} turn(s) that wrote the call as prose instead of making it` : "") +
+        (ending.truncated
+          ? ""
+          : ` -- check the endpoint serves this model (${failures.length} failure(s), last stop reason ` +
+            `${decoded.at(-1)?.message?.stopReason ?? "unknown"})`),
     );
   }
 
   const result = {
     findings,
+    outcome: ending.outcome,
+    prose: ending.prose,
+    truncated: ending.truncated,
     touched: touched.length,
     seconds: Math.round((Date.now() - started) / 1000),
     findingsFile,
@@ -354,6 +379,8 @@ export async function run(options = {}) {
         "| Wall time | " + result.seconds + "s |",
         "| Turns | " + turns + " of " + config.maxTurns + " |",
         "| Findings | " + findings + " |",
+        "| Outcome | " + result.outcome + (ending.prose ? ` (${ending.prose} turn(s) wrote a call as prose)` : "") +
+          (ending.truncated ? ` (${ending.truncated} turn(s) at the output ceiling)` : "") + " |",
         "| Files changed | " + touched.length + " |",
         "| Files opened | " + opened.size + " |",
         "| Rules | " + (config.rules.length ? rules.restored.length + " from the base ref" : "none declared") + " |",

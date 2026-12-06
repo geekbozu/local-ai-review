@@ -5,7 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { parseDiff, resolveQuote, normalise } from "./diff.mjs";
+import { parseDiff, resolveLine, resolveRange, resolveQuote, normalise } from "./diff.mjs";
 import { matchesAny } from "./config.mjs";
 
 export function loadFindings(file) {
@@ -33,12 +33,17 @@ export function loadFindings(file) {
 // quoted `"npm:pi-background"` and a run that quoted it with its four leading spaces were two comments on one line.
 // The body is deliberately not in the key: the same defect in different words is the same defect. Severity is,
 // because a re-rating across the floor is a finding that just became visible and should post. Two distinct defects on
-// one line still post separately, since their quotes differ.
-const marker = (f, line) =>
+// Two identities, because they answer two questions.
+//
+// `marker` is what a re-run reads back, so it has to be stable across runs: path, line and severity. It used to hash the
+// body, which meant the same defect re-posted whenever the model reworded it — and the model rewords constantly.
+// `content` is what decides whether two filings inside ONE run are the same finding: the body is part of it, so two
+// different defects on one line both post, while the same finding filed twice does not.
+const place = (f, line) =>
+  createHash("sha256").update(`${normalise(f.path)}\u0000${line}\u0000${normalise(f.severity)}`).digest("hex").slice(0, 16);
+const content = (f, line) =>
   createHash("sha256")
-    .update(
-      `${normalise(f.path)}\u0000${line}\u0000${normalise(f.severity)}\u0000${normalise(String(f.quote).split("\n")[0]).trimStart()}`,
-    )
+    .update(`${normalise(f.path)}\u0000${line}\u0000${normalise(f.severity)}\u0000${normalise(String(f.body ?? "").replace(/\s+/g, " ").trim())}`)
     .digest("hex")
     .slice(0, 16);
 
@@ -59,7 +64,6 @@ const inline = (value, limit) =>
 
 export const sanitise = (body) =>
   String(body)
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     // Images, inline and reference-style. A reference-style image needs its definition line too, or the `![x][r]` is
     // inert text and the beacon is the definition — so both go.
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
@@ -78,6 +82,7 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
 
   const posted = [];
   const dropped = [];
+  const unplaced = [];
   const seen = new Set();
 
   for (const f of findings) {
@@ -91,8 +96,12 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
       dropped.push({ reason: "not JSON", raw: String(f._malformed).slice(0, 120) });
       continue;
     }
-    if (!(f.path && f.quote && f.body && f.severity)) {
-      dropped.push({ reason: "missing field", path: f.path, quote: f.quote });
+    // A place, not a text match: `line` is what the model names, and `quote` stays accepted for findings written before
+    // the schema changed. The check is the same strict one used below, so a present-but-unusable line (`""`, `true`,
+    // `null`) is a missing field rather than a finding with no location that still gets reported somewhere.
+    const hasLine = typeof f.line === "number" && Number.isInteger(f.line) && f.line >= 1;
+    if (!(f.path && (hasLine || f.quote) && f.body && f.severity)) {
+      dropped.push({ reason: "missing field", path: f.path, line: f.line, quote: f.quote });
       continue;
     }
     // A finding the agent is not confident in is not a finding to act on, and it used to arrive indistinguishable from
@@ -115,59 +124,138 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
       continue;
     }
 
-    const hit = resolveQuote(files, f.path, f.quote);
-    if (!hit) {
-      dropped.push({
-        reason: "cannot anchor to a line in the diff",
+    // A finding carries a line. The quote is still accepted for findings written before the schema changed, and it
+    // resolves exactly as it always did — but a model is no longer asked to reproduce text, only to name the place.
+    // The gate is an integer: `Number("")`, `Number(true)` and `Number(null)` are all finite, and the findings file is a
+    // writable bind inside the sandbox, so a hand-written line could otherwise anchor itself at the top of the first hunk.
+    const named = typeof f.line === "number" && Number.isInteger(f.line) && f.line >= 1;
+    const end = typeof f.to === "number" && Number.isInteger(f.to) && f.to >= 1 ? f.to : undefined;
+    const hit = named ? resolveRange(files, f.path, f.line, end) : { start: resolveQuote(files, f.path, f.quote) };
+    if (!hit || !hit.start) {
+      // A finding the diff cannot anchor is not a finding to throw away. GitHub will not carry an inline comment to a
+      // file this pull request never touched — not with a line, and not with subject_type file, which also has to be in
+      // the diff — so the summary is the only channel that can name anything in the repository. Measured reason this
+      // matters: a fixture defect on an untouched README was filed correctly by 4 of 16 runs and every one of those
+      // comments was dropped here, so the eval credited findings the product could never deliver.
+      unplaced.push({
+        reason: "cannot be placed in the diff",
         path: f.path,
+        line: named ? Number(f.line) : undefined,
         quote: f.quote,
         severity: f.severity,
         body: f.body,
+        // Carried into the summary so a later run can tell which outside findings it has already reported. Without it the
+        // same paragraph is repeated in every review body.
+        marker: place(f, named ? Number(f.line) : 0),
       });
       continue;
     }
 
-    const id = marker(f, hit.line);
-    if (seen.has(id)) {
+    const id = place(f, hit.start.line);
+    if (seen.has(content(f, hit.start.line))) {
       dropped.push({ reason: "duplicate within this review", path: f.path, quote: f.quote, severity: f.severity, body: f.body });
       continue;
     }
-    seen.add(id);
+    seen.add(content(f, hit.start.line));
 
     posted.push({
       path: normalise(f.path),
-      line: hit.line,
+      line: hit.end ? hit.end.line : hit.start.line,
+      // Multi-line when the range resolved inside one hunk; GitHub rejects a start outside the diff's hunks, and
+      // resolveRange already refuses to span them.
+      ...(hit.end ? { start_line: hit.start.line, start_side: "RIGHT" } : {}),
       side: "RIGHT",
       severity: f.severity,
       marker: id,
+      clamped: Boolean(hit.start.clamped || hit.end?.clamped),
       body: `**${f.severity}** — ${sanitise(f.body)}\n\n<!-- ai-review:${id} -->`,
     });
   }
 
-  return { posted, dropped, files };
+  return { posted, unplaced, dropped, files };
 }
 
 // Re-runs are normal: a push triggers another review. The hidden marker is the only reliable way to tell "we
 // already said this" from "we are saying it again", so it is written into every body and read back here.
-// Only comments this token wrote count as "we already said that". The marker is a hash of path, line, severity and the
-// first quoted line — every input readable from the diff — so anyone who can comment on the pull request can compute one
-// and suppress a real finding by posting it first. `only` is the login the token resolves to.
+// Only comments this token wrote count as "we already said that". The marker is a hash of path, line and severity — values
+// readable from the diff — so anyone who can comment on the pull request can compute one and suppress a real finding by
+// posting it first. `login` is the account the token resolves to.
+//
+// Word overlap, so "already said" can be checked against what was actually said. The marker is a place, and two different
+// defects can share one; posting the second is right, posting the same one twice is not.
+export function similar(a, b) {
+  const words = (text) =>
+    new Set(
+      String(text || "")
+        .replace(/<!--[\s\S]*?-->/g, " ")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ")
+        .split(" ")
+        .filter((word) => word.length > 2),
+    );
+  const left = words(a);
+  const right = words(b);
+  if (!left.size || !right.size) return false;
+  let shared = 0;
+  for (const word of left) if (right.has(word)) shared += 1;
+  return shared / Math.min(left.size, right.size) >= 0.6;
+}
+
 export function existingMarkers(comments, { login = null } = {}) {
-  const ids = new Set();
+  // Marker -> the bodies already carrying it. Every marker in a body is read: a review summary can carry several, and a
+  // single `exec` saw only the first, so all but one were re-posted on every push.
+  const found = new Map();
   for (const c of comments) {
     // Ours by name, and nothing counts if we cannot name ourselves. Trusting any bot was the earlier fallback and it is
     // not safe: a GitHub App the attacker controls is type "Bot" too, and the marker is a hash of values visible in the
     // diff. Failing closed here means a run that cannot identify its own token re-posts findings rather than letting one
     // be suppressed — noise instead of silence.
     if (!login || c.user?.login !== login) continue;
-    const m = /<!-- ai-review:([0-9a-f]{16}) -->/.exec(c.body || "");
-    if (m) ids.add(m[1]);
+    const text = String(c.body || "");
+    for (const m of text.matchAll(/<!-- ai-review:([0-9a-f]{16}) -->/g)) {
+      // The text that belongs to THIS marker, not the whole comment: a review summary carries several markers, and
+      // comparing a new finding against all of them would call two unrelated statements similar.
+      const around = text.slice(Math.max(0, m.index - 400), m.index);
+      if (!found.has(m[1])) found.set(m[1], []);
+      found.get(m[1]).push(around);
+    }
   }
-  return ids;
+  return found;
 }
 
-export function summarise({ posted, dropped, uncovered: missing = [], turns }) {
+// Has this exact finding already been posted? A shared marker is a shared place, not a duplicate: a later run can find a
+// different defect on the same line, or a different sentence about the same untouched file.
+export function wasReported(found, marker, body) {
+  const prior = found.get(marker);
+  return Boolean(prior && prior.some((text) => similar(text, body)));
+}
+
+export function summarise({ posted, unplaced = [], dropped, uncovered: missing = [], turns, clamped = 0 }) {
   const lines = [`AI review: ${posted.length} inline comment${posted.length === 1 ? "" : "s"}.`];
+  // A clamped comment is not on the line the model named. It is posted anyway, and the reader is told how many moved,
+  // because a comment that silently drifts is worse than one that says it drifted.
+  if (clamped) {
+    lines.push(`${clamped} of them ${clamped === 1 ? "is" : "are"} on the nearest line in the diff, not the line named.`);
+  }
+  // Findings the diff cannot carry, named by path. The model is expected to exercise judgement about what belongs to a
+  // pull request at all, so a defect it decided was caused by this change has to be readable even when GitHub will not
+  // let a comment land on the line.
+  if (unplaced.length) {
+    lines.push(
+      "",
+      `**Outside the change** (${unplaced.length}) — the line is not in this pull request, so it is reported here:`,
+      "",
+      ...unplaced.slice(0, 15).map((u) => {
+        const sev = u.severity ? `**${inline(u.severity, 40)}** ` : "";
+        const where = u.path ? `\`${inline(u.path, 200)}\` ` : "";
+        const quote = u.quote ? `\`${inline(String(u.quote).split("\n")[0], 120)}\`` : "";
+        // The marker lets the next run tell "already reported" from "new", so this paragraph is not repeated every push.
+        const marker = u.marker ? ` <!-- ai-review:${u.marker} -->` : "";
+        return `- ${sev}${where}${quote}\n  ${sanitise(u.body || "").slice(0, 400)}${marker}`;
+      }),
+      unplaced.length > 15 ? `- …and ${unplaced.length - 15} more, in this run's notes` : "",
+    );
+  }
   if (missing.length) {
     lines.push(
       `**Not reviewed:** the agent never opened ${missing.length} changed file${missing.length === 1 ? "" : "s"} — ` +

@@ -112,7 +112,7 @@ them low on severity, 8-10 on confidence, and file each one once.
 - **0-4** — a hunch. Report only confidence 7 and above.
 
 Only 7 and above is posted. A low number is not a failure, it is the difference between a review and a rumour. Before
-you file one, re-read the line you quoted and confirm the input or path you named still triggers it.
+you file one, re-read the line you named and confirm the input or path it describes still reaches it.
 
 ## What is not a finding
 
@@ -141,17 +141,35 @@ If the sentence does not tell a maintainer what to do next, it costs them time t
 
 ## Reporting
 
-Report once, at the end of the pass, by filing each defect with report_finding: path, exact quoted line, severity,
-severity: critical | high | medium | low; nothing below ${severityFloor} is posted, so do not pad.
-- body: one or two
-sentences naming the defect and what it costs. The filings are the deliverable;
-each body stands alone; one defect, one filing — merge duplicates before you write.
+Report once, at the end of the pass, by filing each defect with report_finding. It takes a name, a path, the line the
+defect is on, a severity (critical | high | medium | low; nothing below ${severityFloor} is posted, so do not pad), a
+confidence, and a body: one or two sentences naming the defect and what it costs. The filings are the deliverable; each
+body stands alone.
+
+The line is in the file as it is after the change, and it is the only anchor there is. Take it from a tool: grep prints
+file:line:, and a read shows the numbers beside the text. Do not count lines by hand, and do not give the first line of
+the file or of a function — the comment lands where you point it. When the defect spans several lines, give the first as
+line and the last as to.
+
+You choose the name, and it is how you change your mind later: filing the same name again replaces that finding, so a
+wrong line, a corrected severity, or two entries that turn out to be one defect are all one call, not a new finding.
+One defect, one name.
+
+A defect outside the change — a README the change made wrong, a caller it breaks — is still filed, with its own path and
+line. It is reported in the summary rather than on a line, and deciding whether it belongs to this pull request is your
+judgement to make.
 
 ## When you are finished
 
+The review has two endings and silence is not one of them:
+
+- **you found something** — file it with report_finding, then call finish_review with clean: false. A finding you
+  confirmed and did not file is lost; nothing after finish_review is posted.
+- **you found nothing** — call finish_review with clean: true. A clean review is a conclusion reached, not a turn saved.
+
 The review is complete when every changed file has been read and every changed hunk has been checked against the classes
-above. Not when a budget runs out, and not when you have found a certain number of things. If you have done that and
-found nothing worth a comment, report nothing and say so: a clean review is a conclusion reached, not a turn saved.`;
+above — not when a budget runs out, and not when you have found a certain number of things. A turn that ends in thought,
+or in prose describing a call you meant to make, is not an ending: the harness records it as a review that stalled.`;
 
 export function buildPrompt({ touched, baseRef, stats, contextWindow = 262144, severityFloor = "low", hints, instructions = [] }) {
   const counts = new Map((stats?.perFile ?? []).map((f) => [f.path, f]));

@@ -62,6 +62,30 @@ export function parseDiff(text) {
 // line endings are ignored on both sides, because neither survives a round trip through a model reliably.
 // Full match first, then leading-whitespace-insensitive — each only when it lands on exactly one line, because
 // two candidates is the same failure as none and is dropped rather than guessed.
+// A line the model names, resolved against the diff. GitHub carries an inline comment only on a line the diff contains,
+// so a number outside every hunk has to become the nearest line that does exist rather than a refusal: a comment two
+// lines off is a comment, and the alternative is losing the finding. `clamped` says it moved, which the caller reports
+// and nobody hides.
+export function resolveLine(files, path, line) {
+  const file = files.get(normalise(path));
+  const wanted = Number(line);
+  if (!file || !Number.isFinite(wanted)) return null;
+  const candidates = [...file.added.map((l) => ({ ...l, side: "added" })), ...file.context.map((l) => ({ ...l, side: "context" }))];
+  if (!candidates.length) return null;
+
+  const exact = candidates.find((c) => c.line === wanted);
+  if (exact) return exact;
+
+  let best = null;
+  for (const c of candidates) {
+    const distance = Math.abs(c.line - wanted);
+    if (!best || distance < best.distance || (distance === best.distance && c.side === "added" && best.candidate.side !== "added")) {
+      best = { candidate: c, distance };
+    }
+  }
+  return best ? { ...best.candidate, clamped: true } : null;
+}
+
 export function resolveQuote(files, path, quote) {
   const file = files.get(normalise(path));
   if (!file) return null;

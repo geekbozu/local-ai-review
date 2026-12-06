@@ -5,7 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { parseDiff, resolveQuote, normalise } from "./diff.mjs";
+import { parseDiff, resolveLine, resolveQuote, normalise } from "./diff.mjs";
 import { matchesAny } from "./config.mjs";
 
 export function loadFindings(file) {
@@ -34,10 +34,16 @@ export function loadFindings(file) {
 // The body is deliberately not in the key: the same defect in different words is the same defect. Severity is,
 // because a re-rating across the floor is a finding that just became visible and should post. Two distinct defects on
 // one line still post separately, since their quotes differ.
+// Dedupe on content, because content is the only thing that can truly be deduped.
+//
+// Path, line, severity and the body: two findings that say the same thing in the same place at the same severity are one
+// comment however they were named, and two findings that say different things are two comments even when they land on the
+// same line — a hunk can hold more than one defect, and so can a line. The name is not part of this: it is how the model
+// edits its own list during a run, not an identity a reader can see.
 const marker = (f, line) =>
   createHash("sha256")
     .update(
-      `${normalise(f.path)}\u0000${line}\u0000${normalise(f.severity)}\u0000${normalise(String(f.quote).split("\n")[0]).trimStart()}`,
+      `${normalise(f.path)}\u0000${line}\u0000${normalise(f.severity)}\u0000${normalise(String(f.body ?? "").replace(/\s+/g, " ").trim())}`,
     )
     .digest("hex")
     .slice(0, 16);
@@ -78,6 +84,7 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
 
   const posted = [];
   const dropped = [];
+  const unplaced = [];
   const seen = new Set();
 
   for (const f of findings) {
@@ -91,8 +98,10 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
       dropped.push({ reason: "not JSON", raw: String(f._malformed).slice(0, 120) });
       continue;
     }
-    if (!(f.path && f.quote && f.body && f.severity)) {
-      dropped.push({ reason: "missing field", path: f.path, quote: f.quote });
+    // A place, not a text match: `line` is what the model names, and `quote` stays accepted so findings written before
+    // the schema changed still post.
+    if (!(f.path && (Number.isFinite(Number(f.line)) || f.quote) && f.body && f.severity)) {
+      dropped.push({ reason: "missing field", path: f.path, line: f.line, quote: f.quote });
       continue;
     }
     // A finding the agent is not confident in is not a finding to act on, and it used to arrive indistinguishable from
@@ -115,11 +124,19 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
       continue;
     }
 
-    const hit = resolveQuote(files, f.path, f.quote);
+    // A finding carries a line. The quote is still accepted for rows written before the schema changed, and it resolves
+    // exactly as it always did — but a model is no longer asked to reproduce text, only to name the place.
+    const hit = Number.isFinite(Number(f.line)) ? resolveLine(files, f.path, f.line) : resolveQuote(files, f.path, f.quote);
     if (!hit) {
-      dropped.push({
-        reason: "cannot anchor to a line in the diff",
+      // A finding the diff cannot anchor is not a finding to throw away. GitHub will not carry an inline comment to a
+      // file this pull request never touched — not with a line, and not with subject_type file, which also has to be in
+      // the diff — so the summary is the only channel that can name anything in the repository. Measured reason this
+      // matters: a fixture defect on an untouched README was filed correctly by 4 of 16 runs and every one of those
+      // comments was dropped here, so the eval credited findings the product could never deliver.
+      unplaced.push({
+        reason: "cannot be placed in the diff",
         path: f.path,
+        line: Number.isFinite(Number(f.line)) ? Number(f.line) : undefined,
         quote: f.quote,
         severity: f.severity,
         body: f.body,
@@ -140,11 +157,12 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
       side: "RIGHT",
       severity: f.severity,
       marker: id,
+      clamped: Boolean(hit.clamped),
       body: `**${f.severity}** — ${sanitise(f.body)}\n\n<!-- ai-review:${id} -->`,
     });
   }
 
-  return { posted, dropped, files };
+  return { posted, unplaced, dropped, files };
 }
 
 // Re-runs are normal: a push triggers another review. The hidden marker is the only reliable way to tell "we
@@ -166,8 +184,25 @@ export function existingMarkers(comments, { login = null } = {}) {
   return ids;
 }
 
-export function summarise({ posted, dropped, uncovered: missing = [], turns }) {
+export function summarise({ posted, unplaced = [], dropped, uncovered: missing = [], turns }) {
   const lines = [`AI review: ${posted.length} inline comment${posted.length === 1 ? "" : "s"}.`];
+  // Findings the diff cannot carry, named by path. The model is expected to exercise judgement about what belongs to a
+  // pull request at all, so a defect it decided was caused by this change has to be readable even when GitHub will not
+  // let a comment land on the line.
+  if (unplaced.length) {
+    lines.push(
+      "",
+      `**Outside the change** (${unplaced.length}) — the line is not in this pull request, so it is reported here:`,
+      "",
+      ...unplaced.slice(0, 15).map((u) => {
+        const sev = u.severity ? `**${inline(u.severity, 40)}** ` : "";
+        const where = u.path ? `\`${inline(u.path, 200)}\` ` : "";
+        const quote = u.quote ? `\`${inline(String(u.quote).split("\n")[0], 120)}\`` : "";
+        return `- ${sev}${where}${quote}\n  ${sanitise(u.body || "").slice(0, 400)}`;
+      }),
+      unplaced.length > 15 ? `- …and ${unplaced.length - 15} more, in this run's notes` : "",
+    );
+  }
   if (missing.length) {
     lines.push(
       `**Not reviewed:** the agent never opened ${missing.length} changed file${missing.length === 1 ? "" : "s"} — ` +

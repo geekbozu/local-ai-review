@@ -74,8 +74,8 @@ export default function (pi) {
 
     pi.sendUserMessage(
       `You are out of budget after ${turn} turns and ${Math.round(minutes)} minutes. Stop exploring now. ` +
-        `Call report_finding for anything you have already confirmed and have not yet reported, ` +
-        `then reply with a one-paragraph summary of what you checked and what you did not.`,
+        `Call report_finding for anything you have already confirmed and have not yet reported, then call finish_review ` +
+        `with clean: true if you have nothing to file. Then reply with a one-paragraph summary of what you checked.`,
       { deliverAs: "steer" },
     );
   });

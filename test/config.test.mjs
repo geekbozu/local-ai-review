@@ -345,3 +345,25 @@ test("chatTemplateKwargs reaches the model entry, and an empty object adds nothi
   );
   assert.equal(entryFor({}).compat.chatTemplateKwargs, undefined, "an empty object is omitted, not sent as {}");
 });
+
+test("a loader block says which backend to make ready, and defaults to none", () => {
+  assert.deepEqual(loadConfig(repoWith({})).loader, { kind: "none" });
+  assert.equal(loadConfig(repoWith({ loader: { kind: "tiiny", managementUrl: "http://box:80" } })).loader.managementUrl, "http://box:80");
+  assert.equal(loadConfig(repoWith({ loader: { kind: "llama-swap" } })).loader.kind, "llama-swap");
+});
+
+test("a loader that cannot work is rejected at config time, not at run time", () => {
+  assert.throws(() => loadConfig(repoWith({ loader: { kind: "vllm" } })), /loader\.kind must be one of/);
+  assert.throws(() => loadConfig(repoWith({ loader: { kind: "tiiny" } })), /managementUrl/);
+  assert.throws(() => loadConfig(repoWith({ loader: { kind: "tiiny", managementUrl: "http://x", settleMs: -1 } })), /settleMs/);
+});
+
+test("the loader knows which model settings the repo actually set", () => {
+  // Sampler defaults from a backend may only fill the gaps, so the gaps have to be distinguishable after the defaults
+  // are merged in — which is why validate() records the keys the file wrote.
+  const config = loadConfig(repoWith({ modelSettings: { temperature: 0.2 } }));
+  assert.deepEqual(config.explicitModelSettings, ["temperature"]);
+  assert.equal(config.modelSettings.temperature, 0.2);
+  assert.equal(config.modelSettings.topP, 0.95, "and the rest still come from the defaults");
+  assert.deepEqual(loadConfig(repoWith({})).explicitModelSettings, []);
+});

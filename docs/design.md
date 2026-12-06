@@ -26,6 +26,7 @@ that holds the credential.**
 | Of 51 scored runs with zero findings, 15 had made one to eleven tool calls and read as clean; 36 had made none | A review ends by calling `finish_review`; the harness records **reported / clean / stalled** and only stalled fails |
 | A run that hit `server is shutting down` was scored as a model that found nothing | A run with no assistant message is `skipped`, excluded from the table |
 | Two sweeps against different endpoints killed each other: one global lock, one global container prune | Lock and container label are per endpoint |
+| A model that was not loaded answered `500 server is shutting down` and scored as a run that found nothing | The deployment names its backend in config and the action makes it ready; load time is recorded apart from review time |
 
 ## Decisions
 
@@ -51,6 +52,8 @@ that holds the credential.**
 | D18 | A review **ends by calling `finish_review`**; the harness names the outcome `reported`, `clean` or `stalled` | A zero without a reason is read as a clean pass, so a delivery failure and a capability result were the same row |
 | D19 | Findings the diff cannot carry are reported in the **review summary** | GitHub carries an inline comment only on a line in the diff; the summary is the only channel that can name any file |
 | D20 | One lock and one container label **per endpoint** | Two endpoints are independent hardware; a global lock serialised them and a global prune killed the other sweep |
+| D21 | The backend is named in **config** (`loader.kind`), with that backend’s own fields beside it | Which backend serves a model is a deployment fact. `none` is the default and assumes the endpoint already serves what it is asked for |
+| D22 | A loader may fill **only** model settings the config left unset | A setting silently dropped made one model look broken; a default silently overriding a repository is the same class of lie in the other direction |
 
 Model measurements and the sampler rows that came from them: [`model-testing.md`](model-testing.md).
 
@@ -71,6 +74,7 @@ src/review.mjs            the review workflow: gates, diff, frozen policy, steps
 src/post.mjs              the posting workflow: frozen policy, findings, identity, one review
 src/steps/sandbox.mjs     bwrap availability and argv
 src/steps/proxy.mjs       the loopback proxy holding the endpoint key
+src/steps/loader.mjs      make the configured backend ready: none | tiiny | llama-swap
 src/steps/agent-dir.mjs   the per-job client directory
 src/steps/agent-run.mjs   spawn, the event watcher, signal handling
 src/lib/posting.mjs       what is postable: floors, anchoring, sanitising, markers

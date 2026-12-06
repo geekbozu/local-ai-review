@@ -17,6 +17,7 @@ import { buildPrompt } from "./lib/prompt.mjs";
 import { renderTranscript } from "./lib/transcript.mjs";
 import { bwrapAvailable, resolveExecutable, sandboxArgv } from "./steps/sandbox.mjs";
 import { startKeyProxy } from "./steps/proxy.mjs";
+import { loader as makeLoader } from "./steps/loader.mjs";
 import { seedAgentDir, writeAgentDir } from "./steps/agent-dir.mjs";
 import { runAgent } from "./steps/agent-run.mjs";
 import { restoreRulesFromBase } from "./lib/rules.mjs";
@@ -75,6 +76,37 @@ export async function run(options = {}) {
       "bubblewrap is not installed, so the review cannot be sandboxed. Install it once per runner " +
         "(apt-get install bubblewrap); see docs/security.md.",
     );
+  }
+
+  // Make the backend ready before anything talks to it. A dry run stops before the model, so it must not load one.
+  // Load time is recorded separately from review time: a sweep's wall clock is about the review, not the swap.
+  let loadMs = 0;
+  let loaderNote = "none";
+  if (!options.dry) {
+    const backend = makeLoader({
+      kind: config.loader?.kind,
+      managementUrl: config.loader?.managementUrl,
+      settleMs: config.loader?.settleMs,
+      baseUrl,
+      key: env[apiKeyEnv],
+    });
+    loaderNote = backend.describe();
+    const loadStarted = Date.now();
+    try {
+      const { samplerDefaults } = (await backend.ensure(model)) || {};
+      // Fill only what the repository did not set. A deployment's sampler defaults must never overwrite a config's.
+      if (samplerDefaults) {
+        for (const [key, value] of Object.entries(samplerDefaults)) {
+          if (value === undefined || config.explicitModelSettings.includes(key)) continue;
+          config.modelSettings[key] = value;
+        }
+      }
+    } catch (err) {
+      err.message = `${loaderNote}: ${err.message}`;
+      throw err;
+    }
+    loadMs = Date.now() - loadStarted;
+    console.error(`[ai-review] ${loaderNote} · ${model} ready in ${Math.round(loadMs / 1000)} s`);
   }
 
   // The child never sees the endpoint key: it sees a loopback proxy that holds it.
@@ -350,6 +382,7 @@ export async function run(options = {}) {
 
   const result = {
     findings,
+    loader: { note: loaderNote, loadMs },
     outcome: ending.outcome,
     prose: ending.prose,
     truncated: ending.truncated,

@@ -102,6 +102,25 @@ export function loadConfigFromRef(ref, dir = process.cwd()) {
   return validate(raw, `${ref}:${CONFIG_FILE}`);
 }
 
+// Loader: which backend to make ready before the agent runs, and the fields that backend needs. Adapter-specific by
+// design — tiiny's management API is not llama-swap's business. `none` assumes the endpoint serves the model already.
+const LOADER_KINDS = ["none", "tiiny", "llama-swap"];
+
+function validateLoader(raw, path) {
+  if (raw === undefined) return { kind: "none" };
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error(`${path}: loader must be an object`);
+  if (!LOADER_KINDS.includes(raw.kind)) {
+    throw new Error(`${path}: loader.kind must be one of ${LOADER_KINDS.join(", ")}; got ${JSON.stringify(raw.kind)}`);
+  }
+  if (raw.kind === "tiiny" && typeof raw.managementUrl !== "string") {
+    throw new Error(`${path}: loader.kind tiiny needs loader.managementUrl (the management API, not the inference endpoint)`);
+  }
+  if (raw.settleMs !== undefined && (!Number.isInteger(raw.settleMs) || raw.settleMs < 0)) {
+    throw new Error(`${path}: loader.settleMs must be a non-negative integer`);
+  }
+  return raw;
+}
+
 function validate(raw, path) {
   // Nested objects merge field by field: a repo that sets only `temperature` keeps every other default, which is
   // the difference between a config file and a trap.
@@ -109,6 +128,11 @@ function validate(raw, path) {
     ...DEFAULTS,
     ...raw,
     modelSettings: { ...DEFAULTS.modelSettings, ...(raw.modelSettings || {}) },
+    // Which model settings the repository actually wrote, so a loader's sampler defaults can fill the gaps without
+    // overriding a number somebody chose. Validation has already merged the defaults in, so this cannot be recovered
+    // later from the merged object.
+    explicitModelSettings: Object.keys(raw.modelSettings || {}),
+    loader: validateLoader(raw.loader, path),
     path,
   };
   if (config.enabled === false) return null;

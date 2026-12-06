@@ -200,3 +200,39 @@ test("the reporting contract names every field a finding is filed with", async (
   assert.ok(block.includes("nothing below medium is posted"), "the configured floor reaches the model");
   assert.equal((block.match(/severity:/g) || []).length, 1, "severity is described once, not twice");
 });
+
+// Two mechanisms, because the hosts differ: a plain Docker runner has bwrap; a gVisor host cannot run it. Which one
+// applies is named in config, and "container" has to be declared by whatever started the process — a review must never
+// decide for itself that the runtime it cannot see is a boundary.
+test("sandbox: container refuses to run unless the caller declares the runtime is the boundary", async () => {
+  const repo = tempRepo();
+  writeFileSync(join(repo, ".ai-review.json"), JSON.stringify({ rules: [], model: "test/model", sandbox: "container" }));
+  execFileSync("git", ["-C", repo, "commit", "-qam", "container"], { stdio: "ignore" });
+  const saved = process.env.AI_REVIEW_BOUNDARY;
+  delete process.env.AI_REVIEW_BOUNDARY;
+  try {
+    await assert.rejects(
+      () => withRepo(repo, () => run({ sandbox: false, clientArgv: [process.execPath, join(import.meta.dirname, "fixtures", "fake-pi.mjs")] })),
+      /AI_REVIEW_BOUNDARY=container/,
+    );
+  } finally {
+    if (saved !== undefined) process.env.AI_REVIEW_BOUNDARY = saved;
+  }
+});
+
+test("sandbox: container runs with the caller's declaration, and records which boundary produced the review", async () => {
+  const repo = tempRepo();
+  writeFileSync(join(repo, ".ai-review.json"), JSON.stringify({ rules: [], model: "test/model", sandbox: "container" }));
+  execFileSync("git", ["-C", repo, "commit", "-qam", "container"], { stdio: "ignore" });
+  const saved = process.env.AI_REVIEW_BOUNDARY;
+  process.env.AI_REVIEW_BOUNDARY = "container";
+  try {
+    const result = await withRepo(repo, () =>
+      run({ sandbox: false, clientArgv: [process.execPath, join(import.meta.dirname, "fixtures", "fake-pi.mjs")] }),
+    );
+    assert.equal(result.boundary, "container", "the run says what held the agent in");
+  } finally {
+    if (saved === undefined) delete process.env.AI_REVIEW_BOUNDARY;
+    else process.env.AI_REVIEW_BOUNDARY = saved;
+  }
+});

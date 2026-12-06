@@ -65,6 +65,10 @@ const DEFAULTS = {
   resultChars: 64000,
   // Wall clock in minutes, 0 = off. Effort is allocated by the turn budget; this is for a genuinely wedged run.
   timeBudgetMinutes: 0,
+  // What holds the agent in. "bwrap" needs bubblewrap installed, which a plain Docker runner has. "container" means the
+  // runtime around the container is the boundary (gVisor) and bwrap is not used. Named here rather than in the
+  // environment, because a variable can switch a sandbox off and a config file cannot.
+  sandbox: "bwrap", // bwrap | container
 };
 
 export function loadConfig(dir = process.cwd()) {
@@ -129,6 +133,9 @@ function validate(raw, path) {
   if (config.enabled === false) return null;
 
 
+  if (!["bwrap", "container"].includes(config.sandbox)) {
+    throw new Error(`${CONFIG_FILE}: sandbox must be "bwrap" or "container"; got ${JSON.stringify(config.sandbox)}`);
+  }
   if (!Array.isArray(config.rules)) throw new Error(`${CONFIG_FILE}: rules must be an array of paths or globs`);
   if (!Array.isArray(config.ignore)) throw new Error(`${CONFIG_FILE}: ignore must be an array of paths or globs`);
   if (!Array.isArray(config.instructions) || config.instructions.some((i) => typeof i !== "string" || !i.trim())) {

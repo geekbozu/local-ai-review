@@ -67,8 +67,19 @@ export async function run(options = {}) {
   if (!baseUrl) throw new Error("no endpoint: set AI_REVIEW_BASE_URL");
   if (!env[apiKeyEnv]) throw new Error(`${apiKeyEnv} is empty; the endpoint needs a key`);
 
-  // A dry run stops before the spawn, so it does not need a sandbox to prove the steps that come first.
-  if (sandbox && !options.dry && !bwrapAvailable()) {
+  // What holds the agent in, named in config. A dry run stops before the spawn, so it needs no boundary.
+  const boundary = config.sandbox;
+  if (boundary === "container" && !options.dry) {
+    // The launcher — the worker, or the workflow — is the only thing that can say the runtime is the boundary, and it is
+    // trusted. Without that statement this would silently run with no sandbox at all, which the config says is not the case.
+    if (env.AI_REVIEW_BOUNDARY !== "container") {
+      throw new Error(
+        "sandbox is \"container\", so the caller must set AI_REVIEW_BOUNDARY=container: the runtime around this " +
+          "process is the boundary (gVisor), and only the thing that started it can promise that.",
+      );
+    }
+  }
+  if (boundary === "bwrap" && sandbox && !options.dry && !bwrapAvailable()) {
     throw new Error(
       "bubblewrap is not installed, so the review cannot be sandboxed. Install it once per runner " +
         "(apt-get install bubblewrap); see docs/security.md.",
@@ -254,6 +265,8 @@ export async function run(options = {}) {
     AI_REVIEW_RESULT_CHARS: String(config.resultChars),
     AI_REVIEW_TIME_BUDGET_MIN: String(env.AI_REVIEW_TIME_BUDGET_MIN || config.timeBudgetMinutes),
     AI_REVIEW_CONTEXT_BUDGET: String(config.contextBudget),
+    // Recorded by the run, so a row says which isolation produced it.
+    AI_REVIEW_BOUNDARY: boundary,
     // A per-run token the loopback proxy accepts, standing where the real key would be.
     [apiKeyEnv]: proxy.token,
   };
@@ -271,7 +284,7 @@ export async function run(options = {}) {
     writable: [agentDir, findingsFile, notesFile],
     envForChild: childEnv,
   });
-  const childArgv = sandbox ? ["bwrap", ...sandboxArgs] : [...piArgv, ...args];
+  const childArgv = boundary === "bwrap" && sandbox ? ["bwrap", ...sandboxArgs] : [...piArgv, ...args];
 
   // The agent: the step owns the child's lifetime and returns the raw stream.
   const events = await runAgent({
@@ -366,6 +379,7 @@ export async function run(options = {}) {
 
   const result = {
     findings,
+    boundary,
     loader: { note: loaderNote, loadMs },
     outcome: ending.outcome,
     prose: ending.prose,

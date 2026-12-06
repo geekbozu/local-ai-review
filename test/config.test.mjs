@@ -363,3 +363,9 @@ test("a loader kind that does not exist is rejected at config time", () => {
   assert.throws(() => loadConfig(repoWith({ loader: { kind: "vllm" } })), /loader\.kind must be one of/);
   assert.throws(() => loadConfig(repoWith({ loader: "tiiny" })), /loader must be an object/);
 });
+
+test("the isolation mechanism is named in config and cannot be anything else", () => {
+  assert.equal(loadConfig(repoWith({})).sandbox, "bwrap", "a plain runner gets bwrap");
+  assert.equal(loadConfig(repoWith({ sandbox: "container" })).sandbox, "container");
+  assert.throws(() => loadConfig(repoWith({ sandbox: "chroot" })), /sandbox must be "bwrap" or "container"/);
+});

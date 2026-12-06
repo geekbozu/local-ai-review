@@ -321,7 +321,7 @@ export async function run(options = {}) {
             return null;
           }
         })
-        .filter((f) => f && f.path && f.severity && f.body && (Number.isInteger(Number(f.line)) || f.quote));
+        .filter((f) => f && f.path && f.severity && f.body && ((typeof f.line === "number" && Number.isInteger(f.line) && f.line >= 1) || f.quote));
       return usable.length;
     } catch {
       return 0;

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseDiff, resolveQuote, touchedPaths } from "../src/lib/diff.mjs";
-import { buildReview, existingMarkers, summarise } from "../src/lib/posting.mjs";
+import { buildReview, existingMarkers, similar, summarise } from "../src/lib/posting.mjs";
 
 const DIFF = `diff --git a/src/services/scores.ts b/src/services/scores.ts
 index 1111111..2222222 100644
@@ -428,4 +428,58 @@ test("two defects on one line are two comments; the same words twice are one", (
   });
   assert.equal(same.posted.length, 1, "whitespace and a different name are not different content");
   assert.ok(same.dropped.some((d) => d.reason.includes("duplicate")));
+});
+
+// Two hunks in one file, three added lines in the second: a range that starts in the first must not span them.
+const TWO_HUNKS = `diff --git a/src/two.ts b/src/two.ts
+--- a/src/two.ts
++++ b/src/two.ts
+@@ -1,2 +1,2 @@
++const first = 1;
+ const keep = 2;
+@@ -40,2 +40,2 @@
++const second = 40;
+ const tail = 41;
+`;
+
+test("a range that spans hunks posts as a single line", () => {
+  const { posted } = buildReview({
+    findings: [{ path: "src/two.ts", line: 1, to: 40, severity: "high", confidence: 9, body: "spans two hunks" }],
+    diff: TWO_HUNKS,
+  });
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].line, 1);
+  assert.equal(posted[0].start_line, undefined, "GitHub rejects a multi-line comment across hunks");
+});
+
+test("a finding beside a deletion-only hunk still has a line to land on", () => {
+  const deletionOnly = `diff --git a/src/gone.ts b/src/gone.ts
+--- a/src/gone.ts
++++ b/src/gone.ts
+@@ -1,3 +1,2 @@
+ const a = 1;
+-const removed = 2;
+ const c = 3;
+`;
+  const { posted, unplaced } = buildReview({
+    findings: [{ path: "src/gone.ts", line: 2, severity: "high", confidence: 9, body: "the removal loses a caller" }],
+    diff: deletionOnly,
+  });
+  assert.equal(unplaced.length, 0, "a hunk that only deletes is still postable");
+  assert.equal(posted.length, 1);
+  // The removal position makes line 2 itself postable, so nothing has to move.
+  assert.equal(posted[0].line, 2);
+  assert.ok(!posted[0].clamped);
+});
+
+test("every marker in one body is read, not just the first", () => {
+  const body = "outside:\n- a <!-- ai-review:aaaaaaaaaaaaaaaa -->\n- b <!-- ai-review:bbbbbbbbbbbbbbbb -->";
+  const found = existingMarkers([{ user: { login: "github-actions[bot]" }, body }], { login: "github-actions[bot]" });
+  assert.equal(found.size, 2);
+  assert.ok(found.has("aaaaaaaaaaaaaaaa") && found.has("bbbbbbbbbbbbbbbb"));
+});
+
+test("the same place is not a duplicate when the words differ", () => {
+  assert.equal(similar("the builder is not awaited, data is undefined", "the builder is not awaited — data is undefined!"), true);
+  assert.equal(similar("the builder is not awaited", "the error is discarded and callers see null"), false);
 });

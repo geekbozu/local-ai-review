@@ -175,21 +175,46 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
 
 // Re-runs are normal: a push triggers another review. The hidden marker is the only reliable way to tell "we
 // already said this" from "we are saying it again", so it is written into every body and read back here.
-// Only comments this token wrote count as "we already said that". The marker is a hash of path, line, severity and the
-// first quoted line — every input readable from the diff — so anyone who can comment on the pull request can compute one
-// and suppress a real finding by posting it first. `only` is the login the token resolves to.
+// Only comments this token wrote count as "we already said that". The marker is a hash of path, line and severity — values
+// readable from the diff — so anyone who can comment on the pull request can compute one and suppress a real finding by
+// posting it first. `login` is the account the token resolves to.
+//
+// Word overlap, so "already said" can be checked against what was actually said. The marker is a place, and two different
+// defects can share one; posting the second is right, posting the same one twice is not.
+export function similar(a, b) {
+  const words = (text) =>
+    new Set(
+      String(text || "")
+        .replace(/<!--[\s\S]*?-->/g, " ")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ")
+        .split(" ")
+        .filter((word) => word.length > 2),
+    );
+  const left = words(a);
+  const right = words(b);
+  if (!left.size || !right.size) return false;
+  let shared = 0;
+  for (const word of left) if (right.has(word)) shared += 1;
+  return shared / Math.min(left.size, right.size) >= 0.6;
+}
+
 export function existingMarkers(comments, { login = null } = {}) {
-  const ids = new Set();
+  // Marker -> the bodies already carrying it. Every marker in a body is read: a review summary can carry several, and a
+  // single `exec` saw only the first, so all but one were re-posted on every push.
+  const found = new Map();
   for (const c of comments) {
     // Ours by name, and nothing counts if we cannot name ourselves. Trusting any bot was the earlier fallback and it is
     // not safe: a GitHub App the attacker controls is type "Bot" too, and the marker is a hash of values visible in the
     // diff. Failing closed here means a run that cannot identify its own token re-posts findings rather than letting one
     // be suppressed — noise instead of silence.
     if (!login || c.user?.login !== login) continue;
-    const m = /<!-- ai-review:([0-9a-f]{16}) -->/.exec(c.body || "");
-    if (m) ids.add(m[1]);
+    for (const m of String(c.body || "").matchAll(/<!-- ai-review:([0-9a-f]{16}) -->/g)) {
+      if (!found.has(m[1])) found.set(m[1], []);
+      found.get(m[1]).push(c.body || "");
+    }
   }
-  return ids;
+  return found;
 }
 
 export function summarise({ posted, unplaced = [], dropped, uncovered: missing = [], turns, clamped = 0 }) {

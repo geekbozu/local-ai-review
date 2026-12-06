@@ -107,3 +107,39 @@ test("settings refuse a config that cannot work", () => {
   write({ repos: ["geek/repo"], app: {} });
   assert.throws(() => loadSettings(dir), /app\.id is required/);
 });
+
+test("the admin port refuses to exist without a token, because a container has no useful loopback", () => {
+  const dir = mkdtempSync(join(tmpdir(), "svc-admin-"));
+  const write = (s) => writeFileSync(join(dir, "service.json"), JSON.stringify(s));
+  write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 8080 } });
+  assert.throws(() => loadSettings(dir), /admin\.port needs admin\.token/);
+  write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 99999, token: "x" } });
+  assert.throws(() => loadSettings(dir), /admin\.port must be null or a TCP port/);
+  write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 8080, token: "x" } });
+  assert.equal(loadSettings(dir).admin.port, 8080);
+});
+
+test("the review container is built for the host it runs on", async () => {
+  const { reviewArgv } = await import("../src/service/worker.mjs");
+  const staged = { work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main" };
+  const item = { repo: "geek/repo", pr: 7 };
+
+  const plain = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null }, staged, item, token: "t" }).join(" ");
+  assert.match(plain, /--cap-add SYS_ADMIN/, "a plain container gets the caps bubblewrap needs");
+  assert.ok(!plain.includes("AI_REVIEW_BOUNDARY"), "and no boundary claim, because bwrap is the boundary");
+  assert.ok(plain.includes("-v /data/runs/x/work:/work"), "the poller mounts its own path when they are the same");
+
+  const gvisor = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: "runsc" }, staged, item, token: "t" }).join(" ");
+  assert.match(gvisor, /--runtime runsc/);
+  assert.match(gvisor, /AI_REVIEW_BOUNDARY=container/, "the caller declares the runtime is the boundary");
+  assert.ok(!gvisor.includes("--cap-add"), "gVisor needs no caps");
+
+  // The poller is a container asking the host daemon for a sibling, so the mount has to name the host path.
+  const mapped = reviewArgv({
+    settings: { workdir: "/data", dataHostPath: "/srv/ai-review", image: "img", runtime: "runsc" },
+    staged,
+    item,
+    token: "t",
+  }).join(" ");
+  assert.ok(mapped.includes("-v /srv/ai-review/runs/x/work:/work"), "sibling mounts use the host path");
+});

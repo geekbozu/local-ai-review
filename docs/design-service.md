@@ -84,6 +84,40 @@ recorded in each run, so a row always says what isolation produced it.
 Either way `src/steps/sandbox.mjs` keeps its rule: a review that cannot establish its declared boundary fails, rather
 than quietly running with less.
 
+## Running it
+
+```bash
+# once, for testing: one poll, then exit
+docker run --rm \
+  -v /srv/ai-review/data:/data \
+  --entrypoint node ai-review-service:local /app/src/service/main.mjs --once
+
+# as a service
+docker run -d --restart unless-stopped --name ai-review \
+  -v /srv/ai-review/data:/data \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -p 8080:8080 \
+  ai-review-service:local
+```
+
+`/data` holds `service.json`, `app.pem`, `ledger.json`, `mirrors/` and `runs/`. Mount it at the same path in the poller
+and on the host (`dataHostPath`), because sibling containers are started by the host daemon and a mount has to name a
+host path.
+
+The Docker socket is what lets the poller start a review container. That is root on the host for anything that can
+reach it, so the poller is the only thing that gets it, and it runs no model code: reviews are siblings.
+
+### Admin API
+
+| | |
+|---|---|
+| `GET /health` | liveness, and how many rows are done / running / retrying |
+| `GET /state` | the ledger |
+| `POST /review` `{"repo":"owner/name","pr":12}` | force one review now, through the same path a poll uses |
+
+Set `admin.port` and `admin.token` in `service.json`. The token is required with a port: a container has no useful
+loopback, so the token is what makes the port safe rather than the bind address.
+
 ## When something goes wrong
 
 | what happened | what the service does |

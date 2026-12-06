@@ -10,6 +10,7 @@ import { github } from "./github.mjs";
 import { ledger as openLedger } from "./ledger.mjs";
 import { decide } from "./poll.mjs";
 import { worker } from "./worker.mjs";
+import { admin } from "./admin.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -24,6 +25,46 @@ export async function main({ log = console.error, once = false } = {}) {
 
   // ETag per repository, so a poll that finds nothing new costs no rate limit.
   const etags = new Map();
+
+  // One review, whichever way it was asked for: a poll, or the admin API. Nothing about the work changes, so a forced
+  // review is a real test of the path rather than a second implementation of it.
+  const reviewNow = async (item) => {
+    log(`[review] ${item.repo}#${item.pr} at ${item.sha ? item.sha.slice(0, 8) : "?"} — ${item.title || "forced"}`);
+    ledger.start(item.repo, item.pr, item.sha || "");
+    const result = await run.review(item);
+    if (result.ok) {
+      ledger.finish(item.repo, item.pr, item.sha, "reviewed");
+      log(`[review] ${item.repo}#${item.pr} posted`);
+      return { ok: true, outcome: "reviewed" };
+    }
+    if (result.skip) {
+      // The box is busy or locked: the commit stays unreviewed, and the next poll tries again.
+      ledger.retry(item.repo, item.pr, item.sha, result.skip);
+      log(`[review] ${item.repo}#${item.pr} not reviewed: ${result.skip}`);
+      return { ok: false, outcome: "retry", reason: result.skip };
+    }
+    ledger.retry(item.repo, item.pr, item.sha, result.failure || "failed");
+    log(`[review] ${item.repo}#${item.pr} failed: ${result.failure}`);
+    return { ok: false, outcome: "failed", reason: result.failure };
+  };
+
+  // A forced review looks the PR up by number, because the caller should not have to know the commit.
+  const force = async ({ repo, pr }) => {
+    const listed = await gh.openPulls(repo, null);
+    if (listed.notModified) return { ok: false, outcome: "unknown", reason: "GitHub returned no list" };
+    const pull = listed.pulls.find((p) => p.number === pr);
+    if (!pull) throw new Error(`${repo}#${pr} is not an open pull request`);
+    return reviewNow({
+      repo,
+      pr,
+      sha: pull.head.sha,
+      title: pull.title || "",
+      author: pull.user?.login || "",
+    });
+  };
+
+  // A listening server keeps the process alive; --once is one tick and an exit, so no API in that mode.
+  if (settings.admin.port && !once) admin({ settings, ledger, force, log });
 
   const once$ = async () => {
     for (const repo of settings.repos) {
@@ -47,22 +88,7 @@ export async function main({ log = console.error, once = false } = {}) {
         maxAgeMinutes: settings.maxAgeMinutes,
       });
       for (const s of skipped) log(`[poll] skipping ${repo}#${s.number}: ${s.reason}`);
-      for (const item of queue) {
-        log(`[review] ${item.repo}#${item.pr} at ${item.sha.slice(0, 8)} — ${item.title}`);
-        ledger.start(item.repo, item.pr, item.sha);
-        const result = await run.review(item);
-        if (result.ok) {
-          ledger.finish(item.repo, item.pr, item.sha, "reviewed");
-          log(`[review] ${item.repo}#${item.pr} posted`);
-        } else if (result.skip) {
-          // The box is busy or locked: the commit stays unreviewed, and the next poll tries again.
-          ledger.retry(item.repo, item.pr, item.sha, result.skip);
-          log(`[review] ${item.repo}#${item.pr} not reviewed: ${result.skip}`);
-        } else {
-          ledger.retry(item.repo, item.pr, item.sha, result.failure || "failed");
-          log(`[review] ${item.repo}#${item.pr} failed: ${result.failure}`);
-        }
-      }
+      for (const item of queue) await reviewNow(item);
     }
   };
 

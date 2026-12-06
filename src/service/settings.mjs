@@ -15,6 +15,13 @@ const DEFAULTS = {
   image: "ai-review:local",
   runtime: null, // null = Docker's default runtime (bwrap provides the boundary)
   workdir: "/data",
+  // The host path to the same directory. The poller runs in a container and starts review containers through the host
+  // daemon, so anything it mounts for a sibling has to be named by its host path. Mount /data at the same path in both
+  // and this can stay as it is.
+  dataHostPath: "/data",
+  // Admin API: liveness, the ledger, and a way to force one review. A token is required with a port, because a container
+  // has no useful loopback.
+  admin: { port: null, token: null },
   app: { id: null, keyFile: "/data/app.pem" },
   trust: { sameRepo: true, authors: [] },
 };
@@ -33,6 +40,7 @@ export function loadSettings(dir = process.env.AI_REVIEW_DATA || "/data") {
     ...raw,
     app: { ...DEFAULTS.app, ...(raw.app || {}) },
     trust: { ...DEFAULTS.trust, ...(raw.trust || {}) },
+    admin: { ...DEFAULTS.admin, ...(raw.admin || {}) },
   };
   validate(settings, file);
   return settings;
@@ -48,6 +56,12 @@ function validate(s, file) {
   if (!s.app.id) throw new Error(`${file}: app.id is required (the GitHub App's numeric id)`);
   if (!Array.isArray(s.trust.authors) || s.trust.authors.some((a) => typeof a !== "string" || !a.trim())) {
     throw new Error(`${file}: trust.authors must be an array of logins`);
+  }
+  if (s.admin.port !== null && (!Number.isInteger(s.admin.port) || s.admin.port < 1 || s.admin.port > 65535)) {
+    throw new Error(`${file}: admin.port must be null or a TCP port`);
+  }
+  if (s.admin.port !== null && !s.admin.token) {
+    throw new Error(`${file}: admin.port needs admin.token; the port is reachable from the network`);
   }
   // A runtime the daemon does not have fails at `docker run`, one container per PR, which is the worst way to find out.
   s.runtime = s.runtime || null;

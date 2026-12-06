@@ -18,6 +18,47 @@ const git = (args, opts = {}) => execFileSync("git", args, { encoding: "utf8", s
 // container. Hooks off and no submodules is the whole hardening this needs.
 const GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "protocol.ext=never", "-c", "protocol.file=never"];
 
+// What the review container is asked to do. Pulled out so the two host-dependent facts — the runtime and the host path
+// a sibling container must be given — are asserted in a test rather than discovered on a box.
+export function reviewArgv({ settings, staged, item, token, source = process.env.AI_REVIEW_SOURCE || "/app" }) {
+  const hostPath = settings.dataHostPath || settings.workdir;
+  const asHost = (p) => p.split(settings.workdir).join(hostPath);
+  const env = [
+    `AI_REVIEW_BASE_URL=${settings.baseUrl || process.env.AI_REVIEW_BASE_URL || ""}`,
+    `AI_REVIEW_API_KEY=${process.env.AI_REVIEW_API_KEY || ""}`,
+    `GITHUB_TOKEN=${token}`,
+    `GITHUB_REPOSITORY=${item.repo}`,
+    `PR_NUMBER=${item.pr}`,
+    `BASE_REF=${staged.base}`,
+    "GITHUB_WORKSPACE=/work",
+    "RUNNER_TEMP=/io",
+    "FINDINGS_FILE=/io/findings.jsonl",
+    "EVENTS_FILE=/io/events.jsonl",
+    "NOTES_FILE=/io/notes.txt",
+    "PROMPT_FILE=/io/prompt.txt",
+    "TRANSCRIPT_FILE=/io/transcript.md",
+    "FROZEN_DIR=/io/frozen",
+    "PI_CODING_AGENT_DIR=/io/pi-cache",
+    ...(settings.runtime === "runsc" ? ["AI_REVIEW_BOUNDARY=container"] : []),
+  ];
+
+  return [
+    "run", "--rm",
+    "--label", "ai-review-worker",
+    // bubblewrap inside a container needs these; under gVisor they are unnecessary and left out.
+    ...(settings.runtime === "runsc"
+      ? ["--runtime", "runsc"]
+      : ["--cap-add", "SYS_ADMIN", "--cap-add", "SYS_PTRACE", "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"]),
+    "-v", `${asHost(staged.work)}:/work`,
+    "-v", `${asHost(staged.io)}:/io`,
+    "-v", `${source}:/action:ro`,
+    "-w", "/work",
+    ...env.flatMap((e) => ["-e", e]),
+    settings.image,
+    "sh", "-c", "mkdir -p /io && node /action/src/review.mjs && node /action/src/post.mjs",
+  ];
+}
+
 export function worker({ settings, tokenFor, log = console.error, runContainer = execFileSync }) {
   const { workdir, image, runtime } = settings;
 
@@ -58,38 +99,7 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
       // two paths are where it writes them.
       mkdirSync(join(staged.io, "frozen"), { recursive: true });
 
-      const env = [
-        `AI_REVIEW_BASE_URL=${settings.baseUrl || process.env.AI_REVIEW_BASE_URL || ""}`,
-        `AI_REVIEW_API_KEY=${process.env.AI_REVIEW_API_KEY || ""}`,
-        `GITHUB_TOKEN=${token}`,
-        `GITHUB_REPOSITORY=${item.repo}`,
-        `PR_NUMBER=${item.pr}`,
-        `BASE_REF=${staged.base}`,
-        "GITHUB_WORKSPACE=/work",
-        "RUNNER_TEMP=/io",
-        "FINDINGS_FILE=/io/findings.jsonl",
-        "EVENTS_FILE=/io/events.jsonl",
-        "NOTES_FILE=/io/notes.txt",
-        "PROMPT_FILE=/io/prompt.txt",
-        "TRANSCRIPT_FILE=/io/transcript.md",
-        "FROZEN_DIR=/io/frozen",
-        "PI_CODING_AGENT_DIR=/io/pi-cache",
-        ...(runtime === "runsc" ? ["AI_REVIEW_BOUNDARY=container"] : []),
-      ];
-
-      const argv = [
-        "run", "--rm",
-        "--label", "ai-review-worker",
-        // bubblewrap inside a container needs these; with gVisor they are unnecessary, and harmless to leave out.
-        ...(runtime === "runsc" ? ["--runtime", "runsc"] : ["--cap-add", "SYS_ADMIN", "--cap-add", "SYS_PTRACE", "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"]),
-        "-v", `${staged.work}:/work`,
-        "-v", `${staged.io}:/io`,
-        "-v", `${process.env.AI_REVIEW_SOURCE || "/app"}:/action:ro`,
-        "-w", "/work",
-        ...env.flatMap((e) => ["-e", e]),
-        image,
-        "sh", "-c", "mkdir -p /io && node /action/src/review.mjs && node /action/src/post.mjs",
-      ];
+      const argv = reviewArgv({ settings, staged, item, token });
 
       try {
         const out = runContainer("docker", argv, { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });

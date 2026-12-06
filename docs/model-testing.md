@@ -27,37 +27,42 @@ Numbers are only comparable within one fixture, prompt and preset.
 
 ## Results
 
-`vending-supabase`, six defects, three runs per row, each model at its own card's samplers. `mt` = `maxTokens`.
+`vending-supabase`, six defects, three runs per arm, each model at its own card settings. Judged by reading every
+comment against the defects; `filed` counts what reached the model's list, which is not what a reader sees when a
+model restates itself.
 
-| model | endpoint | mode · samplers | limits | found | wall |
-|---|---|---|---|---|---|
-| **Qwen4-35B-A3B-IQ2** | llama-swap | thinking · 1.0 / 0.95 / 20 / pres 0 | ctx 64k · mt 64k | 5 · 5 · 6 | 116 s |
-| **Qwen3.6-35B-Turbo** | tiiny | thinking · 0.6 / 0.95 / 20 / pres 0 | ctx 64k · mt 32k | 6 · 5 · 2 | 286 s |
-| Qwen4-35B-A3B-IQ2 | llama-swap | non-thinking · 0.7 / 0.80 / 20 / pres 1.5 | ctx 64k · mt 32k | 6 · 4 · 5 | 115 s |
-| Qwen3-Coder-Next | tiiny | non-thinking · 1.0 / 0.95 / 40 / pres 0 | ctx 64k · mt 32k | 5 · 5 · 5 | 255 s |
-| gemma-4-31B-it | tiiny | thinking · 0.6 / 0.95 / 20 / pres 0 | ctx 64k · mt 16k | 5 · 5 · 3 | 536 s |
+| model | endpoint | mode · samplers | limits | found | filed | wall |
+|---|---|---|---|---|---|---|
+| **Qwen4-35B-A3B-IQ2** | llama-swap | thinking · 1.0 / 0.95 / 20 / pres 0 | ctx 64k · mt 64k | **6 · 6 · 5** | 7 · 6 · 5 | 108–196 s |
+| **Qwen3-Coder-Next** | tiiny | non-thinking · 1.0 / 0.95 / 40 / pres 0 | ctx 64k · mt 32k | **6 · 6 · 6** | 9 · 8 · 7 | 276–347 s |
+| **gemma-4-31B-it** | tiiny | thinking · 0.6 / 0.95 / 20 / pres 0 | ctx 64k · mt 16k | **5 · 5 · 5** | 5 · 13 · 13 | 585–729 s |
+| **Qwen3.6-35B-Turbo** | tiiny | thinking · 0.6 / 0.95 / 20 / pres 0 | ctx 64k · mt 32k | **5 · 5 · 4** | 5 · 5 · 4 | 177–317 s |
 
-Per defect over the 15 runs: `unescaped-markup` 15, `stale-timeout-comment` 15, `pull-request-target` 14,
-`strict-single-read` 12, `missing-await` 12, **`readme-drift` 4**. Five defects are solved by every model worth keeping;
-the README is the only one that separates them, and it separates them on judgement, not ability: models mention the
-drift inside the `stock.ts` comment instead of filing it.
+Per defect over the twelve runs: `strict-single-read` 12, `unescaped-markup` 12, `stale-timeout-comment` 12,
+`pull-request-target` 11, `missing-await` 10, **`readme-drift` 6**. Five of six are solved by every model above, which
+is why these are separated by what they get wrong rather than by score.
 
-### What to run
+### Verdicts
 
-- **Qwen4-35B-A3B-IQ2 in thinking mode**: five, five and six of six, every comment factually right, ~2 minutes.
-- **Qwen3.6-35B-Turbo in thinking mode**: six of six once, five, then two — with one comment that inverts the severity
-  of the `pull_request_target` risk. Fast, and uneven.
-- **Not recommended:** Qwen3-Coder-Next posts three comments on one line every run; gemma-31B is accurate but files
-  five comments in nine minutes.
+**Use: `Qwen4-35B-A3B-IQ2` in thinking mode.** Six, six and five of six in ~2 minutes. `pull-request-target` at
+`critical`/10 every run, the README filed as its own comment twice, one filing per defect, every comment correct.
 
-### Settings that changed
+**Fallback: `Qwen3.6-35B-Turbo` in thinking mode.** Fast and cheap, and it is the only arm that *skipped
+`pull-request-target` outright* — one run in three spent 19 turns on the README and the stale comment and never filed
+the one defect that matters. Its severity for that defect drifted medium → high → absent. Usable; not trustworthy as
+the default.
 
-- **Thinking on vs off, same model, same endpoint**: Qwen3.6 filed both `stock.ts` defects in two of three thinking
-  runs and one of three with thinking off, at no wall-time cost on that box. Qwen4's coverage was the same either way
-  with better depth when thinking. The cards specify different samplers per mode and both were being mixed.
-- **Card samplers vs a neighbour's row**: Coder-Next at `top_k` 40 filed 15 times in 255 s; at a copied `top_k` 20 it
-  filed 24 times in 380 s. Qwen3.6 was measured on its *instruct* row while running thinking mode.
+**Do not use: `Qwen3-Coder-Next`.** It finds six of six every run and files 24 comments for 18 defects, and the
+restatements move between runs — so a maintainer gets two or three comments per defect and stops reading. A review
+nobody reads is worse than one that misses a defect they would have caught.
 
+**Do not use: `gemma-4-31B-it`.** Ten minutes per review, and it will not use the naming field: two runs of three put
+floating-point values in `name` (`1.2424242424242424` …), which turns create-or-replace into append — five findings
+became thirteen filings. The poster's content dedupe still posts five comments, but the model spent eight turns
+filing nothing. It also never filed the README.
+
+The `name` field looks loosely specified in `src/extensions/report-finding.js` because the two models that abuse it
+are discarded, not because nobody considered it: on Qwen4 and Qwen3.6 there is exactly one filing per defect.
 ### Cost
 
 Measured from the server's own `timings` on an idle box, at 45 W and $0.25/kWh.

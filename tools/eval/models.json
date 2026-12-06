@@ -7,13 +7,13 @@
       "modelSettings": {
         "contextWindow": 131072,
         "maxTokens": 16384,
-        "minP": 0.0,
+        "minP": 0,
         "presencePenalty": 0,
-        "repeatPenalty": 1.0,
+        "repeatPenalty": 1,
         "reasoning": false,
         "thinkingFormat": "chat-template",
         "temperature": 0.7,
-        "topP": 1.0,
+        "topP": 1,
         "topK": 20,
         "chatTemplateKwargs": {
           "enable_thinking": false
@@ -29,13 +29,13 @@
       "modelSettings": {
         "contextWindow": 131072,
         "maxTokens": 16384,
-        "minP": 0.0,
+        "minP": 0,
         "presencePenalty": 0,
-        "repeatPenalty": 1.0,
+        "repeatPenalty": 1,
         "reasoning": false,
         "thinkingFormat": "chat-template",
         "temperature": 0.7,
-        "topP": 1.0,
+        "topP": 1,
         "topK": 20
       }
     }
@@ -48,9 +48,9 @@
       "modelSettings": {
         "contextWindow": 262144,
         "maxTokens": 16384,
-        "minP": 0.0,
+        "minP": 0,
         "presencePenalty": 0,
-        "repeatPenalty": 1.0,
+        "repeatPenalty": 1,
         "reasoning": false,
         "thinkingFormat": "qwen-chat-template",
         "temperature": 0.6,
@@ -63,16 +63,14 @@
     "name": "coder-next device defaults",
     "config": {
       "model": "Qwen/Qwen3-Coder-Next",
-      "thinking": "off",
-      "deviceDefaults": true
+      "thinking": "off"
     }
   },
   {
     "name": "qwen3.6 device defaults",
     "config": {
       "model": "Qwen/Qwen3.6-35B-A3B",
-      "thinking": "off",
-      "deviceDefaults": true
+      "thinking": "off"
     }
   },
   {
@@ -83,9 +81,9 @@
       "modelSettings": {
         "contextWindow": 262144,
         "maxTokens": 16384,
-        "minP": 0.0,
+        "minP": 0,
         "presencePenalty": 1.5,
-        "repeatPenalty": 1.0,
+        "repeatPenalty": 1,
         "reasoning": true,
         "thinkingFormat": "qwen-chat-template",
         "temperature": 0.7,
@@ -98,8 +96,7 @@
     "name": "ornith device defaults",
     "config": {
       "model": "ornith-ai/Ornith-1.5-35B-A3B-Turbo",
-      "thinking": "off",
-      "deviceDefaults": true
+      "thinking": "off"
     }
   },
   {
@@ -107,7 +104,6 @@
     "config": {
       "model": "ornith-ai/Ornith-1.5-35B-A3B-Turbo",
       "thinking": "off",
-      "deviceDefaults": true,
       "modelSettings": {
         "chatTemplateKwargs": {
           "enable_thinking": false

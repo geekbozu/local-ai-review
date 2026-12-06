@@ -25,7 +25,6 @@
     "config": {
       "model": "<provider>/<model-id>",
       "thinking": "off",
-      "deviceDefaults": true,
       "contextBudget": 32000
     }
   }

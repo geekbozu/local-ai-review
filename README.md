@@ -133,6 +133,7 @@ Then, on the App's page:
   "trust": { "sameRepo": true, "authors": [] },
   "image": "ai-review-eval:latest",
   "runtime": null,
+  "dryRun": false,
   "admin": { "port": 8080, "token": "a long random string" }
 }
 ```
@@ -145,6 +146,8 @@ Then, on the App's page:
 - `runtime`: `"runsc"` puts each review in gVisor (which needs `AI_REVIEW_BOUNDARY=container`, set for you, and a
   repository configured with `"sandbox": "container"`); `null` uses the default runtime and `bubblewrap` inside the
   review container.
+- `dryRun: true` reviews and posts nothing: the findings and the container log land in `/data/logs`, and the ledger
+  records `dry`, so the same commit is still reviewed for real later. Useful when a bot review on every push is noise.
 - `admin`: `GET /health`, `GET /state`, and `POST /review {"repo":"owner/name","pr":12}` to force one review through
   the same path a poll uses. A token is required whenever a port is set — a container has no useful loopback.
 

@@ -15,6 +15,9 @@ const DEFAULTS = {
   // The model this deployment reviews with. Passed as AI_REVIEW_MODEL, which is the action input a workflow would
   // otherwise supply; a repository can still override it in .ai-review.json.
   model: null,
+  // Review, but do not post. The findings land in /data/logs with the transcript, and the ledger records "dry" so the
+  // same commit is still reviewed for real later.
+  dryRun: false,
   image: "ai-review:local",
   runtime: null, // null = Docker's default runtime (bwrap provides the boundary)
   workdir: "/data",
@@ -66,6 +69,7 @@ function validate(s, file) {
   if (!Array.isArray(s.trust.authors) || s.trust.authors.some((a) => typeof a !== "string" || !a.trim())) {
     throw new Error(`${file}: trust.authors must be an array of logins`);
   }
+  if (typeof s.dryRun !== "boolean") throw new Error(`${file}: dryRun must be true or false`);
   if (s.admin.port !== null && (!Number.isInteger(s.admin.port) || s.admin.port < 1 || s.admin.port > 65535)) {
     throw new Error(`${file}: admin.port must be null or a TCP port`);
   }

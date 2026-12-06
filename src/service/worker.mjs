@@ -9,7 +9,7 @@
 // one config value in the PR's repository, and the run records which one it got.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const git = (args, opts = {}) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
@@ -56,7 +56,12 @@ export function reviewArgv({ settings, staged, item, token, source = process.env
     "-w", "/work",
     ...env.flatMap((e) => ["-e", e]),
     settings.image,
-    "sh", "-c", "mkdir -p /io && node /action/src/review.mjs && node /action/src/post.mjs",
+    // A dry run stops after the review: no review comment, no inline comments, nothing for anyone to dismiss. The
+    // findings are in /io either way, which is where the service keeps them.
+    "sh", "-c",
+    settings.dryRun
+      ? "mkdir -p /io && node /action/src/review.mjs"
+      : "mkdir -p /io && node /action/src/review.mjs && node /action/src/post.mjs",
   ];
 }
 
@@ -109,7 +114,10 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
       const keep = (text) => {
         try {
           mkdirSync(join(workdir, "logs"), { recursive: true });
-          writeFileSync(join(workdir, "logs", `${item.repo.replace("/", "__")}-${item.pr}-${staged.head.slice(0, 8)}.log`), text);
+          const base = `${item.repo.replace("/", "__")}-${item.pr}-${staged.head.slice(0, 8)}`;
+          writeFileSync(join(workdir, "logs", `${base}.log`), text);
+          // Nothing was posted, so the findings file is the only record of what the model said.
+          if (settings.dryRun) copyFileSync(join(staged.io, "findings.jsonl"), join(workdir, "logs", `${base}.findings.jsonl`));
         } catch {}
       };
 
@@ -117,7 +125,7 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
         const out = runContainer("docker", argv, { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
         writeFileSync(join(staged.io, "container.log"), String(out || ""));
         keep(String(out || ""));
-        return { ok: true, root: staged.root, sha: staged.head };
+        return { ok: true, dry: Boolean(settings.dryRun), root: staged.root, sha: staged.head };
       } catch (err) {
         const log = String(err.stdout || "") + String(err.stderr || "");
         writeFileSync(join(staged.io, "container.log"), log);

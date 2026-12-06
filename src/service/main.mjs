@@ -32,6 +32,11 @@ export async function main({ log = console.error, once = false } = {}) {
     log(`[review] ${item.repo}#${item.pr} at ${item.sha ? item.sha.slice(0, 8) : "?"} — ${item.title || "forced"}`);
     ledger.start(item.repo, item.pr, item.sha || "");
     const result = await run.review(item);
+    if (result.ok && result.dry) {
+      ledger.dry(item.repo, item.pr, item.sha);
+      log(`[review] ${item.repo}#${item.pr} reviewed but not posted (dry run)`);
+      return { ok: true, outcome: "dry" };
+    }
     if (result.ok) {
       ledger.finish(item.repo, item.pr, item.sha, "reviewed");
       log(`[review] ${item.repo}#${item.pr} posted`);

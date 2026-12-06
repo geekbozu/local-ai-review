@@ -42,6 +42,11 @@ export function ledger(file) {
       rows[key(repo, pr)] = { sha, state: "running", at: new Date().toISOString() };
       save();
     },
+    // Reviewed without posting: the commit is still unreviewed, so a later real run picks it up.
+    dry(repo, pr, sha) {
+      rows[key(repo, pr)] = { sha, state: "dry", at: new Date().toISOString() };
+      save();
+    },
     finish(repo, pr, sha, outcome) {
       rows[key(repo, pr)] = { sha, state: "done", outcome, at: new Date().toISOString() };
       save();

@@ -208,3 +208,20 @@ test("an installation from an account that is not listed is refused before a tok
     globalThis.fetch = realFetch;
   }
 });
+
+test("a dry run reviews but does not post, and does not count as reviewed", async () => {
+  const { reviewArgv } = await import("../src/service/worker.mjs");
+  const staged = { work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main" };
+  const item = { repo: "geek/repo", pr: 7 };
+
+  const dry = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null, dryRun: true }, staged, item, token: "t" }).join(" ");
+  assert.ok(dry.includes("node /action/src/review.mjs"), "the review runs");
+  assert.ok(!dry.includes("post.mjs"), "and nothing is posted");
+
+  const live = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null }, staged, item, token: "t" }).join(" ");
+  assert.ok(live.includes("post.mjs"), "a normal run posts");
+
+  const l = freshLedger();
+  l.dry("geek/repo", 7, "f".repeat(40));
+  assert.equal(l.done("geek/repo", 7, "f".repeat(40)), false, "a dry run leaves the commit to be reviewed for real");
+});

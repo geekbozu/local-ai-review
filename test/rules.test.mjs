@@ -63,7 +63,7 @@ test("nothing configured means nothing touched", () => {
 
 
 test("an absolute read path counts as the file the diff names", async () => {
-  const { openedFiles, uncovered } = await import("../src/lib/coverage.mjs");
+  const { openedFiles } = await import("../src/lib/coverage.mjs");
   const { mkdtempSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -81,5 +81,4 @@ test("an absolute read path counts as the file the diff names", async () => {
   const { opened, turns } = openedFiles(file, { root: "/work/repo/repo" });
   assert.equal(turns, 1);
   assert.deepEqual([...opened].sort(), ["src/a.ts", "src/b.ts"], "an absolute path resolves against the root");
-  assert.deepEqual(uncovered(["src/a.ts", "src/c.ts"], opened), ["src/c.ts"], "bash is not a read, and says so");
 });

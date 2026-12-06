@@ -230,7 +230,7 @@ export function wasReported(found, marker, body) {
   return Boolean(prior && prior.some((text) => similar(text, body)));
 }
 
-export function summarise({ posted, unplaced = [], dropped, uncovered: missing = [], turns, clamped = 0 }) {
+export function summarise({ posted, unplaced = [], dropped, turns, clamped = 0 }) {
   const lines = [`AI review: ${posted.length} inline comment${posted.length === 1 ? "" : "s"}.`];
   // A clamped comment is not on the line the model named. It is posted anyway, and the reader is told how many moved,
   // because a comment that silently drifts is worse than one that says it drifted.
@@ -254,12 +254,6 @@ export function summarise({ posted, unplaced = [], dropped, uncovered: missing =
         return `- ${sev}${where}${quote}\n  ${sanitise(u.body || "").slice(0, 400)}${marker}`;
       }),
       unplaced.length > 15 ? `- …and ${unplaced.length - 15} more, in this run's notes` : "",
-    );
-  }
-  if (missing.length) {
-    lines.push(
-      `**Not reviewed:** the agent never opened ${missing.length} changed file${missing.length === 1 ? "" : "s"} — ` +
-        missing.map((p) => `\`${p}\``).join(", "),
     );
   }
   if (dropped.length) {

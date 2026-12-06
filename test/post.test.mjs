@@ -233,15 +233,15 @@ test("a body cannot mention, beacon or run long", () => {
   assert.match(body, /<!-- ai-review:[0-9a-f]{16} -->$/, "the marker survives the sanitiser");
 });
 
-test("the summary names uncovered files, outside findings and dropped ones", () => {
+test("the summary reports outside findings and dropped ones, and claims nothing about what was read", () => {
   const { posted, unplaced, dropped } = buildReview({ findings, diff: DIFF });
-  const text = summarise({ posted, unplaced, dropped, uncovered: ["src/services/scores.test.ts"], turns: 12 });
+  const text = summarise({ posted, unplaced, dropped, turns: 12 });
   assert.match(text, /AI review: 2 inline comments/);
-  assert.match(text, /Not reviewed:.*scores\.test\.ts/);
   // Outside the diff is a channel, not a rejection: the file is named so a reader can open it.
   assert.match(text, /Outside the change\*\* \(3\)/);
   assert.match(text, /src\/services\/scores\.ts/);
   assert.match(text, /12 turns/);
+  assert.ok(!/Not reviewed/.test(text), "no claim about files the agent did or did not open");
 });
 
 test("a CRLF diff parses the same as an LF one", () => {
@@ -274,16 +274,13 @@ test("a diff with mixed line endings parses", () => {
 });
 
 test("paths normalise across separators, ./ and an absolute checkout path", async () => {
-  const { normalisePath, uncovered } = await import("../src/lib/coverage.mjs");
+  const { normalisePath } = await import("../src/lib/coverage.mjs");
   const bs = String.fromCharCode(92);
   const cr = String.fromCharCode(13);
 
   assert.equal(normalisePath(`.${bs}src${bs}services${bs}scores.ts`), "src/services/scores.ts");
   assert.equal(normalisePath(`./src/services/scores.ts${cr}`), "src/services/scores.ts");
   assert.equal(normalisePath("/home/runner/work/repo/repo/src/services/scores.ts", "/home/runner/work/repo/repo"), "src/services/scores.ts");
-
-  const opened = new Set([normalisePath(`.${bs}src${bs}services${bs}scores.ts`)]);
-  assert.deepEqual(uncovered(["src/services/scores.ts", "src/services/scores.test.ts"], opened), ["src/services/scores.test.ts"]);
 });
 
 // Everything the agent writes ends up in a rendered review body, and a *dropped* finding is still agent text. Measured
@@ -296,7 +293,7 @@ test("a dropped finding is sanitised too, and a marker cannot be forged into a b
     ],
     diff: DIFF,
   });
-  const text = summarise({ posted: [], dropped, uncovered: [], turns: 1 });
+  const text = summarise({ posted: [], dropped, turns: 1 });
   assert.ok(!text.includes("![b][r]"), "reference-style image syntax is stripped");
   assert.ok(!text.includes("evil.example"), "and so is its definition line, which is the beacon");
   assert.ok(!/(?<!\\)@team/.test(text), "mentions are escaped in the summary as well");

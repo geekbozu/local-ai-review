@@ -45,7 +45,3 @@ export function openedFiles(jsonlPath, { root = "" } = {}) {
 
   return { opened, turns };
 }
-
-export function uncovered(touched, opened, root = "") {
-  return touched.map((p) => normalisePath(p, root)).filter((p) => !opened.has(p));
-}

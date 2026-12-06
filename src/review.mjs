@@ -9,7 +9,7 @@ import { join, dirname, delimiter } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadConfig, loadConfigFromRef } from "./lib/config.mjs";
 import { normaliseBaseUrl } from "./lib/url.mjs";
-import { openedFiles, uncovered } from "./lib/coverage.mjs";
+import { openedFiles } from "./lib/coverage.mjs";
 import { reviewOutcome } from "./lib/outcome.mjs";
 
 import { parseDiff, touchedPaths, diffStats } from "./lib/diff.mjs";
@@ -394,7 +394,6 @@ export async function run(options = {}) {
   const coverage = openedFiles(eventsFile, { root: workspace });
   const opened = coverage.opened;
   const turns = coverage.turns;
-  const missing = uncovered(touched, opened);
 
   if (env.GITHUB_STEP_SUMMARY) {
     const { appendFileSync } = await import("node:fs");
@@ -414,11 +413,9 @@ export async function run(options = {}) {
         "| Outcome | " + result.outcome + (ending.prose ? ` (${ending.prose} turn(s) wrote a call as prose)` : "") +
           (ending.truncated ? ` (${ending.truncated} turn(s) at the output ceiling)` : "") + " |",
         "| Files changed | " + touched.length + " |",
-        "| Files opened | " + opened.size + " |",
         "| Rules | " + (config.rules.length ? rules.restored.length + " from the base ref" : "none declared") + " |",
         "| Trace | `ai-review-run` artefact: `transcript.md` to read, `events.jsonl` for the evidence, `prompt.txt` for what it was told |",
         "",
-        missing.length ? "**Never opened:** " + missing.map((f) => "`" + f + "`").join(", ") : "",
         "",
       ].join(String.fromCharCode(10)),
     );

@@ -6,7 +6,6 @@
 import { appendFileSync, readFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { openedFiles, uncovered } from "./lib/coverage.mjs";
 import { parseDiff } from "./lib/diff.mjs";
 import { loadConfig, loadConfigFromRef } from "./lib/config.mjs";
 import { buildReview, existingMarkers, loadFindings, wasReported, summarise } from "./lib/posting.mjs";
@@ -105,8 +104,6 @@ async function main() {
 
   // With the repository root, so an absolute read path becomes the repo-relative one the diff uses. Without it the
   // gate reported every changed file as unopened while the agent had read all five.
-  const coverage = eventsFile ? openedFiles(eventsFile, { root: process.cwd() }) : { opened: new Set(), turns: 0 };
-  const missing = eventsFile ? uncovered([...parseDiff(diff).keys()], coverage.opened) : [];
 
   // Who we are, so a comment written by someone else cannot pass for one of ours. `/user` is a user-to-server endpoint
   // and an installation token gets nothing from it, which would have left this filter silently doing nothing; `/app`
@@ -141,7 +138,7 @@ async function main() {
   const skipped = posted.length - fresh.length;
 
   const clamped = fresh.filter((p) => p.clamped).length;
-  const body = summarise({ posted: fresh, unplaced: outside, dropped, uncovered: missing, turns: coverage.turns, clamped });
+  const body = summarise({ posted: fresh, unplaced: outside, dropped, turns: coverage.turns, clamped });
   const comments = fresh.map(({ path, line, start_line, start_side, side, body: text }) => ({
     path,
     line,
@@ -164,7 +161,6 @@ async function main() {
     outsideAlreadyReported: unplaced.length - outside.length,
     clamped,
     dropped: dropped.length,
-    uncovered: missing,
     turns: coverage.turns,
   };
   if (process.env.AI_REVIEW_NOTES && outside.length) {

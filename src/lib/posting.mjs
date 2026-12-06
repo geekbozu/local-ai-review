@@ -96,9 +96,11 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
       dropped.push({ reason: "not JSON", raw: String(f._malformed).slice(0, 120) });
       continue;
     }
-    // A place, not a text match: `line` is what the model names, and `quote` stays accepted so findings written before
-    // the schema changed still post.
-    if (!(f.path && (Number.isFinite(Number(f.line)) || f.quote) && f.body && f.severity)) {
+    // A place, not a text match: `line` is what the model names, and `quote` stays accepted for findings written before
+    // the schema changed. The check is the same strict one used below, so a present-but-unusable line (`""`, `true`,
+    // `null`) is a missing field rather than a finding with no location that still gets reported somewhere.
+    const hasLine = typeof f.line === "number" && Number.isInteger(f.line) && f.line >= 1;
+    if (!(f.path && (hasLine || f.quote) && f.body && f.severity)) {
       dropped.push({ reason: "missing field", path: f.path, line: f.line, quote: f.quote });
       continue;
     }

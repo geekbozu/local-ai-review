@@ -340,15 +340,16 @@ test("a hand-written finding is sanitised on the outside-the-change channel too"
 test("a line that is not a positive integer never reaches the poster", () => {
   // The findings file is a writable bind, so `line` can arrive from anything, not only the tool. `Number("")`,
   // `Number(true)` and `Number(null)` are all finite and would clamp to the first line of the first hunk.
-  // A value that is present but unusable still has a location field, so it is reported as outside the change. A value
-  // that is not a number at all leaves the finding with no location, which is a missing field.
-  for (const line of ["", true, null, 0, -4, 1.5]) {
+  // A value that is present but unusable is not a location at all, so the finding is a missing field rather than an
+  // outside-the-change report: there is nowhere to put it and nothing to anchor it to.
+  for (const line of ["", true, null, 0, -4, 1.5, "abc"]) {
     const { posted, unplaced, dropped } = buildReview({
       findings: [{ path: "src/services/scores.ts", line, severity: "high", confidence: 9, body: "junk line" }],
       diff: DIFF,
     });
     assert.equal(posted.length, 0, `line=${JSON.stringify(line)} must not post`);
-    assert.equal(unplaced.length, 1, `line=${JSON.stringify(line)} is unplaced`);
+    assert.equal(dropped.length, 1, `line=${JSON.stringify(line)} is a missing field`);
+    assert.equal(unplaced.length, 0);
   }
 });
 

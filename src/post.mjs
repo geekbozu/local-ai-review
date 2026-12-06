@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { openedFiles, uncovered } from "./lib/coverage.mjs";
 import { parseDiff } from "./lib/diff.mjs";
 import { loadConfig, loadConfigFromRef } from "./lib/config.mjs";
-import { buildReview, existingMarkers, loadFindings, similar, summarise } from "./lib/posting.mjs";
+import { buildReview, existingMarkers, loadFindings, wasReported, summarise } from "./lib/posting.mjs";
 
 
 async function api(path, init = {}) {
@@ -133,13 +133,11 @@ async function main() {
     [...seenComments, ...priorReviews.filter((r) => !me || r.user?.login === me).map((r) => ({ body: r.body, user: r.user }))],
     { login: me },
   );
-  const outside = unplaced.filter((u) => !existing.has(u.marker));
-  // A marker that already exists is only a duplicate if the words agree. The marker is a place, and a later run can find a
-  // different defect at the same one; suppressing that loses a real finding with no trace.
-  const fresh = posted.filter((p) => {
-    const prior = existing.get(p.marker);
-    return !prior || !prior.some((body) => similar(body, p.body));
-  });
+  const outside = unplaced.filter((u) => !wasReported(existing, u.marker, u.body));
+  // A marker that already exists is only a duplicate if the words agree — for the inline channel and the summary channel
+  // alike. The marker is a place, and a later run can find a different defect at the same one; suppressing that loses a
+  // real finding with no trace.
+  const fresh = posted.filter((p) => !wasReported(existing, p.marker, p.body));
   const skipped = posted.length - fresh.length;
 
   const clamped = fresh.filter((p) => p.clamped).length;

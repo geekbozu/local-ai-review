@@ -211,12 +211,23 @@ export function existingMarkers(comments, { login = null } = {}) {
     // diff. Failing closed here means a run that cannot identify its own token re-posts findings rather than letting one
     // be suppressed — noise instead of silence.
     if (!login || c.user?.login !== login) continue;
-    for (const m of String(c.body || "").matchAll(/<!-- ai-review:([0-9a-f]{16}) -->/g)) {
+    const text = String(c.body || "");
+    for (const m of text.matchAll(/<!-- ai-review:([0-9a-f]{16}) -->/g)) {
+      // The text that belongs to THIS marker, not the whole comment: a review summary carries several markers, and
+      // comparing a new finding against all of them would call two unrelated statements similar.
+      const around = text.slice(Math.max(0, m.index - 400), m.index);
       if (!found.has(m[1])) found.set(m[1], []);
-      found.get(m[1]).push(c.body || "");
+      found.get(m[1]).push(around);
     }
   }
   return found;
+}
+
+// Has this exact finding already been posted? A shared marker is a shared place, not a duplicate: a later run can find a
+// different defect on the same line, or a different sentence about the same untouched file.
+export function wasReported(found, marker, body) {
+  const prior = found.get(marker);
+  return Boolean(prior && prior.some((text) => similar(text, body)));
 }
 
 export function summarise({ posted, unplaced = [], dropped, uncovered: missing = [], turns, clamped = 0 }) {

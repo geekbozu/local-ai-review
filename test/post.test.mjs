@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseDiff, resolveQuote, touchedPaths } from "../src/lib/diff.mjs";
-import { buildReview, existingMarkers, similar, summarise } from "../src/lib/posting.mjs";
+import { buildReview, existingMarkers, similar, summarise, wasReported } from "../src/lib/posting.mjs";
 
 const DIFF = `diff --git a/src/services/scores.ts b/src/services/scores.ts
 index 1111111..2222222 100644
@@ -483,4 +483,31 @@ test("every marker in one body is read, not just the first", () => {
 test("the same place is not a duplicate when the words differ", () => {
   assert.equal(similar("the builder is not awaited, data is undefined", "the builder is not awaited — data is undefined!"), true);
   assert.equal(similar("the builder is not awaited", "the error is discarded and callers see null"), false);
+});
+
+test("a different outside-the-change finding is not swallowed by a shared marker", () => {
+  // Two runs, same untouched file, same severity: the summary the first run posted carries a marker for its finding.
+  const first = summarise({
+    posted: [],
+    unplaced: [{ path: "README.md", line: 3, severity: "low", body: "the README still tells callers to use maybeSingle", marker: "aaaaaaaaaaaaaaaa" }],
+    dropped: [],
+    uncovered: [],
+    turns: 3,
+  });
+  const found = existingMarkers([{ user: { login: "github-actions[bot]" }, body: first }], { login: "github-actions[bot]" });
+  assert.equal(found.size, 1);
+
+  // The same sentence again is already reported.
+  assert.equal(
+    wasReported(found, "aaaaaaaaaaaaaaaa", "the README still tells callers to use maybeSingle"),
+    true,
+    "the same words are a duplicate",
+  );
+
+  // A different defect on the same untouched file is not.
+  assert.equal(
+    wasReported(found, "aaaaaaaaaaaaaaaa", "the CHANGELOG section describing stock reads was never updated"),
+    false,
+    "different words are a new finding and must be reported",
+  );
 });

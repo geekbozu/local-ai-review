@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 test("the eval writes its own files beside the work tree, never inside it", () => {
-  const source = readFileSync(new URL("../tools/eval.mjs", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../tools/sweep.mjs", import.meta.url), "utf8");
 
   assert.doesNotMatch(source, /\/work\/\.eval/, "no harness file may live under /work");
   assert.match(source, /"-e", "EVENTS_FILE=\/io\/events\.jsonl"/, "events go to the io mount");

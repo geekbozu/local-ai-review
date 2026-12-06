@@ -53,6 +53,7 @@ that holds the credential.**
 | D19 | Findings the diff cannot carry are reported in the **review summary** | GitHub carries an inline comment only on a line in the diff; the summary is the only channel that can name any file |
 | D20 | The deployment names the **kind** of backend in config; the host is its `base-url` | A configuration file is written by the pull request under review. A host in it would point the loader at a server the branch chose, with the endpoint key attached |
 | D21 | A loader that finds the box down **skips**; one that is refused **fails** | The two need different answers, and a regex over an error message got both wrong |
+| D22 | The eval **writes config, runs the container, records the row** — nothing else | No locking (the caller owns it), no model loading (the action's loader does it from the config), no scoring. Findings are read against the defects and the verdict is written beside the row |
 
 
 Model measurements and the sampler rows that came from them: [`model-testing.md`](model-testing.md).
@@ -91,7 +92,8 @@ src/lib/url.mjs           endpoint normalisation (the /v1 that is always missing
 src/render-transcript.mjs the always-run step that renders a checkable transcript
 src/extensions/           report/list findings, finish, the budget, per-tool result caps
 tools/proxy.mjs           dev only: logs what the client puts on the wire
-tools/eval.mjs            the sweep: fixture, settings matrix, container run, one row per run
+tools/sweep.mjs           the sweep: fixture, settings matrix, container run, one row per run
+tools/eval/metrics.mjs    event stream → the numbers on a row (no scoring: the report is read)
 tools/report.mjs          a sweep as JSON: planted defects + everything filed
 tools/tokrate.mjs         the server's own prefill and decode rates, and what they cost
 tools/leak-audit.mjs      dev only: what a public copy would leak
@@ -112,7 +114,7 @@ sandbox off is a flag that eventually gets set, and that failure is silent.
 The settings override is the only environment variable, and it is the only one that cannot weaken anything: it changes
 samplers, it is validated like the config file, and it cannot reach the sandbox, the client, or the poster.
 
-The harness (`tools/eval.mjs`) runs in a container with bubblewrap, so a sweep tests the sandboxed path rather than a
+The harness (`tools/sweep.mjs`) runs in a container with bubblewrap, so a sweep tests the sandboxed path rather than a
 bypass: `npm run eval -- --repo ../YourRepo --settings tools/eval/samplers.json --runs 2`.
 
 ## Verification

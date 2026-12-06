@@ -194,7 +194,7 @@ test("the reporting contract names every field a finding is filed with", async (
   const { buildPrompt } = await import("../src/lib/prompt.mjs");
   const prompt = buildPrompt({ touched: ["a.ts"], baseRef: "origin/main", severityFloor: "medium" });
   const block = prompt.slice(prompt.indexOf("## Reporting"), prompt.indexOf("## When you are finished"));
-  for (const field of ["path:", "quote:", "line:", "severity:", "confidence:", "body:"]) {
+  for (const field of ["name:", "path:", "line:", "severity:", "confidence:", "body:"]) {
     assert.ok(block.includes(field), `the reporting block must name ${field}`);
   }
   assert.ok(block.includes("nothing below medium is posted"), "the configured floor reaches the model");

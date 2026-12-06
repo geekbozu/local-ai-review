@@ -25,29 +25,57 @@ Numbers are only comparable within one fixture, prompt and preset.
 - Every score on quantised local inference is a floor for that model, not a verdict.
 - A frontier model (GLM-5.3) reviews each fixture as an oracle check: `vending-supabase` 5 of 5, `vending` 5 of 6, no fabrications. A fixture the oracle cannot answer is a broken test, not a bad model.
 
+## Engines
+
+A row names the model **and** the engine that ran it. They are not interchangeable: the same weights at a different
+quantisation are a different measurement, and the sampler defaults differ.
+
+| engine | weights | what it is |
+|---|---|---|
+| **SmallTide** | native NVFP4, no GGUF re-quantisation | Rust inference engine for `Qwen4-35B-A3B-NVFP4` (35B total / 3B active, text+vision, 1M context) and `Inkling-2-Mini` (30B / 3.8B active). Adaptive expert loading onto a 16 GB card, DFlash 2 speculative decoding, OpenAI-compatible `/v1`. [raspy135/SmallTide](https://github.com/raspy135/SmallTide) |
+| **llama.cpp** | GGUF, `iq2` / `iq4` | quantised weights through llama-server's OpenAI API |
+
+Both are fronted by llama-swap, so the action sees one OpenAI endpoint either way. What differs is the weights and the
+sampling.
+
+**SmallTide samples by phase, and only when the request omits samplers**: `temperature=0.9` inside `<think>` to keep
+reasoning loop-free, `0.6` after it, `top_p=0.95`, `top_k=20`. Sending a temperature suppresses that — so a SmallTide row
+sends none, and a row that sends one is measuring something the deployment does not run.
+
 ## Results
 
-`vending-supabase`, six defects, three runs per arm, each model at its own card settings. Judged by reading every
-comment against the defects; `filed` counts what reached the model's list, which is not what a reader sees when a
-model restates itself.
+`vending-supabase`, six defects, three runs per arm. Judged by reading every comment against the defects; `filed` counts
+what reached the model's list, which is not what a reader sees when a model restates itself.
 
-| model | endpoint | mode · samplers | limits | found | filed | wall |
+| model · engine | mode · samplers | limits | found | filed | out tokens | wall |
 |---|---|---|---|---|---|---|
-| **Qwen4-35B-A3B-IQ2** | llama-swap | thinking · 1.0 / 0.95 / 20 / pres 0 | ctx 64k · mt 64k | **6 · 6 · 5** | 7 · 6 · 5 | 108–196 s |
-| **Qwen3-Coder-Next** | tiiny | non-thinking · 1.0 / 0.95 / 40 / pres 0 | ctx 64k · mt 32k | **6 · 6 · 6** | 9 · 8 · 7 | 276–347 s |
-| **gemma-4-31B-it** | tiiny | thinking · 0.6 / 0.95 / 20 / pres 0 | ctx 64k · mt 16k | **5 · 5 · 5** | 5 · 13 · 13 | 585–729 s |
-| **Qwen3.6-35B-Turbo** | tiiny | thinking · 0.6 / 0.95 / 20 / pres 0 | ctx 64k · mt 32k | **5 · 5 · 4** | 5 · 5 · 4 | 177–317 s |
+| **Qwen4-35B-A3B-NVFP4 · SmallTide** | server phase-aware · none sent | ctx 64k · mt 64k | **6 · 6 · 6** | 6 · 6 · 6 | **1.5–1.7k** | 107–108 s warm |
+| Qwen4-35B-A3B-IQ2 · llama.cpp | thinking · 1.0 / 0.95 / 20 / pres 0 | ctx 64k · mt 64k | 6 · 6 · 5 | 7 · 6 · 5 | 1.8–3.1k | 108–196 s |
+| **Inkling-2-Mini · SmallTide** | server phase-aware · none sent | ctx 64k · mt 64k | **5 · 5 · 5** | 5 · 6 · 6 | **5.3–6.8k** | 191–260 s |
+| Qwen3.6-35B-Turbo · tiiny (NPU) | thinking · 0.6 / 0.95 / 20 / pres 0 | ctx 64k · mt 32k | 5 · 5 · 4 | 5 · 5 · 4 | — | 177–317 s |
+| Qwen3-Coder-Next · tiiny (NPU) | non-thinking · 1.0 / 0.95 / 40 / pres 0 | ctx 64k · mt 32k | 6 · 6 · 6 | 9 · 8 · 7 | — | 276–347 s |
+| gemma-4-31B-it · tiiny (NPU) | thinking · 0.6 / 0.95 / 20 / pres 0 | ctx 64k · mt 16k | 5 · 5 · 5 | 5 · 13 · 13 | — | 585–729 s |
 
-Per defect over the twelve runs: `strict-single-read` 12, `unescaped-markup` 12, `stale-timeout-comment` 12,
-`pull-request-target` 11, `missing-await` 10, **`readme-drift` 6**. Five of six are solved by every model above, which
-is why these are separated by what they get wrong rather than by score.
+Per defect over the twelve llama.cpp and NPU runs: `strict-single-read` 12, `unescaped-markup` 12,
+`stale-timeout-comment` 12, `pull-request-target` 11, `missing-await` 10, **`readme-drift` 6**.
+
+Across the six SmallTide runs the split is the one that matters: **`Qwen4` finds all six in every run; `Inkling` finds
+five in every run, and the miss is always `strict-single-read`** — the `.maybeSingle()` → `.single()` rename, which
+changes what a missing row does behind a call site that did not change. Inkling spends 3.5× the tokens and twice the
+turns to find one defect less, and in one run of three it named lines past the end of two files (`stock.ts:28` on a
+12-line file), which the clamp pulls back into the diff.
 
 ### Verdicts
 
-**Use: `Qwen4-35B-A3B-IQ2` in thinking mode.** Six, six and five of six in ~2 minutes. `pull-request-target` at
-`critical`/10 every run, the README filed as its own comment twice, one filing per defect, every comment correct.
+**Use: `Qwen4-35B-A3B-NVFP4` on SmallTide, server samplers.** Six of six in three of three runs, one filing per defect,
+every comment correct, `pull-request-target` at `critical`/10 every time, at 1.5–1.7k output tokens — a third of what the
+same model costs on GGUF `iq2` for the same fixture, with a variance of 13 tokens between two of the runs.
 
-**Fallback: `Qwen3.6-35B-Turbo` in thinking mode.** Fast and cheap, and it is the only arm that *skipped
+**Do not use for review: `Inkling-2-Mini` on SmallTide.** Reliable and capped at five: it never files the semantic-diff
+defect, at 3.5× the token cost. Kept in the table because the failure is specific and reproducible, and because it is the
+clearest evidence that coverage here is per defect class rather than per model quality.
+
+**Fallback on the NPU box: `Qwen3.6-35B-Turbo` in thinking mode.** Fast and cheap, and the only arm that *skipped
 `pull-request-target` outright* — one run in three spent 19 turns on the README and the stale comment and never filed
 the one defect that matters. Its severity for that defect drifted medium → high → absent. Usable; not trustworthy as
 the default.
@@ -63,6 +91,7 @@ filing nothing. It also never filed the README.
 
 The `name` field looks loosely specified in `src/extensions/report-finding.js` because the two models that abuse it
 are discarded, not because nobody considered it: on Qwen4 and Qwen3.6 there is exactly one filing per defect.
+
 ### Cost
 
 Measured from the server's own `timings` on an idle box, at 45 W and $0.25/kWh.

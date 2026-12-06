@@ -71,6 +71,86 @@ jobs:
 
 Then add a `.ai-review.json` at the repository root. No file, no review — that is the opt-in.
 
+## Running as a service
+
+The action reviews the pull request it was woken for. A service watches instead: it polls the repositories you name,
+reviews one pull request at a time, and remembers what it has already reviewed. Same review underneath — the same
+prompt, the same sandbox, the same poster.
+
+```bash
+docker run -d --restart unless-stopped --name ai-review \
+  -v /srv/ai-review/data:/data \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -p 8080:8080 \
+  ai-review-service:local
+```
+
+`/data` holds `service.json`, `app.pem`, and the state the service keeps. Mount it at the same path on the host and in
+the container: each review runs in its own container, started through the Docker socket, so its mounts have to name host
+paths.
+
+### Bring your own GitHub App
+
+The service acts as a GitHub App, not as you, so reviews arrive as `<app>[bot]`. Create one per deployment:
+
+**<https://github.com/settings/apps/new>**
+
+| field | value |
+|---|---|
+| GitHub App name | anything unique, e.g. `ai-review-acme` |
+| Homepage URL | any URL; the App is never visited |
+| Identifying and authorizing users | leave blank, and do **not** tick "Request user authorization (OAuth) during installation" — the service never acts as a user |
+| Post installation | leave blank, "Redirect on update" unticked |
+| Webhook → **Active** | **unticked** — the service polls, so there is no inbound endpoint to secure |
+| Where can this App be installed? | only on this account, unless you want it on an organisation |
+
+**Repository permissions** — these three, nothing else:
+
+| permission | setting | why |
+|---|---|---|
+| **Contents** | read-only | to fetch the pull request |
+| **Pull requests** | read and write | to post the review |
+| **Metadata** | read-only | required by GitHub |
+
+Leave organisation and account permissions at no access, and subscribe to no events. "Expire user authorization tokens"
+only governs user OAuth tokens, which this never mints; installation tokens are always one hour and re-minted from the
+App's key, so the setting does not matter here.
+
+Then, on the App's page:
+
+1. Note the **App ID** at the top — that is `app.id` in `service.json`.
+2. **Private keys → Generate a private key**. Rename it `app.pem`, put it in `/data`, and `chmod 600` it. The poller
+   reads it; the review containers never see it.
+3. **Install App** → choose the account → pick the repositories → Install.
+
+`service.json`:
+
+```json
+{
+  "repos": ["owner/name"],
+  "app": { "id": 1234567, "keyFile": "/data/app.pem" },
+  "trust": { "sameRepo": true, "authors": [] },
+  "image": "ai-review-eval:latest",
+  "runtime": null,
+  "admin": { "port": 8080, "token": "a long random string" }
+}
+```
+
+- `trust.sameRepo` skips pull requests from forks; `trust.authors` limits reviews to named logins. Both empty reviews
+  everything.
+- `runtime`: `"runsc"` puts each review in gVisor (which needs `AI_REVIEW_BOUNDARY=container`, set for you, and a
+  repository configured with `"sandbox": "container"`); `null` uses the default runtime and `bubblewrap` inside the
+  review container.
+- `admin`: `GET /health`, `GET /state`, and `POST /review {"repo":"owner/name","pr":12}` to force one review through
+  the same path a poll uses. A token is required whenever a port is set — a container has no useful loopback.
+
+Test a tick without waiting for a pull request:
+
+```bash
+docker run --rm -v /srv/ai-review/data:/data \
+  --entrypoint node ai-review-service:local /app/src/service/main.mjs --once
+```
+
 ## `.ai-review.json`
 
 Everything is optional; the defaults are the tool's opinion about a reviewer, not about your hardware.

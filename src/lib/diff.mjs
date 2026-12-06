@@ -44,6 +44,10 @@ export function parseDiff(text) {
     }
 
     if (raw.startsWith("\\")) continue; // "\ No newline at end of file"
+    // A diff that ends with a newline splits into a trailing empty element. Counting it as a context line invents a line
+    // past the end of every file — measured on a 12-line file, which offered line 13 — and `resolveLine` then clamps a
+    // finding onto it, where GitHub answers 422 and the whole review is lost. A genuinely blank context line is " ", not "".
+    if (raw === "") continue;
     if (raw.startsWith("+")) {
       file.added.push({ line: newLine++, text: normalise(raw.slice(1)), hunk: file.hunks });
       continue;

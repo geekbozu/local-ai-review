@@ -38,26 +38,31 @@ model restates itself.
 | **gemma-4-31B-it** | tiiny | thinking · 0.6 / 0.95 / 20 / pres 0 | ctx 64k · mt 16k | **5 · 5 · 5** | 5 · 13 · 13 | 585–729 s |
 | **Qwen3.6-35B-Turbo** | tiiny | thinking · 0.6 / 0.95 / 20 / pres 0 | ctx 64k · mt 32k | **5 · 5 · 4** | 5 · 5 · 4 | 177–317 s |
 
-Per defect over the 12 runs: `strict-single-read` 12, `unescaped-markup` 12, `stale-timeout-comment` 12,
-`pull-request-target` 11, `missing-await` 10, **`readme-drift` 6**.
+Per defect over the twelve runs: `strict-single-read` 12, `unescaped-markup` 12, `stale-timeout-comment` 12,
+`pull-request-target` 11, `missing-await` 10, **`readme-drift` 6**. Five of six are solved by every model above, which
+is why these are separated by what they get wrong rather than by score.
 
-### What the arms actually differ on
+### Verdicts
 
-- **Qwen4 misses nothing that matters.** `pull-request-target` at `critical`/10 in all three runs, the README filed as
-  its own comment twice, every comment factually correct. Its worst run is one missing README.
+**Use: `Qwen4-35B-A3B-IQ2` in thinking mode.** Six, six and five of six in ~2 minutes. `pull-request-target` at
+`critical`/10 every run, the README filed as its own comment twice, one filing per defect, every comment correct.
 
-- **Coder-Next finds everything and says it too often.** 24 comments over three runs for 18 defects, all correct: the
-  restatements move between runs, so cross-run dedupe cannot rely on stable phrasing. Within a run the poster collapses
-  identical content, not different words for it.
+**Fallback: `Qwen3.6-35B-Turbo` in thinking mode.** Fast and cheap, and it is the only arm that *skipped
+`pull-request-target` outright* — one run in three spent 19 turns on the README and the stale comment and never filed
+the one defect that matters. Its severity for that defect drifted medium → high → absent. Usable; not trustworthy as
+the default.
 
-- **31B gets the serious defect right and the cheap one wrong.** `pull-request-target` `critical`/10 every run, and it
-  never filed the README. It also put **floating-point values in the finding name** (`1.2424242424242424` …) in two
-  runs out of three, which defeats create-or-replace and tripled its filings; the poster's content dedupe still posts
-  five comments.
+**Do not use: `Qwen3-Coder-Next`.** It finds six of six every run and files 24 comments for 18 defects, and the
+restatements move between runs — so a maintainer gets two or three comments per defect and stops reading. A review
+nobody reads is worse than one that misses a defect they would have caught.
 
-- **Qwen3.6 is the one that skips the reason to review.** One run in three missed `pull-request-target` outright while
-  filing the stale comment and the README, and its severity for that defect drifted medium → high → absent.
+**Do not use: `gemma-4-31B-it`.** Ten minutes per review, and it will not use the naming field: two runs of three put
+floating-point values in `name` (`1.2424242424242424` …), which turns create-or-replace into append — five findings
+became thirteen filings. The poster's content dedupe still posts five comments, but the model spent eight turns
+filing nothing. It also never filed the README.
 
+The `name` field looks loosely specified in `src/extensions/report-finding.js` because the two models that abuse it
+are discarded, not because nobody considered it: on Qwen4 and Qwen3.6 there is exactly one filing per defect.
 ### Cost
 
 Measured from the server's own `timings` on an idle box, at 45 W and $0.25/kWh.

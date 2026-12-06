@@ -222,6 +222,54 @@ test("a firmware that stops reporting active_request_count is treated as busy, n
   assert.ok(!fake.calls.some((c) => c.includes("/stop")), "never evicts when idleness is unknown");
 });
 
+test("a null or non-numeric active_request_count is unknown, and unknown is busy", async () => {
+  // Number(null) === 0 and Number("") === 0: a nullable field must not read as idle, or a generating model gets evicted.
+  for (const value of [null, undefined, "", "unknown", "0", 2]) {
+    const fake = await gateway({ instances: [{ model_id: "someone/else", status: "running", progress: 100, active_request_count: value }] });
+    await assert.rejects(() => build(fake.url, { budgetMs: 5000, busyMs: 100 }).ensure("org/model"), (err) => err.environmental === true);
+    await fake.close();
+    assert.ok(!fake.calls.some((c) => c.includes("/stop")), `never evicts when the count is ${JSON.stringify(value)}`);
+  }
+});
+
+test("an instance list the adapter cannot read is a skip, not an empty box", async () => {
+  // A renamed key used to read as "nothing is running", which is the opposite of safe.
+  const fake = await gateway({});
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/api/v1/models/running")) {
+      return new Response(JSON.stringify({ running: [], instances: { active: [] } }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return realFetch(url, init);
+  };
+  try {
+    await assert.rejects(() => build(fake.url).ensure("org/model"), (err) => err.environmental === true);
+  } finally {
+    globalThis.fetch = realFetch;
+    await fake.close();
+  }
+});
+
+test("a healthy device whose /health body mentions 502 is not treated as locked", async () => {
+  const fake = await gateway({
+    instances: [{ model_id: "org/model", status: "running", progress: 100, active_request_count: 0 }],
+    served: ["org/model"],
+  });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/health")) {
+      return new Response(JSON.stringify({ status: "healthy", uptime_502_ms: 12, version: "0.1.60-502" }), { status: 200 });
+    }
+    return realFetch(url, init);
+  };
+  try {
+    await build(fake.url).ensure("org/model");
+  } finally {
+    globalThis.fetch = realFetch;
+    await fake.close();
+  }
+});
+
 test("a firmware without /health is still served", async () => {
   // /health is a diagnostic, not a gate: 0.1.60 has it, another build may not, and neither may stop a review.
   const fake = await gateway({

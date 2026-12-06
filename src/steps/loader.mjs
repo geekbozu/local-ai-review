@@ -56,6 +56,13 @@ const request = async (url, init = {}, requestMs = REQUEST_MS) => {
   }
 };
 
+// Idle means a number that is zero. Anything else — missing, null, a string that is not a number — is unknown, and an
+// unknown box must never be evicted. Two copies of this predicate is how one of them got it wrong.
+// Idle is the number 0 and nothing else. `null`, a missing field, `""`, `"0"` and any other encoding are unknown, and
+// an unknown box must never be evicted — `Number(null)` and `Number("")` are both 0, which is how a nullable field reads
+// as idle. Two copies of this predicate is how one of them got it wrong; there is one.
+const busyInstance = (i) => !(typeof i?.active_request_count === "number" && i.active_request_count === 0);
+
 const json = (text) => {
   try {
     return JSON.parse(text);
@@ -102,8 +109,12 @@ const tiiny = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budgetMs 
     if (!res.ok) throw failure(`tiiny said ${res.status} listing running models: ${res.text.slice(0, 160)}`, notReady(res.status, res.text));
     const body = json(res.text);
     if (!body) throw failure(`tiiny answered /models/running with something that is not JSON: ${res.text.slice(0, 120)}`, false);
-    // `.running` is the id list; `.instances.running` carries the per-instance detail (port, active_request_count).
-    return (body.instances?.running || []).filter((i) => i?.model_id);
+    // `.instances.running` carries the per-instance detail; `.running` is only the id list. A firmware that renames or
+    // reshapes this must not read as "nothing is running" — that is how eviction would stampede — so an unusable list is
+    // a skip, not an empty box. Instances without a `model_id` are kept: they still count as busy.
+    const list = body.instances?.running;
+    if (!Array.isArray(list)) throw failure("tiiny answered /models/running without an instance list", true);
+    return list.filter(Boolean);
   };
 
   // What the gateway will actually route to. `/api/v1/models/running` reports a model "running" a second or two before
@@ -119,7 +130,7 @@ const tiiny = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budgetMs 
   // so it is worth one call to say so. A firmware without /health answers 404 and that must not stop the run.
   const locked = async () => {
     const res = await request(`${origin}/health`, {}, requestMs);
-    return /502|bad gateway/i.test(`${res.status} ${res.text}`);
+    return res.status === 502;
   };
 
   const stop = async (id) => call(`/api/v1/models/${encodeURIComponent(id)}/stop`, { method: "POST" });
@@ -152,7 +163,7 @@ const tiiny = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budgetMs 
         if (!mine && !launched) {
           // Absent is not zero. A firmware that stops reporting the field would otherwise look idle, and eviction would
         // interrupt whatever is generating — the one thing this adapter promises never to do.
-        const busy = instances.filter((i) => i.active_request_count === undefined || Number(i.active_request_count) > 0);
+        const busy = instances.filter(busyInstance);
           if (!busy.length) busiestSince = null;
           if (busy.length) {
             // Somebody is generating. Never evict mid-generation; give them a bounded chance to finish, then skip.
@@ -180,10 +191,10 @@ const tiiny = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budgetMs 
               throw failure(`${model} does not fit on this box: ${String(plan.message).slice(0, 140)}`, false);
             }
             for (const id of evict) {
-              // The plan took a round trip to fetch; somebody may have started a generation since. Look again, and give
-              // up on eviction for this run if so.
+              // The plan took a round trip to fetch; somebody may have started a generation since. Look again, and abandon
+              // the load entirely if so — waiting would mean evicting them later anyway.
               const now = await resident();
-              const taken = now.filter((i) => i.active_request_count === undefined || Number(i.active_request_count) > 0);
+              const taken = now.filter(busyInstance);
               if (taken.length) {
                 throw failure(
                   `the tiiny started serving ${taken.map((i) => i.model_id).join(", ")} while planning the load; not evicting`,

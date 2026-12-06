@@ -22,7 +22,7 @@ const baseUrl = arg("base-url", process.env.AI_REVIEW_BASE_URL);
 const key = arg("key", process.env.AI_REVIEW_API_KEY || "local");
 const model = arg("model");
 if (!baseUrl || !model) {
-  console.error("usage: node tools/tokrate.mjs --base-url <url>/v1 --model <id> [--device tiiny|swap|none]");
+  console.error("usage: node tools/tokrate.mjs --base-url <url>/v1 --model <id> [--loader tiiny|llama-swap|none]");
   process.exit(2);
 }
 

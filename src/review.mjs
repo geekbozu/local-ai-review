@@ -42,9 +42,6 @@ const git = (args, dir = process.cwd()) =>
 // A 45-minute job that prints nothing for 45 minutes is indistinguishable from a wedged one, and the only evidence
 // afterwards was a JSONL file on a runner that no longer exists. This prints as it goes and the same numbers go to
 // the step summary, so a log answers "was it working" without a re-run.
-// Enough consecutive failures to call the endpoint dead rather than flaky. Three spaced â‰ˆ a minute of trying.
-const MAX_MODEL_ERRORS = 3;
-
 
 // The workflow. `options` is the seam tests use â€” a stand-in client, or a dry run that stops before the model. It is a
 // function argument and never an environment variable: a flag that can switch the sandbox off is a flag that eventually

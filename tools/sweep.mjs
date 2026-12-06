@@ -180,11 +180,15 @@ for (const combo of combos) {
         image,
         "sh", "-c", "mkdir -p /io && node /action/src/review.mjs",
       ], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
-      containerLog = String(out || "");
+      // A skip exits 0, so `execFileSync` would drop stderr — which is where the reason is written. `run` is the
+      // spawnSync result; reading `out` here silently stored the sweep's own output path instead.
+      containerLog = String(run.stdout || "") + String(run.stderr || "");
+      if (run.status !== 0) {
+        failure = String(run.stderr || run.stdout || `docker exited ${run.status}`).trim().split(String.fromCharCode(10)).slice(-4).join(" | ");
+      }
     } catch (err) {
-      // A failed run is a row, not the end of the sweep: the reason is the most useful thing a sweep can print.
-      containerLog = String(err.stdout || "") + String(err.stderr || "");
-      failure = String(err.stderr || err.stdout || err.message).trim().split(String.fromCharCode(10)).slice(-4).join(" | ");
+      // A failed spawn is a row, not the end of the sweep: the reason is the most useful thing a sweep can print.
+      failure = String(err.message || err);
     }
 
     // A skip exits 0, so nothing in the row explains it. The container log is the only record of why.

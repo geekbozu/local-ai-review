@@ -56,8 +56,6 @@ const request = async (url, init = {}, requestMs = REQUEST_MS) => {
   }
 };
 
-// Idle means a number that is zero. Anything else — missing, null, a string that is not a number — is unknown, and an
-// unknown box must never be evicted. Two copies of this predicate is how one of them got it wrong.
 // Idle is the number 0 and nothing else. `null`, a missing field, `""`, `"0"` and any other encoding are unknown, and
 // an unknown box must never be evicted — `Number(null)` and `Number("")` are both 0, which is how a nullable field reads
 // as idle. Two copies of this predicate is how one of them got it wrong; there is one.
@@ -162,8 +160,8 @@ const tiiny = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budgetMs 
 
         if (!mine && !launched) {
           // Absent is not zero. A firmware that stops reporting the field would otherwise look idle, and eviction would
-        // interrupt whatever is generating — the one thing this adapter promises never to do.
-        const busy = instances.filter(busyInstance);
+          // interrupt whatever is generating — the one thing this adapter promises never to do.
+          const busy = instances.filter(busyInstance);
           if (!busy.length) busiestSince = null;
           if (busy.length) {
             // Somebody is generating. Never evict mid-generation; give them a bounded chance to finish, then skip.

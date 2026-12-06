@@ -81,12 +81,6 @@ Measure with one.
 
 ## What bites
 
-| Thing | What happens |
-|---|---|
-| **The base URL needs `/v1`** | The OpenAI-compatible base is `http(s)://<device>/v1`. Given the bare host, every request 404s with `{"detail":"Not Found"}` and nothing names the missing segment |
-| **Thinking counts toward `max_tokens`** | A thinking model with a small ceiling returns empty `content`, `finish_reason: "length"`, and the whole budget spent in `reasoning_content`. It reads as a refusal. Either raise the ceiling or send `chat_template_kwargs: {"enable_thinking": false}` |
-| **`max_tokens` is not the only ceiling** | The client can cap output too — Pi enforces the model entry's `maxTokens`, so the field that matters may not be the one in the request |
-| **`thinking` metadata can lie** | Some models report `thinking.supported: false` and think anyway |
 ### The gateway is the only interface
 
 Every call goes to the gateway origin. A model's own container listens on a port that moves with each load, needs no
@@ -94,6 +88,12 @@ authentication, and is not a promised interface: `GET /api/v1/models/running` re
 it. Readiness is `/v1/models` listing the model; eviction is gated on `active_request_count === 0`, so a review never
 interrupts a generation. Both hold on 0.1.39 and on the 0.1.60 surface.
 
+| Thing | What happens |
+|---|---|
+| **The base URL needs `/v1`** | The OpenAI-compatible base is `http(s)://<device>/v1`. Given the bare host, every request 404s with `{"detail":"Not Found"}` and nothing names the missing segment |
+| **Thinking counts toward `max_tokens`** | A thinking model with a small ceiling returns empty `content`, `finish_reason: "length"`, and the whole budget spent in `reasoning_content`. It reads as a refusal. Either raise the ceiling or send `chat_template_kwargs: {"enable_thinking": false}` |
+| **`max_tokens` is not the only ceiling** | The client can cap output too — Pi enforces the model entry's `maxTokens`, so the field that matters may not be the one in the request |
+| **`thinking` metadata can lie** | Some models report `thinking.supported: false` and think anyway |
 | **Models load and unload** | `GET /api/v1/models/running` lists what is loaded and, per instance, `active_request_count`; `/v1/models` lists only what the gateway will serve. Loading is asynchronous — wait for `/v1/models` to list the model, not for a port to open |
 | **`need_update` reads false while offline** | "No updates" can mean "no internet". A model update is `DELETE` then `POST /api/v1/models/{id}/download`; there is no update call in the API or the CLI |
 | **Response speed depends on output** | The server reports `timings.predicted_per_second`. Repetitive output (counting, tables) measured ~3x faster than prose on the same model in the same session, which is consistent with speculative decoding. Plan on the slow figure |

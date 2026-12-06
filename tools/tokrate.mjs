@@ -8,10 +8,10 @@
 // Run it against an IDLE box. A queued request reports the wait as prompt time: measured on a busy device,
 // prompt_per_second came back at 15 for a 58-token prompt.
 //
-//   node tools/tokrate.mjs --base-url http://192.168.68.82/v1 --model Qwen/Qwen3.6-35B-A3B-Turbo --device tiiny
-//   node tools/tokrate.mjs --base-url https://swap.internal.keepdream.in/v1 --model qwen4-35b-a3b-iq2 --device swap
+//   node tools/tokrate.mjs --base-url http://192.168.68.82/v1 --model Qwen/Qwen3.6-35B-A3B-Turbo --loader tiiny
+//   node tools/tokrate.mjs --base-url https://swap.internal.keepdream.in/v1 --model qwen4-35b-a3b-iq2 --loader llama-swap
 
-import { device } from "./eval/device.mjs";
+import { loader } from "../src/steps/loader.mjs";
 
 const arg = (name, fallback = null) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -30,7 +30,8 @@ const WATTS = Number(arg("watts", "45"));
 const PER_KWH = Number(arg("per-kwh", "0.25"));
 const base = baseUrl.replace(/\/$/, "");
 
-const box = device({ kind: arg("device", "none"), baseUrl, key });
+// The same loader the action uses, so this measures a box in the state a review would find it.
+const box = loader({ kind: arg("loader", "none"), baseUrl, key });
 await box.ensure(model);
 
 // A prompt of known size for prefill. Content does not matter; token count does, and the server reports it.

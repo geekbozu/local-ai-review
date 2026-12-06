@@ -29,8 +29,8 @@ image: ai-review-service        poller + bwrap + node + git + the action's src/
 1. **Poll.** Every couple of minutes, list the open PRs. Skip drafts, closed PRs, PRs we already reviewed at this
    commit, and PRs that fail the trust rule.
 2. **Stage.** Fetch the PR into `/runs/<id>/work`. Hooks off. No submodules. Nothing from the repo is executed here.
-3. **Run.** Under bwrap: `node /app/src/review.mjs`, then `node /app/src/post.mjs`. Same code, same env as the action
-   uses today.
+3. **Run.** Under gVisor, and under bwrap where it works: `node /app/src/review.mjs`, then `node /app/src/post.mjs`.
+   Same code, same env as the action uses today.
 4. **Clean.** Delete `/runs/<id>`. Always, even after a crash — the poller also sweeps old folders at start.
 
 One review at a time. A lock file stops a second one from starting.
@@ -61,13 +61,34 @@ The poller checks this before it fetches anything, and logs one line when it ski
 
 ## Isolation
 
-Two layers, two jobs:
+Three layers, three jobs:
 
-- **Docker** keeps the service off the host: no host files, no host node, no host keys.
-- **bwrap** keeps the model out of everything except the review folder. It cannot see `/data`, `/app`, or `/run`.
+- **Proxmox VM** keeps the service off the rest of the network.
+- **Docker** keeps it off the VM's own files: no host paths, no host node, no host keys.
+- **gVisor (`runsc`)** keeps it off the VM's kernel. Every syscall the model makes goes to a user-space kernel, so a
+  kernel bug is not reachable from the review.
+- **bwrap** keeps the model out of the rest of the container: `/data`, `/app`, `/run`.
 
-bwrap inside Docker needs the Docker caps. That is fine — the container is the wall, bwrap is the door to one room. No
-change to `src/steps/sandbox.mjs`.
+The isolation mechanism is named in config, not switched off by an environment variable — the repo's rule is that
+nothing in the environment may weaken the sandbox:
+
+```json
+"sandbox": "bwrap"      // the default: bwrap inside the container
+"sandbox": "container"  // the runtime around the container is the boundary; no bwrap
+```
+
+`sandbox: container` exists because bwrap may not run inside gVisor (it needs user namespaces, which gVisor supports
+only partly). Which one applies is decided by one probe on the host, not by preference:
+
+```bash
+docker run --rm --runtime=runsc ai-review:service bwrap --unshare-pid true
+```
+
+Exit 0 means bwrap survives and stays the inner layer. A failure means the runtime is the boundary, and the review runs
+with `sandbox: container` — recorded in the run, so a row always says which isolation produced it.
+
+Either way `src/steps/sandbox.mjs` keeps its rule: a review that cannot establish its declared boundary fails, rather
+than quietly running with less.
 
 ## When something goes wrong
 

@@ -36,15 +36,15 @@ That is the actual defect issue #11 names.
 
 ```js
 // A loader answers two questions about one deployment's hardware.
-ensure(model, { signal }) -> { baseUrl, port?, samplerDefaults? }
+ensure(model) -> void      // make the model ready; the endpoint is the deployment's, not the loader's
 verify(model) -> boolean   // residency only: is the model already loaded? No launch, no side effects
-describe() -> string   // one line for the log: what it talked to, what it read
+describe() -> string       // one line for the log: what it talked to
 ```
 
-- `ensure` is the whole contract: make `model` reachable, then return where to reach it. It may *load* the
-  model (poll a management API), it may only *verify* it, and it returns what the device said — not what it
-  assumes. `samplerDefaults` is present only if it was **read** from the device (e.g. `/props` on the model's
-  own port); a loader that cannot read one returns without the field.
+- `ensure` is the whole contract: make `model` ready to answer. It may *load* the model (poll a management
+  API) or may only *verify* one already resident, and readiness means the backend answered a request rather than
+  listed the model. It returns nothing: the endpoint stays the deployment's `base-url`, so configuration can
+  never redirect it, and `samplerDefaults` was dropped because no adapter produced one and nothing consumed it.
 - The rule that keeps this from becoming the mistake the repo keeps catching (D16: *defaults describe a
   reviewer; deployments describe hardware*): **a loader may read device facts and never encode them.** No
   device-specific number may appear in a loader as a default; if the device did not say it, the loader does not

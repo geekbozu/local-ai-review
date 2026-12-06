@@ -26,11 +26,14 @@ const failure = (message, environmental) => Object.assign(new Error(message), { 
 
 // "The box is not serving this model" as opposed to "the box answered and said no". The first is a skip; the second is
 // a misconfiguration and belongs in a red build.
-const notReady = (status, text) => /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|EAI_AGAIN|fetch failed|socket hang up|5\d\d|shutting down|not loaded|loading|out of memory/i.test(`${status} ${text}`);
+// "The box is not serving this model" as opposed to "the box answered and said no". The first is a skip; the second is
+// a misconfiguration and belongs in a red build. A timeout is the first: an endpoint that accepts a connection and then
+// says nothing is down, not wrong.
+const notReady = (status, text) => /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|EAI_AGAIN|fetch failed|socket hang up|aborted|timed out|timeout|5\d\d|shutting down|not loaded|loading|out of memory/i.test(`${status} ${text}`);
 
-const request = async (url, init = {}) => {
+const request = async (url, init = {}, requestMs = REQUEST_MS) => {
   try {
-    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_MS) });
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(requestMs) });
     return { ok: res.ok, status: res.status, text: await res.text() };
   } catch (err) {
     // A timeout or a refused connection is the box, not the model.
@@ -40,7 +43,7 @@ const request = async (url, init = {}) => {
 
 // One tiny completion: the point is that the backend answered, not what it said. A model can be listed as running for a
 // second or two before it will serve, and the first real request pays for that otherwise.
-const warm = async (baseUrl, key, model) => {
+const warm = async (baseUrl, key, model, requestMs, retryMs) => {
   const deadline = Date.now() + BUDGET_MS;
   for (let attempt = 0; attempt < 20; attempt += 1) {
     if (Date.now() > deadline) throw failure(`${model} never served a request within ${BUDGET_MS / 60000} minutes`, true);
@@ -48,23 +51,23 @@ const warm = async (baseUrl, key, model) => {
       method: "POST",
       headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), "content-type": "application/json" },
       body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: "user", content: "ok" }], temperature: 0 }),
-    });
+    }, requestMs);
     if (res.ok) return;
     if (!notReady(res.status, res.text)) {
       throw failure(`the backend refused a request for ${model}: ${res.status} ${res.text.slice(0, 160)}`, false);
     }
-    await sleep(3000);
+    await sleep(retryMs);
   }
   throw failure(`${model} never served a request after being reported ready`, true);
 };
 
-const tiiny = ({ baseUrl, key }) => {
+const tiiny = ({ baseUrl, key, requestMs, retryMs }) => {
   // The management API is the same host as the inference endpoint: tiiny serves `/api/v1/...` beside `/v1/...`.
   const origin = new URL(baseUrl).origin;
   const headers = { ...(key ? { authorization: `Bearer ${key}` } : {}) };
 
   const running = async () => {
-    const res = await request(`${origin}/api/v1/models/running`, { headers });
+    const res = await request(`${origin}/api/v1/models/running`, { headers }, requestMs);
     if (!res.ok) throw failure(`tiiny said ${res.status} listing running models: ${res.text.slice(0, 160)}`, notReady(res.status, res.text));
     try {
       return (JSON.parse(res.text).running || []).filter(Boolean);
@@ -91,20 +94,20 @@ const tiiny = ({ baseUrl, key }) => {
       for (let attempt = 0; attempt < 90; attempt += 1) {
         if ((await running()).includes(model)) break;
         if (attempt === 89 || Date.now() > deadline) throw failure(`${model} never appeared as running on tiiny within ${BUDGET_MS / 60000} minutes`, true);
-        await sleep(5000);
+        await sleep(retryMs);
       }
-      await warm(baseUrl, key, "default");
+      await warm(baseUrl, key, "default", requestMs, retryMs);
     },
   };
 };
 
-const llamaSwap = ({ baseUrl, key }) => ({
+const llamaSwap = ({ baseUrl, key, requestMs, retryMs }) => ({
   name: "llama-swap",
   describe: () => `llama-swap ${baseUrl}`,
   // Swaps on demand: it kills the resident server to make room, so the first request of a sweep arrives mid-swap. The
   // retry loop is the whole adapter.
   async ensure(model) {
-    await warm(baseUrl, key, model);
+    await warm(baseUrl, key, model, requestMs, retryMs);
   },
 });
 
@@ -113,9 +116,11 @@ const none = { name: "none", describe: () => "none", async ensure() {} };
 export { kinds };
 
 // Validation lives with the adapters, so an unknown kind is rejected where the kinds are listed.
-export function loader({ kind = "none", baseUrl, key } = {}) {
+export function loader({ kind = "none", baseUrl, key, requestMs, retryMs = 3000 } = {}) {
   if (!kinds.includes(kind)) throw failure(`loader.kind must be one of ${kinds.join(", ")}; got ${JSON.stringify(kind)}`, false);
   if (kind === "none") return none;
   if (!baseUrl) throw failure("a loader needs AI_REVIEW_BASE_URL: it is where the backend lives", false);
-  return kind === "tiiny" ? tiiny({ baseUrl: String(baseUrl).replace(/\/$/, ""), key }) : llamaSwap({ baseUrl: String(baseUrl).replace(/\/$/, ""), key });
+  return kind === "tiiny"
+    ? tiiny({ baseUrl: String(baseUrl).replace(/\/$/, ""), key, requestMs, retryMs })
+    : llamaSwap({ baseUrl: String(baseUrl).replace(/\/$/, ""), key, requestMs, retryMs });
 }

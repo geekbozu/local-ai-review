@@ -9,7 +9,15 @@ const serve = async (handler) => {
   const server = createServer(handler);
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address();
-  return { url: `http://127.0.0.1:${port}`, close: () => new Promise((resolve) => server.close(resolve)) };
+  return {
+    url: `http://127.0.0.1:${port}`,
+    // The stalling test leaves a socket open on purpose; without this the runner waits for it forever.
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections?.();
+        server.close(resolve);
+      }),
+  };
 };
 
 const body = (res, status, json) => {
@@ -103,5 +111,17 @@ test("a refusal that is not about readiness fails hard", async () => {
     () => backend.ensure("missing"),
     (err) => err.environmental === false && /no such model/.test(err.message),
   );
+  await fake.close();
+});
+
+test("an endpoint that accepts a connection and then says nothing is a dead box, not a refusal", async () => {
+  // The 30 s request timeout is the guard against a hang; it must land in the same bucket as "unreachable", or a stalled
+  // management endpoint turns a green pull request red. The timeout is shortened here so the test is not slow.
+  const fake = await serve(() => {
+    /* never respond */
+  });
+  // requestMs and retryMs are internal knobs for the test, never configuration: the real values are 30 s and 3 s.
+  const backend = loader({ kind: "llama-swap", baseUrl: `${fake.url}/v1`, requestMs: 60, retryMs: 5 });
+  await assert.rejects(() => backend.ensure("qwen4"), (err) => err.environmental === true);
   await fake.close();
 });

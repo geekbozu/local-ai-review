@@ -17,6 +17,7 @@ import { buildPrompt } from "./lib/prompt.mjs";
 import { renderTranscript } from "./lib/transcript.mjs";
 import { bwrapAvailable, resolveExecutable, sandboxArgv } from "./steps/sandbox.mjs";
 import { startKeyProxy } from "./steps/proxy.mjs";
+import { loader as makeLoader } from "./steps/loader.mjs";
 import { seedAgentDir, writeAgentDir } from "./steps/agent-dir.mjs";
 import { runAgent } from "./steps/agent-run.mjs";
 import { restoreRulesFromBase } from "./lib/rules.mjs";
@@ -92,6 +93,24 @@ export async function run(options = {}) {
   if (!touched.length) {
     console.log("The change is empty; nothing to review.");
     return { skipped: "empty diff" };
+  }
+
+  // Only now is a load worth paying for: a pull request with nothing to review must not swap the box's resident model.
+  // Load time is recorded apart from review time, because a sweep's wall clock is about the review, not the swap.
+  let loadMs = 0;
+  let loaderNote = "none";
+  if (!options.dry) {
+    const backend = makeLoader({ kind: config.loader?.kind, baseUrl, key: env[apiKeyEnv] });
+    loaderNote = backend.describe();
+    const loadStarted = Date.now();
+    try {
+      await backend.ensure(model);
+    } catch (err) {
+      err.message = `${loaderNote}: ${err.message}`;
+      throw err;
+    }
+    loadMs = Date.now() - loadStarted;
+    console.error(`[ai-review] ${loaderNote} · ${model} ready in ${Math.round(loadMs / 1000)} s`);
   }
 
   // The extension loads and matches the rules; this only makes sure it reads the base branch's copy of them.
@@ -350,6 +369,7 @@ export async function run(options = {}) {
 
   const result = {
     findings,
+    loader: { note: loaderNote, loadMs },
     outcome: ending.outcome,
     prose: ending.prose,
     truncated: ending.truncated,
@@ -377,6 +397,7 @@ export async function run(options = {}) {
         "| Model | `" + model + "` |",
         "| Thinking | `" + config.thinking + "` |",
         "| Wall time | " + result.seconds + "s |",
+        "| Model load | " + (loadMs ? Math.round(loadMs / 1000) + "s (" + loaderNote + ")" : "none") + " |",
         "| Turns | " + turns + " of " + config.maxTurns + " |",
         "| Findings | " + findings + " |",
         "| Outcome | " + result.outcome + (ending.prose ? ` (${ending.prose} turn(s) wrote a call as prose)` : "") +
@@ -425,10 +446,14 @@ const ENVIRONMENTAL = [
 
 export const environmental = (message) => ENVIRONMENTAL.some((re) => re.test(String(message || "")));
 
+// A loader knows whether the box was down (skip) or refused (fail), and that knowledge beats a regex over the message.
+// Without it the failure this step exists for — a box that never comes up — turned a green PR red.
+export const skippable = (err) => (typeof err?.environmental === "boolean" ? err.environmental : environmental(err?.message || err));
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   run().catch((err) => {
     const message = err?.message || String(err);
-    if (environmental(message)) {
+    if (skippable(err)) {
       const reason = message.replace(/\s+/g, " ").trim().slice(0, 300);
       // An output is how the workflow turns this into a stated skip rather than a silent green.
       if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `skip=true

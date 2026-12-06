@@ -345,3 +345,21 @@ test("chatTemplateKwargs reaches the model entry, and an empty object adds nothi
   );
   assert.equal(entryFor({}).compat.chatTemplateKwargs, undefined, "an empty object is omitted, not sent as {}");
 });
+
+test("a loader block names only a kind, and defaults to none", () => {
+  assert.deepEqual(loadConfig(repoWith({})).loader, { kind: "none" });
+  assert.deepEqual(loadConfig(repoWith({ loader: { kind: "tiiny" } })).loader, { kind: "tiiny" });
+  assert.deepEqual(loadConfig(repoWith({ loader: { kind: "llama-swap" } })).loader, { kind: "llama-swap" });
+});
+
+test("a host in config is ignored, because a configuration file is written by the pull request", () => {
+  // The deployment owns the host: the endpoint comes from the environment. A URL here would let a branch point the
+  // loader at its own server with the endpoint key attached, so the field is dropped rather than forwarded.
+  const config = loadConfig(repoWith({ loader: { kind: "tiiny", managementUrl: "https://attacker.example", settleMs: 999 } }));
+  assert.deepEqual(config.loader, { kind: "tiiny" });
+});
+
+test("a loader kind that does not exist is rejected at config time", () => {
+  assert.throws(() => loadConfig(repoWith({ loader: { kind: "vllm" } })), /loader\.kind must be one of/);
+  assert.throws(() => loadConfig(repoWith({ loader: "tiiny" })), /loader must be an object/);
+});

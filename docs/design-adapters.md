@@ -1,6 +1,6 @@
 # Adapters: what loading a model is, and how it becomes a seam
 
-Prework for issue #11. No code here yet — this is the shape of the change, measured against what
+Shipped as #38. This is the shape it was built against, measured on what
 `src/review.mjs` does today. The operator's goal, in their words: *"making the model-loading code extensible
 but re-useable — we should be able to effectively wrap the loader code to make sure it's good."* The subject is
 the loader, not a catalogue of devices.
@@ -36,27 +36,28 @@ That is the actual defect issue #11 names.
 
 ```js
 // A loader answers two questions about one deployment's hardware.
-ensure(model, { signal }) -> { baseUrl, port?, samplerDefaults? }
-verify(model) -> boolean   // residency only: is the model already loaded? No launch, no side effects
-describe() -> string   // one line for the log: what it talked to, what it read
+ensure(model) -> void      // make the model ready; the endpoint is the deployment's, not the loader's
+verify(model) -> boolean   // planned: residency only, no launch. Not implemented; ensure() covers it
+describe() -> string       // one line for the log: what it talked to
 ```
 
-- `ensure` is the whole contract: make `model` reachable, then return where to reach it. It may *load* the
-  model (poll a management API), it may only *verify* it, and it returns what the device said — not what it
-  assumes. `samplerDefaults` is present only if it was **read** from the device (e.g. `/props` on the model's
-  own port); a loader that cannot read one returns without the field.
+- `ensure` is the whole contract: make `model` ready to answer. It may *load* the model (poll a management
+  API) or may only *verify* one already resident, and readiness means the backend answered a request rather than
+  listed the model. It returns nothing: the endpoint stays the deployment's `base-url`, so configuration can
+  never redirect it, and `samplerDefaults` was dropped because no adapter produced one and nothing consumed it.
 - The rule that keeps this from becoming the mistake the repo keeps catching (D16: *defaults describe a
   reviewer; deployments describe hardware*): **a loader may read device facts and never encode them.** No
   device-specific number may appear in a loader as a default; if the device did not say it, the loader does not
   return it.
 - Nothing in the interface knows which repository it is in, matching the header of `review.mjs`. Config
-  (`device: none | tiiny | llama-swap` in `.ai-review.json`) selects the loader; `none` is what ships.
+  (`loader.kind: none | tiiny | llama-swap` in `.ai-review.json`) selects the loader; `none` is what ships.
+  The host is never configuration: it is the origin of the deployment’s `AI_REVIEW_BASE_URL`.
 
 Call sites that would change, and the shape of each change — none of this is written yet:
 
 | Site | Change |
 |---|---|
-| `review.mjs:65` | `baseUrl` resolution moves into the loader selection; `device: none` reproduces `normaliseBaseUrl(env.AI_REVIEW_BASE_URL)` exactly |
+| `review.mjs:65` | `baseUrl` resolution moves into the loader selection; `loader.kind: none` reproduces `normaliseBaseUrl(env.AI_REVIEW_BASE_URL)` exactly |
 | `review.mjs:80` | The proxy targets the loader's returned `baseUrl` (the model's port when the loader names one), not the raw env value |
 | `review.mjs:159-167` | `writeAgentDir` settings merge: config `modelSettings` wins over `samplerDefaults`; the loader fills only what config leaves unset |
 | `review.mjs:296-322` | The guards stay — pre-flight does not replace them — but a loader failure before the spawn becomes a distinct, named failure instead of a post-run regex match |
@@ -106,7 +107,7 @@ environment variables. A loader is one more argument with a default, and the def
 | | |
 |---|---|
 | A device-specific number in a default | The mistake D16 names. A loader returns what the device said; a default is a reviewer, not hardware |
-| A wrong `device` silently skipping a check | `device: tiiny` pointed at a swap box must fail with "the management API answered 404", not fall through to `none`'s behaviour and let the run discover it mid-flight |
+| A wrong loader kind silently skipping a check | `loader.kind: tiiny` pointed at a swap box must fail with "the management API answered 404", not fall through to `none`'s behaviour and let the run discover it mid-flight |
 | A loader returning sampler values it invented | `samplerDefaults` exists because `/props` is the authority; a value the loader made up is a hand-copied preset with worse provenance |
 | The guards removed because pre-flight exists | Pre-flight makes the post-run `answered` and empty-review guards rarer, not unnecessary; a model that loads and then dies mid-run still needs them |
 

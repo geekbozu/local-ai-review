@@ -26,6 +26,7 @@ that holds the credential.**
 | Of 51 scored runs with zero findings, 15 had made one to eleven tool calls and read as clean; 36 had made none | A review ends by calling `finish_review`; the harness records **reported / clean / stalled** and only stalled fails |
 | A run that hit `server is shutting down` was scored as a model that found nothing | A run with no assistant message is `skipped`, excluded from the table |
 | Two sweeps against different endpoints killed each other: one global lock, one global container prune | Lock and container label are per endpoint |
+| A model that was not loaded answered `500 server is shutting down` and scored as a run that found nothing | The deployment names its backend in config and the action makes it ready; load time is recorded apart from review time |
 
 ## Decisions
 
@@ -50,7 +51,9 @@ that holds the credential.**
 | D17 | A rule change in the diff is **acknowledged, not filed**: one line on what the rule now requires, no severity; a finding only when it contradicts another rule, grants an exemption the repository forbids, cannot fire, or contradicts its own frontmatter. The acknowledgement goes to the run log (clipped at 400 characters) and the transcript — nowhere else; the findings pipeline has no severity-free channel | Rules are restored from the base ref (D12), so the diff is the only place the reviewer sees the change that governs every future review — but a clean rule-only PR must not manufacture a defect to justify having read it |
 | D18 | A review **ends by calling `finish_review`**; the harness names the outcome `reported`, `clean` or `stalled` | A zero without a reason is read as a clean pass, so a delivery failure and a capability result were the same row |
 | D19 | Findings the diff cannot carry are reported in the **review summary** | GitHub carries an inline comment only on a line in the diff; the summary is the only channel that can name any file |
-| D20 | One lock and one container label **per endpoint** | Two endpoints are independent hardware; a global lock serialised them and a global prune killed the other sweep |
+| D20 | The deployment names the **kind** of backend in config; the host is its `base-url` | A configuration file is written by the pull request under review. A host in it would point the loader at a server the branch chose, with the endpoint key attached |
+| D21 | A loader that finds the box down **skips**; one that is refused **fails** | The two need different answers, and a regex over an error message got both wrong |
+
 
 Model measurements and the sampler rows that came from them: [`model-testing.md`](model-testing.md).
 
@@ -71,6 +74,7 @@ src/review.mjs            the review workflow: gates, diff, frozen policy, steps
 src/post.mjs              the posting workflow: frozen policy, findings, identity, one review
 src/steps/sandbox.mjs     bwrap availability and argv
 src/steps/proxy.mjs       the loopback proxy holding the endpoint key
+src/steps/loader.mjs      make the configured backend ready: none | tiiny | llama-swap
 src/steps/agent-dir.mjs   the per-job client directory
 src/steps/agent-run.mjs   spawn, the event watcher, signal handling
 src/lib/posting.mjs       what is postable: floors, anchoring, sanitising, markers

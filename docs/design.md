@@ -51,9 +51,9 @@ that holds the credential.**
 | D17 | A rule change in the diff is **acknowledged, not filed**: one line on what the rule now requires, no severity; a finding only when it contradicts another rule, grants an exemption the repository forbids, cannot fire, or contradicts its own frontmatter. The acknowledgement goes to the run log (clipped at 400 characters) and the transcript — nowhere else; the findings pipeline has no severity-free channel | Rules are restored from the base ref (D12), so the diff is the only place the reviewer sees the change that governs every future review — but a clean rule-only PR must not manufacture a defect to justify having read it |
 | D18 | A review **ends by calling `finish_review`**; the harness names the outcome `reported`, `clean` or `stalled` | A zero without a reason is read as a clean pass, so a delivery failure and a capability result were the same row |
 | D19 | Findings the diff cannot carry are reported in the **review summary** | GitHub carries an inline comment only on a line in the diff; the summary is the only channel that can name any file |
-| D20 | One lock and one container label **per endpoint** | Two endpoints are independent hardware; a global lock serialised them and a global prune killed the other sweep |
-| D21 | The backend is named in **config** (`loader.kind`), with that backend’s own fields beside it | Which backend serves a model is a deployment fact. `none` is the default and assumes the endpoint already serves what it is asked for |
-| D22 | A loader may fill **only** model settings the config left unset | A setting silently dropped made one model look broken; a default silently overriding a repository is the same class of lie in the other direction |
+| D20 | The deployment names the **kind** of backend in config; the host is its `base-url` | A configuration file is written by the pull request under review. A host in it would point the loader at a server the branch chose, with the endpoint key attached |
+| D21 | A loader that finds the box down **skips**; one that is refused **fails** | The two need different answers, and a regex over an error message got both wrong |
+
 
 Model measurements and the sampler rows that came from them: [`model-testing.md`](model-testing.md).
 

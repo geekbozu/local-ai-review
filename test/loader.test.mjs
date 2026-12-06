@@ -21,8 +21,12 @@ test("an unknown loader kind is a config error that names the choices", () => {
   assert.throws(() => loader({ kind: "vllm" }), /must be one of none, tiiny, llama-swap/);
 });
 
-test("tiiny without a management URL says which field is missing", () => {
-  assert.throws(() => loader({ kind: "tiiny" }), /managementUrl/);
+test("the management host is the deployment's endpoint origin, never something configuration can name", () => {
+  // Tiiny serves `/api/v1/...` beside `/v1/...`, so the origin of the endpoint is the management API. There is no
+  // separate host to configure, which is what keeps the endpoint key off a host a pull request chose.
+  assert.throws(() => loader({ kind: "tiiny" }), /AI_REVIEW_BASE_URL/);
+  // Port 80 is the default and elided by URL#origin, which is faithful: it is the origin, not a re-typed string.
+  assert.equal(loader({ kind: "tiiny", baseUrl: "http://box:8080/v1" }).describe(), "tiiny http://box:8080");
 });
 
 test("none does nothing and says so", async () => {
@@ -49,7 +53,7 @@ test("tiiny launches a model it does not have, waits for it, and warms it", asyn
     return body(res, 404, { error: "unexpected" });
   });
 
-  const backend = loader({ kind: "tiiny", managementUrl: fake.url, baseUrl: `${fake.url}/v1`, settleMs: 0 });
+  const backend = loader({ kind: "tiiny", baseUrl: `${fake.url}/v1` });
   await backend.ensure("org/model");
   await fake.close();
 
@@ -65,7 +69,7 @@ test("tiiny skips the launch when the model is already resident, and still warms
     if (req.url.endsWith("/api/v1/models/running")) return body(res, 200, { running: ["org/model"] });
     return body(res, 200, { choices: [] });
   });
-  const backend = loader({ kind: "tiiny", managementUrl: fake.url, baseUrl: `${fake.url}/v1`, settleMs: 0 });
+  const backend = loader({ kind: "tiiny", baseUrl: `${fake.url}/v1` });
   await backend.ensure("org/model");
   await fake.close();
   assert.ok(!calls.some((c) => c.includes("/launch")), "no launch for a resident model");
@@ -73,7 +77,7 @@ test("tiiny skips the launch when the model is already resident, and still warms
 
 test("a backend that never serves is reported as environmental, not as a bad review", async () => {
   const fake = await serve((req, res) => body(res, 503, "server is shutting down"));
-  const backend = loader({ kind: "tiiny", managementUrl: fake.url, baseUrl: `${fake.url}/v1`, settleMs: 0 });
+  const backend = loader({ kind: "tiiny", baseUrl: `${fake.url}/v1` });
   await assert.rejects(() => backend.ensure("org/model"), (err) => err.environmental === true);
   await fake.close();
 });

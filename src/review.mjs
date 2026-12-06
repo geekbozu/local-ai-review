@@ -78,37 +78,6 @@ export async function run(options = {}) {
     );
   }
 
-  // Make the backend ready before anything talks to it. A dry run stops before the model, so it must not load one.
-  // Load time is recorded separately from review time: a sweep's wall clock is about the review, not the swap.
-  let loadMs = 0;
-  let loaderNote = "none";
-  if (!options.dry) {
-    const backend = makeLoader({
-      kind: config.loader?.kind,
-      managementUrl: config.loader?.managementUrl,
-      settleMs: config.loader?.settleMs,
-      baseUrl,
-      key: env[apiKeyEnv],
-    });
-    loaderNote = backend.describe();
-    const loadStarted = Date.now();
-    try {
-      const { samplerDefaults } = (await backend.ensure(model)) || {};
-      // Fill only what the repository did not set. A deployment's sampler defaults must never overwrite a config's.
-      if (samplerDefaults) {
-        for (const [key, value] of Object.entries(samplerDefaults)) {
-          if (value === undefined || config.explicitModelSettings.includes(key)) continue;
-          config.modelSettings[key] = value;
-        }
-      }
-    } catch (err) {
-      err.message = `${loaderNote}: ${err.message}`;
-      throw err;
-    }
-    loadMs = Date.now() - loadStarted;
-    console.error(`[ai-review] ${loaderNote} · ${model} ready in ${Math.round(loadMs / 1000)} s`);
-  }
-
   // The child never sees the endpoint key: it sees a loopback proxy that holds it.
   const proxy = await startKeyProxy({ target: baseUrl, realKey: env[apiKeyEnv] });
 
@@ -124,6 +93,24 @@ export async function run(options = {}) {
   if (!touched.length) {
     console.log("The change is empty; nothing to review.");
     return { skipped: "empty diff" };
+  }
+
+  // Only now is a load worth paying for: a pull request with nothing to review must not swap the box's resident model.
+  // Load time is recorded apart from review time, because a sweep's wall clock is about the review, not the swap.
+  let loadMs = 0;
+  let loaderNote = "none";
+  if (!options.dry) {
+    const backend = makeLoader({ kind: config.loader?.kind, baseUrl, key: env[apiKeyEnv] });
+    loaderNote = backend.describe();
+    const loadStarted = Date.now();
+    try {
+      await backend.ensure(model);
+    } catch (err) {
+      err.message = `${loaderNote}: ${err.message}`;
+      throw err;
+    }
+    loadMs = Date.now() - loadStarted;
+    console.error(`[ai-review] ${loaderNote} · ${model} ready in ${Math.round(loadMs / 1000)} s`);
   }
 
   // The extension loads and matches the rules; this only makes sure it reads the base branch's copy of them.
@@ -410,6 +397,7 @@ export async function run(options = {}) {
         "| Model | `" + model + "` |",
         "| Thinking | `" + config.thinking + "` |",
         "| Wall time | " + result.seconds + "s |",
+        "| Model load | " + (loadMs ? Math.round(loadMs / 1000) + "s (" + loaderNote + ")" : "none") + " |",
         "| Turns | " + turns + " of " + config.maxTurns + " |",
         "| Findings | " + findings + " |",
         "| Outcome | " + result.outcome + (ending.prose ? ` (${ending.prose} turn(s) wrote a call as prose)` : "") +
@@ -458,10 +446,14 @@ const ENVIRONMENTAL = [
 
 export const environmental = (message) => ENVIRONMENTAL.some((re) => re.test(String(message || "")));
 
+// A loader knows whether the box was down (skip) or refused (fail), and that knowledge beats a regex over the message.
+// Without it the failure this step exists for — a box that never comes up — turned a green PR red.
+export const skippable = (err) => (typeof err?.environmental === "boolean" ? err.environmental : environmental(err?.message || err));
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   run().catch((err) => {
     const message = err?.message || String(err);
-    if (environmental(message)) {
+    if (skippable(err)) {
       const reason = message.replace(/\s+/g, " ").trim().slice(0, 300);
       // An output is how the workflow turns this into a stated skip rather than a silent green.
       if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `skip=true

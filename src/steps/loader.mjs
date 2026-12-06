@@ -31,7 +31,10 @@ const BUDGET_MS = 6 * 60 * 1000;
 const BUSY_MS = 60 * 1000;
 
 // A missing interval must not become a busy loop: sleep(undefined) is setTimeout(undefined) === 1 ms.
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, Number.isFinite(Number(ms)) ? Number(ms) : 3000));
+const sleep = (ms) => {
+  const n = Number(ms);
+  return new Promise((resolve) => setTimeout(resolve, n > 0 ? n : 3000));
+};
 
 const failure = (message, environmental) => Object.assign(new Error(message), { environmental });
 
@@ -91,7 +94,8 @@ const tiiny = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budgetMs 
   // The management API is the gateway: `/api/v1/...` for management, `/v1/...` for inference, same origin and same key.
   const origin = new URL(baseUrl).origin;
   const headers = { ...(key ? { authorization: `Bearer ${key}` } : {}) };
-  const call = (path, init = {}) => request(`${origin}${path}`, { ...init, headers }, requestMs);
+  const call = (path, init = {}) =>
+    request(`${origin}${path}`, { ...init, headers: { ...headers, ...(init.headers || {}) } }, requestMs);
 
   const resident = async () => {
     const res = await call("/api/v1/models/running");
@@ -111,10 +115,11 @@ const tiiny = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budgetMs 
     return ids.includes(model);
   };
 
-  const isUp = async () => {
+  // A locked device (power cycle, not yet unlocked) answers 502 to everything and clears only when someone unlocks it,
+  // so it is worth one call to say so. A firmware without /health answers 404 and that must not stop the run.
+  const locked = async () => {
     const res = await request(`${origin}/health`, {}, requestMs);
-    // No key on this one: it answers 200 with a status, or 502 while the device is locked after a power cycle.
-    return { up: res.ok, locked: /502|bad gateway/i.test(`${res.status} ${res.text}`) };
+    return /502|bad gateway/i.test(`${res.status} ${res.text}`);
   };
 
   const stop = async (id) => call(`/api/v1/models/${encodeURIComponent(id)}/stop`, { method: "POST" });
@@ -124,13 +129,10 @@ const tiiny = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budgetMs 
     describe: () => `tiiny ${origin}`,
     async ensure(model) {
       const deadline = Date.now() + budgetMs;
-      const { up, locked } = await isUp();
-      if (locked) {
-        // A locked device answers 502 to everything and clears only when someone unlocks it. Retrying burns the budget for
-        // nothing, so this is one skip with the reason in it.
+      if (await locked()) {
+        // Retrying burns the budget for nothing: a locked device clears only when somebody unlocks it.
         throw failure("the tiiny is locked (502); open TiinyOS or run `tiiny login`, then re-run", true);
       }
-      if (!up) throw failure("the tiiny did not answer /health", true);
 
       let busiestSince = null;
       let launched = false;
@@ -148,7 +150,10 @@ const tiiny = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budgetMs 
         }
 
         if (!mine && !launched) {
-          const busy = instances.filter((i) => Number(i.active_request_count || 0) > 0);
+          // Absent is not zero. A firmware that stops reporting the field would otherwise look idle, and eviction would
+        // interrupt whatever is generating — the one thing this adapter promises never to do.
+        const busy = instances.filter((i) => i.active_request_count === undefined || Number(i.active_request_count) > 0);
+          if (!busy.length) busiestSince = null;
           if (busy.length) {
             // Somebody is generating. Never evict mid-generation; give them a bounded chance to finish, then skip.
             busiestSince = busiestSince ?? Date.now();
@@ -166,14 +171,32 @@ const tiiny = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budgetMs 
           const candidate = await call(`/api/v1/models/${encodeURIComponent(model)}/unload_candidate`);
           if (candidate.ok) {
             const plan = json(candidate.text) || {};
-            const evict = Array.isArray(plan.model_id) ? plan.model_id.filter(Boolean) : [];
-            if (plan.unload_required && !evict.length) {
-              throw failure(`${model} does not fit on this box and nothing can be unloaded to make room`, false);
+            // The device answers `model_id: []` today; another build may answer a string, or name the list differently.
+            const named = plan.model_id ?? plan.models ?? plan.candidates;
+            const evict = (Array.isArray(named) ? named : named ? [named] : []).filter((id) => typeof id === "string" && id);
+            // Only an explicit "cannot make room" is a hard failure. An unreadable plan is not evidence of anything, so we
+            // launch and let the device say whether it fits.
+            if (plan.unload_required && !evict.length && plan.message && /cannot|insufficient|not enough|does not fit/i.test(plan.message)) {
+              throw failure(`${model} does not fit on this box: ${String(plan.message).slice(0, 140)}`, false);
             }
             for (const id of evict) {
+              // The plan took a round trip to fetch; somebody may have started a generation since. Look again, and give
+              // up on eviction for this run if so.
+              const now = await resident();
+              const taken = now.filter((i) => i.active_request_count === undefined || Number(i.active_request_count) > 0);
+              if (taken.length) {
+                throw failure(
+                  `the tiiny started serving ${taken.map((i) => i.model_id).join(", ")} while planning the load; not evicting`,
+                  true,
+                );
+              }
               const res = await stop(id);
               if (!res.ok && !/404/.test(String(res.status))) {
-                throw failure(`tiiny said ${res.status} unloading ${id}: ${res.text.slice(0, 120)}`, notReady(res.status, res.text));
+                const inUse = /in use|busy|generat|active/i.test(res.text);
+                throw failure(
+                  `tiiny said ${res.status} unloading ${id}: ${res.text.slice(0, 120)}`,
+                  inUse || notReady(res.status, res.text),
+                );
               }
             }
           }

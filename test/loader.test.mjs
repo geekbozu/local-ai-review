@@ -14,6 +14,7 @@ const gateway = async (state) => {
     unloadPlan: { unload_required: false, model_id: [] },
     launchFails: null,
     neverServes: false,
+    noHealth: false,
     ...state,
   };
   const server = createServer((req, res) => {
@@ -23,7 +24,7 @@ const gateway = async (state) => {
       res.end(typeof body === "string" ? body : JSON.stringify(body));
     };
     if (s.locked) return send(502, "Bad Gateway");
-    if (req.url === "/health") return send(200, { status: "healthy" });
+    if (req.url === "/health") return s.noHealth ? send(404, { detail: "Not Found" }) : send(200, { status: "healthy" });
     if (req.url.endsWith("/api/v1/models/running")) return send(200, { running: s.instances.map((i) => i.model_id), instances: { running: s.instances } });
     if (req.url.endsWith("/v1/models")) return send(200, { object: "list", data: (s.neverServes ? [] : s.served).map((id) => ({ id })) });
     if (/unload_candidate$/.test(req.url)) return send(200, s.unloadPlan);
@@ -122,7 +123,7 @@ test("an idle box is asked what must go, and only that is unloaded", async () =>
 });
 
 test("a model that cannot fit is a hard failure, not a busy box", async () => {
-  const fake = await gateway({ instances: [], unloadPlan: { unload_required: true, model_id: [] } });
+  const fake = await gateway({ instances: [], unloadPlan: { unload_required: true, model_id: [], message: "insufficient NPU memory for this model" } });
   await assert.rejects(() => build(fake.url).ensure("org/model"), (err) => err.environmental === false && /does not fit/.test(err.message));
   await fake.close();
 });
@@ -187,4 +188,48 @@ test("constructing a loader without internal knobs is valid", () => {
   const backend = loader({ kind: "tiiny", baseUrl: "http://box:8080/v1" });
   assert.equal(backend.describe(), "tiiny http://box:8080");
   assert.equal(typeof backend.ensure, "function");
+});
+
+test("the launch carries the headers the caller set, including content-type", async () => {
+  // `call()` used to spread init and then overwrite its headers with the auth set, silently dropping content-type. The
+  // device accepts the body without it, which is exactly why this needs asserting rather than observing.
+  let contentType = null;
+  const seen = [];
+  const fake = await gateway({});
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/launch")) {
+      contentType = init?.headers?.["content-type"] ?? null;
+      seen.push(init?.method);
+    }
+    return realFetch(url, init);
+  };
+  try {
+    await build(fake.url).ensure("org/model");
+  } finally {
+    globalThis.fetch = realFetch;
+    await fake.close();
+  }
+  assert.deepEqual(seen, ["POST"]);
+  assert.equal(contentType, "application/json", "the launch body is JSON and says so");
+});
+
+test("a firmware that stops reporting active_request_count is treated as busy, not idle", async () => {
+  // Absent must not read as zero: that would evict whatever is generating.
+  const fake = await gateway({ instances: [{ model_id: "someone/else", status: "running", progress: 100 }] });
+  await assert.rejects(() => build(fake.url, { budgetMs: 5000, busyMs: 100 }).ensure("org/model"), (err) => err.environmental === true);
+  await fake.close();
+  assert.ok(!fake.calls.some((c) => c.includes("/stop")), "never evicts when idleness is unknown");
+});
+
+test("a firmware without /health is still served", async () => {
+  // /health is a diagnostic, not a gate: 0.1.60 has it, another build may not, and neither may stop a review.
+  const fake = await gateway({
+    noHealth: true,
+    instances: [{ model_id: "org/model", status: "running", progress: 100, active_request_count: 0 }],
+    served: ["org/model"],
+  });
+  await build(fake.url).ensure("org/model");
+  await fake.close();
+  assert.ok(!fake.calls.some((c) => c.includes("/launch")), "already resident and listed, so nothing to do");
 });

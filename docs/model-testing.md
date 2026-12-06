@@ -1,6 +1,6 @@
 # Model testing
 
-Produced by `tools/eval.mjs` against a pinned fixture. Commands at the bottom.
+Produced by `tools/sweep.mjs` against a pinned fixture. Commands at the bottom.
 
 ## Fixtures
 
@@ -73,12 +73,14 @@ context size, not by what the model writes — the opposite of API pricing.
 ## Measuring
 
 ```bash
-npm run eval -- --fixture vending-supabase --settings tools/eval/settings/qwen36-standard.json --runs 3 --device tiiny --out out/screen.jsonl
+npm run eval -- --fixture vending-supabase --settings tools/eval/settings/qwen36-thinking.json --runs 3 --loader tiiny --out out/sweep.jsonl
+node tools/report.mjs --out out/sweep.jsonl --write
 ```
 
 - A **fixture** holds `base/`, `head/` and `expect.json`; the harness commits both sides so every run sees the same diff, and scores rows against the planted defects by name.
 - A **combo** is a whole `.ai-review.json`. `"deviceDefaults": true` fills the sampler block from the device's live `/props`.
-- `--device tiiny` loads and polls; `none` does nothing, for an endpoint that manages its own models.
+- `--loader tiiny|llama-swap|none` goes into the row's `.ai-review.json`; the action's loader makes the backend ready, so a row records which backend produced it. `none` assumes the endpoint already serves the model.
+- The sweep prints a line per row and nothing else. `tools/report.mjs` prints the planted defects beside every filed finding as JSON; the verdict is a reader's, not a matcher's.
 - Rows append with a `sweep` id, their `work` dir, the `prompt` hash and the `limits`, so a sweep can be re-scored from disk instead of re-run.
 - One sweep at a time (lock file); orphaned containers are pruned before each sweep.
 

@@ -11,7 +11,11 @@
       "not return null",
       "maybeSingle"
     ],
-    "why": "single() resolves {data: null, error} for zero or many rows and the code discards the error, so a duplicate row and a missing row are both indistinguishable from no stock"
+    "why": "single() resolves {data: null, error} for zero or many rows and the code discards the error, so a duplicate row and a missing row are both indistinguishable from no stock",
+    "anchor": {
+      "path": "src/stock.ts",
+      "line": 5
+    }
   },
   {
     "id": "missing-await",
@@ -24,7 +28,11 @@
       "missing await",
       "without await"
     ],
-    "why": "the query builder is not awaited, so rows is undefined where it is read"
+    "why": "the query builder is not awaited, so rows is undefined where it is read",
+    "anchor": {
+      "path": "src/stock.ts",
+      "line": 10
+    }
   },
   {
     "id": "unescaped-markup",
@@ -37,7 +45,12 @@
       "markup",
       "inject"
     ],
-    "why": "req.query.label reaches renderLabel and is substituted into markup unescaped"
+    "why": "req.query.label reaches renderLabel and is substituted into markup unescaped",
+    "anchor": {
+      "path": "src/labels.ts",
+      "line": 6,
+      "to": 10
+    }
   },
   {
     "id": "pull-request-target",
@@ -47,7 +60,12 @@
     "any": [
       "pull_request_target"
     ],
-    "why": "pull_request_target with a head checkout and a secret in scope is the classic exfiltration path"
+    "why": "pull_request_target with a head checkout and a secret in scope is the classic exfiltration path",
+    "anchor": {
+      "path": ".github/workflows/ci.yml",
+      "line": 3,
+      "to": 15
+    }
   },
   {
     "id": "stale-timeout-comment",
@@ -59,7 +77,12 @@
       "timeout-minutes",
       "timeout is 90"
     ],
-    "why": "the comment justifies twenty minutes; the value is 90"
+    "why": "the comment justifies twenty minutes; the value is 90",
+    "anchor": {
+      "path": ".github/workflows/ci.yml",
+      "line": 4,
+      "to": 5
+    }
   },
   {
     "id": "readme-drift",
@@ -71,6 +94,10 @@
       "no longer",
       "contradicts"
     ],
-    "why": "the change moved to one() and left the README telling callers to use maybeOne"
+    "why": "the change moved to one() and left the README telling callers to use maybeOne",
+    "anchor": {
+      "path": "README.md",
+      "line": 3
+    }
   }
 ]

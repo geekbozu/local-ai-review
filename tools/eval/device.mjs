@@ -62,10 +62,70 @@ const tiiny = (baseUrl, key) => {
   };
 };
 
+// llama-swap loads a model on demand, which means the first request of a sweep races the swap: the server that answered a
+// moment ago is being killed to make room, and the reply is a 500 "server is shutting down" that reads as a model that
+// produced nothing. Measured on qwen4-35b-a3b-iq2: r1 spent 319 s and returned exactly that, with 0 tokens out.
+//
+// So the adapter's whole job is to not start until the model answers. It costs one tiny completion per sweep.
+const swap = (baseUrl, key) => {
+  const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+  const base = baseUrl.replace(/\/$/, "");
+  return {
+    name: "swap",
+    // The deployment's own samplers, read from the llama-server behind the swap. `/upstream/<model>/props` is llama-swap's
+    // own route, so this is the same fact the device adapter gets from `/props` on a resident box. Without it, a
+    // `deviceDefaults` row silently measured whatever was copied from another model's card.
+    async defaults(model) {
+      try {
+        const res = await fetch(`${base.replace(/\/v1$/, "")}/upstream/${encodeURIComponent(model)}/props`);
+        if (!res.ok) return null;
+        const p = (await res.json()).default_generation_settings?.params;
+        if (!p) return null;
+        return {
+          temperature: p.temperature,
+          topP: p.top_p,
+          topK: p.top_k,
+          minP: p.min_p,
+          presencePenalty: p.presence_penalty,
+          repeatPenalty: p.repeat_penalty,
+        };
+      } catch {
+        return null;
+      }
+    },
+    async ensure(model) {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        let text = "";
+        let status = 0;
+        try {
+          const res = await fetch(`${base}/chat/completions`, {
+            method: "POST",
+            headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), "content-type": "application/json" },
+            body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: "user", content: "ok" }] }),
+          });
+          status = res.status;
+          text = await res.text();
+          // A 200 here is not "a good answer", it is "the backend is serving this model". max_tokens 1 means the content
+          // is usually empty and finish_reason is length, which is fine: nothing about the reply is being measured.
+          if (res.ok) return;
+        } catch (err) {
+          text = String(err.message || err);
+        }
+        if (!/shutting down|loading|not loaded|out of memory|5\d\d/i.test(`${status} ${text}`)) {
+          throw new Error(`llama-swap refused ${model}: ${status} ${text.slice(0, 200)}`);
+        }
+        if (attempt === 0) console.log(`  waiting for llama-swap to finish swapping to ${model} …`);
+        await sleepMs(3000);
+      }
+      throw new Error(`${model} was not serving after three minutes of swapping`);
+    },
+  };
+};
+
 // An endpoint that serves its models has no "resident" concept and no defaults to read: nothing to do, nothing to ask.
 const none = { name: "none", async ensure() {}, async defaults() { return null; } };
 
-export const devices = { none, tiiny };
+export const devices = { none, tiiny, swap };
 
 export const device = ({ kind, baseUrl, key }) => {
   const factory = devices[kind];

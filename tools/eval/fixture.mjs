@@ -1,6 +1,6 @@
 // A fixture is `base/` and `head/` plus `expect.json`: the harness commits base, then head, so every run sees the same
 // diff and can be scored against the defects that are known to be in it. A real repository is fine for smoke tests and
-// useless for comparison — its diff moves between sweeps. Extracted from tools/eval.mjs so a test can build one too.
+// useless for comparison — its diff moves between sweeps. Extracted so a test can build one too.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, mkdtempSync } from "node:fs";

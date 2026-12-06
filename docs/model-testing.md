@@ -56,7 +56,8 @@ what reached the model's list, which is not what a reader sees when a model rest
 | Qwen3-Coder-Next · tiiny (NPU) | non-thinking · 1.0 / 0.95 / 40 / pres 0 | ctx 64k · mt 32k | 6 · 6 · 6 | 9 · 8 · 7 | — | 276–347 s |
 | gemma-4-31B-it · tiiny (NPU) | thinking · 0.6 / 0.95 / 20 / pres 0 | ctx 64k · mt 16k | 5 · 5 · 5 | 5 · 13 · 13 | — | 585–729 s |
 
-Per defect over the twelve llama.cpp and NPU runs: `strict-single-read` 12, `unescaped-markup` 12,
+Per defect over the twelve llama.cpp and NPU runs — **a different contract**: those predate #34, which changed findings
+to `path` + `line`, so their counts compare within that group and not against the SmallTide rows:
 `stale-timeout-comment` 12, `pull-request-target` 11, `missing-await` 10, **`readme-drift` 6**.
 
 Across the six SmallTide runs the split is the one that matters: **`Qwen4` finds all six in every run; `Inkling` finds
@@ -94,7 +95,8 @@ are discarded, not because nobody considered it: on Qwen4 and Qwen3.6 there is e
 
 ### Cost
 
-Measured from the server's own `timings` on an idle box, at 45 W and $0.25/kWh.
+Measured from the server's own `timings`, at 45 W and $0.25/kWh. **Both rows are the NPU box**, not the 4060 Ti that
+runs the llama-swap and SmallTide arms above — they price a different machine.
 
 | model | decode | prefill | $/1M output | $/1M input |
 |---|---|---|---|---|
@@ -105,6 +107,9 @@ A review is ~125k tokens, ~93% of it prefill, and the prompt cache serves most o
 context size, not by what the model writes — the opposite of API pricing.
 
 ## Measuring
+
+Per-comment judgements for each arm are in `out/bench-*.judged.json`, written by whoever read the runs. They are
+untracked artifacts: the table is the record, the JSON is the working.
 
 ```bash
 npm run eval -- --fixture vending-supabase --settings tools/eval/settings/qwen36-thinking.json --runs 3 --loader tiiny --out out/sweep.jsonl

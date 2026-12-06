@@ -77,15 +77,9 @@ nothing in the environment may weaken the sandbox:
 "sandbox": "container"  // the runtime around the container is the boundary; no bwrap
 ```
 
-`sandbox: container` exists because bwrap may not run inside gVisor (it needs user namespaces, which gVisor supports
-only partly). Which one applies is decided by one probe on the host, not by preference:
-
-```bash
-docker run --rm --runtime=runsc ai-review:service bwrap --unshare-pid true
-```
-
-Exit 0 means bwrap survives and stays the inner layer. A failure means the runtime is the boundary, and the review runs
-with `sandbox: container` — recorded in the run, so a row always says which isolation produced it.
+The service runs with `sandbox: "container"`: gVisor is the boundary, and bwrap is not used inside it. bwrap
+stays the mechanism for the action, which runs in a plain Docker container on a runner. The mechanism is
+recorded in each run, so a row always says what isolation produced it.
 
 Either way `src/steps/sandbox.mjs` keeps its rule: a review that cannot establish its declared boundary fails, rather
 than quietly running with less.

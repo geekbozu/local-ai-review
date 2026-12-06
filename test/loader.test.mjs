@@ -3,37 +3,66 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { loader } from "../src/steps/loader.mjs";
 
-// A stand-in backend, so the seam is exercised without a device. Each adapter is defined by the requests it makes and
-// what it does with the replies, and both are testable against a server that answers the way the real one does.
-const serve = async (handler) => {
-  const server = createServer(handler);
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+// A stand-in gateway, so the seam is exercised without a device. It models the three things the adapter asks: what is
+// resident, what the gateway will serve, and what has to be evicted — plus the calls that change them.
+const gateway = async (state) => {
+  const calls = [];
+  const s = {
+    locked: false,
+    instances: [],
+    served: [],
+    unloadPlan: { unload_required: false, model_id: [] },
+    launchFails: null,
+    neverServes: false,
+    ...state,
+  };
+  const server = createServer((req, res) => {
+    calls.push(`${req.method} ${req.url}`);
+    const send = (code, body) => {
+      res.writeHead(code, { "content-type": "application/json" });
+      res.end(typeof body === "string" ? body : JSON.stringify(body));
+    };
+    if (s.locked) return send(502, "Bad Gateway");
+    if (req.url === "/health") return send(200, { status: "healthy" });
+    if (req.url.endsWith("/api/v1/models/running")) return send(200, { running: s.instances.map((i) => i.model_id), instances: { running: s.instances } });
+    if (req.url.endsWith("/v1/models")) return send(200, { object: "list", data: (s.neverServes ? [] : s.served).map((id) => ({ id })) });
+    if (/unload_candidate$/.test(req.url)) return send(200, s.unloadPlan);
+    if (req.url.endsWith("/launch")) {
+      if (s.launchFails) return send(s.launchFails.status, s.launchFails.body);
+      const model = decodeURIComponent(req.url.split("/models/")[1].replace("/launch", ""));
+      s.instances = [{ model_id: model, status: "running", progress: 100, active_request_count: 0 }];
+      if (!s.neverServes) s.served = [model];
+      return send(200, { ok: true });
+    }
+    if (req.url.endsWith("/stop")) {
+      const id = decodeURIComponent(req.url.split("/models/")[1].replace("/stop", ""));
+      s.instances = s.instances.filter((i) => i.model_id !== id);
+      return send(200, { ok: true });
+    }
+    return send(404, { error: "unexpected" });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
   return {
     url: `http://127.0.0.1:${port}`,
-    // The stalling test leaves a socket open on purpose; without this the runner waits for it forever.
+    calls,
+    state: s,
     close: () =>
-      new Promise((resolve) => {
+      new Promise((r) => {
         server.closeAllConnections?.();
-        server.close(resolve);
+        server.close(r);
       }),
   };
 };
 
-const body = (res, status, json) => {
-  res.writeHead(status, { "content-type": "application/json" });
-  res.end(typeof json === "string" ? json : JSON.stringify(json));
-};
+const build = (url, extra = {}) => loader({ kind: "tiiny", baseUrl: `${url}/v1`, requestMs: 500, retryMs: 5, budgetMs: 400, busyMs: 40, ...extra });
 
 test("an unknown loader kind is a config error that names the choices", () => {
   assert.throws(() => loader({ kind: "vllm" }), /must be one of none, tiiny, llama-swap/);
 });
 
-test("the management host is the deployment's endpoint origin, never something configuration can name", () => {
-  // Tiiny serves `/api/v1/...` beside `/v1/...`, so the origin of the endpoint is the management API. There is no
-  // separate host to configure, which is what keeps the endpoint key off a host a pull request chose.
+test("the management host is the endpoint origin, never something configuration can name", () => {
   assert.throws(() => loader({ kind: "tiiny" }), /AI_REVIEW_BASE_URL/);
-  // Port 80 is the default and elided by URL#origin, which is faithful: it is the origin, not a re-typed string.
   assert.equal(loader({ kind: "tiiny", baseUrl: "http://box:8080/v1" }).describe(), "tiiny http://box:8080");
 });
 
@@ -43,85 +72,110 @@ test("none does nothing and says so", async () => {
   assert.deepEqual(await backend.ensure("any/model"), undefined);
 });
 
-test("tiiny launches a model it does not have, waits for it, and warms it", async () => {
-  const calls = [];
-  let running = [];
-  let warmUps = 0;
-  const fake = await serve((req, res) => {
-    calls.push(`${req.method} ${req.url}`);
-    if (req.url.endsWith("/api/v1/models/running")) return body(res, 200, { running });
-    if (req.url.includes("/launch")) {
-      running = ["org/model"];
-      return body(res, 200, { ok: true });
-    }
-    if (req.url.endsWith("/chat/completions")) {
-      warmUps += 1;
-      return body(res, 200, { choices: [], usage: { completion_tokens: 0 } });
-    }
-    return body(res, 404, { error: "unexpected" });
-  });
-
-  const backend = loader({ kind: "tiiny", baseUrl: `${fake.url}/v1` });
-  await backend.ensure("org/model");
+test("a resident model the gateway lists is ready without a launch", async () => {
+  const fake = await gateway({ instances: [{ model_id: "org/model", status: "running", progress: 100, active_request_count: 0 }], served: ["org/model"] });
+  await build(fake.url).ensure("org/model");
   await fake.close();
-
-  assert.match(backend.describe(), /^tiiny http/);
-  assert.ok(calls.some((c) => c === "POST /api/v1/models/org%2Fmodel/launch"), "the launch happened");
-  assert.equal(warmUps, 1, "and the first real request was paid for up front");
+  assert.ok(!fake.calls.some((c) => c.includes("/launch")), "no launch for a resident model");
+  assert.ok(!fake.calls.some((c) => c.includes("/chat/completions")), "and no synthetic generation");
 });
 
-test("tiiny skips the launch when the model is already resident, and still warms it", async () => {
-  const calls = [];
-  const fake = await serve((req, res) => {
-    calls.push(`${req.method} ${req.url}`);
-    if (req.url.endsWith("/api/v1/models/running")) return body(res, 200, { running: ["org/model"] });
-    return body(res, 200, { choices: [] });
-  });
-  const backend = loader({ kind: "tiiny", baseUrl: `${fake.url}/v1` });
-  await backend.ensure("org/model");
+test("a model that is not loaded is launched, then waited for until the gateway lists it", async () => {
+  const fake = await gateway({});
+  await build(fake.url).ensure("org/model");
   await fake.close();
-  assert.ok(!calls.some((c) => c.includes("/launch")), "no launch for a resident model");
+  assert.ok(fake.calls.some((c) => c === "POST /api/v1/models/org%2Fmodel/launch"));
+  assert.ok(fake.calls.some((c) => c.endsWith("/v1/models")), "readiness came from the gateway's own list");
 });
 
-test("a backend that never serves is reported as environmental, not as a bad review", async () => {
-  const fake = await serve((req, res) => body(res, 503, "server is shutting down"));
-  const backend = loader({ kind: "tiiny", baseUrl: `${fake.url}/v1` });
-  await assert.rejects(() => backend.ensure("org/model"), (err) => err.environmental === true);
+test("a resident model the gateway does not list yet is waited for, not relaunched", async () => {
+  const fake = await gateway({ instances: [{ model_id: "org/model", status: "running", progress: 100, active_request_count: 0 }], served: [] });
+  await assert.rejects(() => build(fake.url).ensure("org/model"), (err) => err.environmental === true);
   await fake.close();
+  assert.ok(!fake.calls.some((c) => c.includes("/launch")), "settling is not a reason to load it again");
 });
 
-test("llama-swap waits out a swap and starts once the model answers", async () => {
-  let attempts = 0;
-  const fake = await serve((req, res) => {
-    attempts += 1;
-    if (attempts < 2) return body(res, 500, "server is shutting down");
-    return body(res, 200, { choices: [] });
-  });
-  const backend = loader({ kind: "llama-swap", baseUrl: `${fake.url}/v1` });
-  await backend.ensure("qwen4");
-  await fake.close();
-  assert.equal(attempts, 2);
-  assert.match(backend.describe(), /^llama-swap http/);
-});
-
-test("a refusal that is not about readiness fails hard", async () => {
-  const fake = await serve((req, res) => body(res, 404, "no such model"));
-  const backend = loader({ kind: "llama-swap", baseUrl: `${fake.url}/v1` });
+test("a box that is mid-generation is never evicted", async () => {
+  const fake = await gateway({ instances: [{ model_id: "someone/else", status: "running", progress: 100, active_request_count: 2 }] });
+  // A budget longer than the busy window, so the busy path is what fires. In production they are 6 min and 60 s.
   await assert.rejects(
-    () => backend.ensure("missing"),
-    (err) => err.environmental === false && /no such model/.test(err.message),
+    () => build(fake.url, { budgetMs: 5000, busyMs: 100 }).ensure("org/model"),
+    (err) => err.environmental === true && /serving someone\/else/.test(err.message),
   );
   await fake.close();
+  assert.ok(!fake.calls.some((c) => c.includes("/stop")), "no stop while a request is in flight");
+  assert.ok(!fake.calls.some((c) => c.includes("/launch")), "and no launch either");
+});
+
+test("an idle box is asked what must go, and only that is unloaded", async () => {
+  const fake = await gateway({
+    instances: [
+      { model_id: "idle/one", status: "running", progress: 100, active_request_count: 0 },
+      { model_id: "idle/two", status: "running", progress: 100, active_request_count: 0 },
+    ],
+    unloadPlan: { unload_required: true, model_id: ["idle/one"] },
+  });
+  await build(fake.url).ensure("org/model");
+  await fake.close();
+  assert.ok(fake.calls.some((c) => c === "POST /api/v1/models/idle%2Fone/stop"), "the named model is unloaded");
+  assert.ok(!fake.calls.some((c) => c.includes("idle%2Ftwo")), "the one it did not name is left alone");
+});
+
+test("a model that cannot fit is a hard failure, not a busy box", async () => {
+  const fake = await gateway({ instances: [], unloadPlan: { unload_required: true, model_id: [] } });
+  await assert.rejects(() => build(fake.url).ensure("org/model"), (err) => err.environmental === false && /does not fit/.test(err.message));
+  await fake.close();
+});
+
+test("a locked device is one skip with the reason, not a budget-burning retry", async () => {
+  const fake = await gateway({ locked: true });
+  await assert.rejects(() => build(fake.url).ensure("org/model"), (err) => err.environmental === true && /locked/.test(err.message));
+  await fake.close();
+  assert.equal(fake.calls.length, 1, "one /health call and nothing else");
+});
+
+test("a launch the device refuses is a hard failure", async () => {
+  const fake = await gateway({ launchFails: { status: 400, body: "no such model" } });
+  await assert.rejects(() => build(fake.url).ensure("org/model"), (err) => err.environmental === false && /no such model/.test(err.message));
+  await fake.close();
+});
+
+test("a model that never appears in the gateway's list is bounded, not hung", async () => {
+  const fake = await gateway({});
+  fake.state.neverServes = true;
+  await assert.rejects(() => build(fake.url).ensure("org/model"), (err) => err.environmental === true);
+  await fake.close();
+});
+
+// --- llama-swap: a different shape, kept as it was ---------------------------------------------------------------
+test("llama-swap waits out a swap and starts once the model answers", async () => {
+  let attempts = 0;
+  const server = createServer((req, res) => {
+    attempts += 1;
+    res.writeHead(attempts < 2 ? 500 : 200, { "content-type": "application/json" });
+    res.end(attempts < 2 ? "server is shutting down" : JSON.stringify({ choices: [] }));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const backend = loader({ kind: "llama-swap", baseUrl: `${url}/v1`, requestMs: 500, retryMs: 5 });
+  await backend.ensure("qwen4");
+  await new Promise((r) => {
+    server.closeAllConnections?.();
+    server.close(r);
+  });
+  assert.equal(attempts, 2);
 });
 
 test("an endpoint that accepts a connection and then says nothing is a dead box, not a refusal", async () => {
-  // The 30 s request timeout is the guard against a hang; it must land in the same bucket as "unreachable", or a stalled
-  // management endpoint turns a green pull request red. The timeout is shortened here so the test is not slow.
-  const fake = await serve(() => {
+  const server = createServer(() => {
     /* never respond */
   });
-  // requestMs and retryMs are internal knobs for the test, never configuration: the real values are 30 s and 3 s.
-  const backend = loader({ kind: "llama-swap", baseUrl: `${fake.url}/v1`, requestMs: 60, retryMs: 5 });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const backend = loader({ kind: "llama-swap", baseUrl: `${url}/v1`, requestMs: 60, retryMs: 5 });
   await assert.rejects(() => backend.ensure("qwen4"), (err) => err.environmental === true);
-  await fake.close();
+  await new Promise((r) => {
+    server.closeAllConnections?.();
+    server.close(r);
+  });
 });

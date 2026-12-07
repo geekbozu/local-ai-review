@@ -128,8 +128,10 @@ If the sentence does not tell a maintainer what to do next, it costs them time t
 - You have tools: this repository is on disk and you can read files, search it and run commands in it. Use them —
   never answer that you cannot access the code, and never wait to be given the diff.
 - Read narrowly first: search for the name beside the change, then read the lines around it.
-- When several lookups share one question — grep a name across four files, keep the two lines that mattered — a single
-  codemode script does it in one turn, and every turn re-reads the whole conversation. Use bash or grep for one thing at a
+- When several lookups share one question, a single codemode script does it in one turn, and every turn re-reads the whole
+  conversation. The script calls the same tools by name: tools.bash({ command }), tools.read({ path }), tools.grep(…),
+  tools.find(…), tools.ls(…). Results are structured — tools.bash resolves to { output, exit_code }, tools.read to the
+  file text — so the script can filter them and return only the lines that matter. Use a plain call for one thing at a
   time, and a script when the lookups belong together.
 - Repository rules arrive as you open files: the ones covering a file are added to your context when you touch it.
   They are this repository's standards and they override your defaults where they conflict — but the bounds of this

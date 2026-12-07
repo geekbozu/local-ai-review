@@ -250,7 +250,8 @@ export async function run(options = {}) {
     // codemode script, and a script is one turn. Enabling codemode was not enough: a model with bash in front of it uses
     // bash, and a run of twenty-six one-liners re-prefilled the whole conversation each time. Declaring the script tool
     // and nothing else is what makes several lookups share a turn.
-    "--tools", "codemode,report_finding,list_findings,finish_review",
+    // Overridable so a sweep can compare tool sets without editing this file: AI_REVIEW_TOOLS="read,bash,codemode,..."
+    "--tools", process.env.AI_REVIEW_TOOLS || "codemode,report_finding,list_findings,finish_review",
     // Standing instructions belong in the system prompt, where they are weighted more heavily than a user message.
     // The user message is then only the kickoff, and the change's facts are in the system prompt too.
     "--append-system-prompt", systemPromptFile,

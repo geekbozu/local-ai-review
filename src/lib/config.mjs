@@ -47,7 +47,11 @@ const DEFAULTS = {
     // the other. Qwen4-35B-A3B's card, thinking mode: temperature 1.0, top_p 0.95, top_k 20, min_p 0, presence 0,
     // repetition 1.0 — every one of these except temperature was already right.
     maxTokens: 0,
-    temperature: 1.0,
+    // Null means: send no samplers at all, and let the server choose. That is what a SmallTide deployment needs — it
+    // samples by phase (0.9 inside <think>, 0.6 after) and only while the request omits samplers, so sending a
+    // temperature measures sampling the deployment does not run. A model with no phase-aware sampling of its own takes
+    // its card's numbers instead: Qwen4-35B-A3B thinking mode is 1.0 / 0.95 / 20 / 0 / 0 / 1.0.
+    temperature: null,
     topP: 0.95,
     topK: 20,
     minP: 0,
@@ -179,6 +183,8 @@ function validate(raw, path) {
   ];
   for (const key of numbers) {
     const value = config.modelSettings[key];
+    // temperature: null is how a deployment says "send no samplers", for a model that samples by phase.
+    if (key === "temperature" && value === null) continue;
     if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
       throw new Error(`${CONFIG_FILE}: modelSettings.${key} must be a non-negative number`);
     }

@@ -31,6 +31,15 @@ const BUDGET_MS = 6 * 60 * 1000;
 const BUSY_MS = 60 * 1000;
 
 // A missing interval must not become a busy loop: sleep(undefined) is setTimeout(undefined) === 1 ms.
+// A budget under a minute is a test's budget, and both loaders reported it as "1 minutes" — the number an operator
+// reads was not the number that elapsed. Measured, and reported by the review of this very change.
+export const describeBudget = (ms) => {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds} second${seconds === 1 ? "" : "s"}`;
+  const minutes = Math.round(seconds / 60);
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+};
+
 const sleep = (ms) => {
   const n = Number(ms);
   return new Promise((resolve) => setTimeout(resolve, n > 0 ? n : 3000));
@@ -83,7 +92,7 @@ const llamaSwap = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budge
     for (;;) {
       if (Date.now() >= deadline) {
         throw failure(
-          `${model} was not serving within ${Math.max(1, Math.round(budgetMs / 60000))} minutes; last answer: ${last}`,
+          `${model} was not serving within ${describeBudget(budgetMs)}; last answer: ${last}`,
           true,
         );
       }
@@ -156,7 +165,7 @@ const tiiny = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budgetMs 
       let busiestSince = null;
       let launched = false;
       for (let attempt = 0; attempt < 240; attempt += 1) {
-        if (Date.now() > deadline) throw failure(`${model} was not ready within ${Math.max(1, Math.round(budgetMs / 60000))} minutes`, true);
+        if (Date.now() > deadline) throw failure(`${model} was not ready within ${describeBudget(budgetMs)}`, true);
 
         const instances = await resident();
         const mine = instances.find((i) => i.model_id === model || i.fullname === model);

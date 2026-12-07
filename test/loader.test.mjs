@@ -184,7 +184,7 @@ test("the give-up carries what the box said, not an attempt count", async () => 
   const backend = loader({ kind: "llama-swap", baseUrl: `${url}/v1`, requestMs: 500, retryMs: 5, budgetMs: 400 });
   await assert.rejects(
     () => backend.ensure("qwen4"),
-    (err) => err.environmental === true && /display_active/.test(err.message) && /minutes/.test(err.message),
+    (err) => err.environmental === true && /display_active/.test(err.message) && /within 1 second/.test(err.message),
   );
   await new Promise((r) => {
     server.closeAllConnections?.();
@@ -310,4 +310,14 @@ test("a firmware without /health is still served", async () => {
   await build(fake.url).ensure("org/model");
   await fake.close();
   assert.ok(!fake.calls.some((c) => c.includes("/launch")), "already resident and listed, so nothing to do");
+});
+
+test("the wait it reports is the wait it waited", async () => {
+  // Reported by the review of this change: both loaders rounded any budget under 30 s to "1 minutes", so a test's 400 ms
+  // give-up and a real minute read identically. The tests below assert the number, not just that there is one.
+  const { describeBudget } = await import("../src/steps/loader.mjs");
+  assert.equal(describeBudget(400), "1 second");
+  assert.equal(describeBudget(5000), "5 seconds");
+  assert.equal(describeBudget(60000), "1 minute");
+  assert.equal(describeBudget(360000), "6 minutes");
 });

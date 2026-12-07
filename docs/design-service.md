@@ -18,20 +18,23 @@ card is in use.
 One Docker image. The host needs Docker and nothing else.
 
 ```
-image: ai-review-service        poller + bwrap + node + git + the action's src/
+image: ai-review-service        poller + node + git + docker CLI + the action's src/
   /app            the action's code, baked in, read only
   /data           volume: GitHub App key, ledger, git mirrors
-  /runs/<id>/     one review: the checkout and its output — deleted afterwards
+  /data/runs/<id> one review: the checkout and its output — deleted afterwards
 ```
 
 ## One review, step by step
 
 1. **Poll.** Every couple of minutes, list the open PRs. Skip drafts, closed PRs, PRs we already reviewed at this
    commit, and PRs that fail the trust rule.
-2. **Stage.** Fetch the PR into `/runs/<id>/work`. Hooks off. No submodules. Nothing from the repo is executed here.
-3. **Run.** Under gVisor, and under bwrap where it works: `node /app/src/review.mjs`, then `node /app/src/post.mjs`.
-   Same code, same env as the action uses today.
-4. **Clean.** Delete `/runs/<id>`. Always, even after a crash — the poller also sweeps old folders at start.
+2. **Stage.** Fetch the PR into `/data/runs/<id>/work`. Hooks off. No submodules. Nothing from the repo is executed
+   here.
+3. **Run.** In a container started for this review and removed with it: `node /app/src/review.mjs`, then
+   `node /app/src/post.mjs`. Same code, same env as the action uses today. That container is the boundary — the
+   deployment picks its runtime, `runtime: "runsc"` for gVisor — and the repo's `sandbox` key decides whether bwrap adds
+   a second fence inside it.
+4. **Clean.** Delete `/data/runs/<id>`. Always, even after a crash — the poller also sweeps old folders at start.
 
 One review at a time. A lock file stops a second one from starting.
 
@@ -40,14 +43,17 @@ One review at a time. A lock file stops a second one from starting.
 | where | what | deleted? |
 |---|---|---|
 | `/data` | GitHub App key, ledger, git mirrors | no |
-| `/runs/<id>` | checkout, findings, transcript, logs | yes, every review |
+| `/data/runs/<id>` | checkout, findings, transcript, logs | yes, every review |
 | `/app` | the action's code | no |
 
-The App key and the ledger live outside every mount the model can see.
+The review container is given `/work` — the checkout — and `/io`, where findings and the transcript land, and nothing
+else. `/data` is not one of its mounts, so the App key and the ledger are unreachable from the model whether or not
+bwrap is on. bwrap is what hides the rest of the container from it.
 
 ## Trust
 
-The code being reviewed is trusted, and config says which PRs count:
+The code being reviewed is trusted, and the *service's* config says which PRs count — `service.json` in `/data`, which
+a pull request cannot write:
 
 ```json
 "trust": { "sameRepo": true, "authors": ["geek", "teammate"] }
@@ -57,32 +63,40 @@ The code being reviewed is trusted, and config says which PRs count:
 - `authors` — only review these logins
 - both empty — review everything, like today
 
+It is service-side for the same reason as `owners`: a repository's own config is written by the PR under review, and a
+PR must not decide whether it is reviewed.
+
 The poller checks this before it fetches anything, and logs one line when it skips: `skipping #12 (author not allowed)`.
 
 ## Isolation
 
-Three layers, three jobs:
+Four layers, four jobs:
 
 - **Proxmox VM** keeps the service off the rest of the network.
 - **Docker** keeps it off the VM's own files: no host paths, no host node, no host keys.
 - **gVisor (`runsc`)** keeps it off the VM's kernel. Every syscall the model makes goes to a user-space kernel, so a
   kernel bug is not reachable from the review.
-- **bwrap** keeps the model out of the rest of the container: `/data`, `/app`, `/run`.
+- **bwrap** keeps the model out of the rest of the container: `/app`, `/run`, and anything else the container mounts.
 
-The isolation mechanism is named in config, not switched off by an environment variable — the repo's rule is that
-nothing in the environment may weaken the sandbox:
+The inner fence is named in the repository's `.ai-review.json`:
 
 ```json
 "sandbox": "bwrap"      // the default: bwrap inside the container
 "sandbox": "container"  // the runtime around the container is the boundary; no bwrap
 ```
 
-The service runs with `sandbox: "container"`: gVisor is the boundary, and bwrap is not used inside it. bwrap
-stays the mechanism for the action, which runs in a plain Docker container on a runner. The mechanism is
-recorded in each run, so a row always says what isolation produced it.
+That file is written by the pull request under review, so `container` is not a claim a PR can make on its own: the
+review refuses unless the launcher set `AI_REVIEW_BOUNDARY=container`, and only the worker does, and only when
+`runtime` is `runsc`. A PR that names an isolation the deployment does not provide fails its own review. What it cannot
+do is get less than the deployment gives it — a PR asking for `bwrap` under `runsc` is still inside gVisor.
 
-Either way `src/steps/sandbox.mjs` keeps its rule: a review that cannot establish its declared boundary fails, rather
-than quietly running with less.
+`src/steps/sandbox.mjs` is the bwrap fence, and it fails rather than running unfenced when bwrap is missing. The
+container path's boundary is the worker's `--runtime`, and nothing inside the container re-checks it: that is exactly
+why `container` requires the launcher's word instead of taking the repository's.
+
+A host with gVisor sets `runtime: "runsc"` in `service.json` and `sandbox: "container"` in the repository's
+`.ai-review.json`; bwrap is then redundant. Where gVisor is not available the default `bwrap` stays, and the Docker
+container is the outer boundary.
 
 ## Running it
 

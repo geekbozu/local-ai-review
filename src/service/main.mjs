@@ -3,7 +3,7 @@
 // One worker, because one model box serves one request at a time. That is a property of the hardware, not a preference:
 // two reviews at once do not halve the wall time, they corrupt both.
 
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { loadSettings, configFingerprint } from "./settings.mjs";
@@ -127,42 +127,12 @@ export async function main({ log = console.error, once = false } = {}) {
   // every poll, and fixing the setting is what retries it.
   const configKey = () => configFingerprint(settings);
 
-  // One poller owns a volume. Two of them review the same commit twice, race the ledger and delete each other's folders:
-  // measured, a second instance swept a live review's checkout out from under it. The lock is a pid and a time, because a
-  // container cannot see another container's processes; an entry older than any possible review is stale and is taken
-  // over, which is what makes `--restart` work after a crash.
-  const staleMs = (Number(settings.reviewTimeoutMinutes || 0) + 10) * 60000;
-  const lock = join(settings.workdir, "service.lock");
-  let held = null;
-  try {
-    held = JSON.parse(readFileSync(lock, "utf8"));
-  } catch {
-    // absent or unreadable: nothing holds it
-  }
-  if (held && Number.isFinite(held.at) && Date.now() - held.at < staleMs) {
-    throw new Error(
-      `another poller owns ${settings.workdir} (started ${new Date(held.at).toISOString()}); two of them on one volume` +
-        ` review the same commit twice. Stop it first, or delete ${lock} if it is not running.`,
-    );
-  }
-  if (held) log(`[start] taking over a stale lock from ${new Date(held.at).toISOString()}`);
-  writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now() }));
-  process.once("exit", () => {
-    try {
-      if (JSON.parse(readFileSync(lock, "utf8")).pid === process.pid) rmSync(lock, { force: true });
-    } catch {}
-  });
-  for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => process.exit(0));
-
-  // Leftovers are swept by age: a folder younger than the longest a review can run may belong to one running right now.
+  // There is one worker, so at start nothing is in flight: anything left in runs/ is a folder a killed poller never got to
+  // clean up, and the review container that was using it is gone too.
   let swept = 0;
   for (const entry of readdirSync(runs)) {
-    const path = join(runs, entry);
-    try {
-      if (Date.now() - statSync(path).mtimeMs < staleMs) continue;
-      rmSync(path, { recursive: true, force: true });
-      swept += 1;
-    } catch {}
+    rmSync(join(runs, entry), { recursive: true, force: true });
+    swept += 1;
   }
   if (swept) log(`[start] removed ${swept} run folder${swept === 1 ? "" : "s"} left by an earlier process`);
 

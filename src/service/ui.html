@@ -112,7 +112,7 @@
   .turn-head .n { font-size: .78rem; font-weight: 650; font-variant-numeric: tabular-nums; }
   .turn-head .meta { color: var(--muted); font-size: .74rem; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .turn-head .tools { margin-left: auto; color: var(--muted); font-size: .72rem; font-family: ui-monospace, monospace; white-space: nowrap; }
-  .turn-body { margin-top: .4rem; display: flex; flex-direction: column; gap: .45rem; padding-left: .1rem; }
+  .turn-body { margin: .35rem 0 0 1.1rem; display: flex; flex-direction: column; gap: .4rem; border-left: 1px solid var(--line); padding-left: .7rem; }
   .turn.collapsed .turn-body { display: none; }
   .blk-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9rem; }
   .blk-think { color: var(--muted); font-size: .8rem; }
@@ -120,11 +120,14 @@
   .blk-think summary::before { content: "▸ "; }
   .blk-think[open] summary::before { content: "▾ "; }
   .blk-think > div { font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 2px solid var(--line); padding-left: .55rem; margin-top: .3rem; }
-  .tool-row { display: flex; gap: .45rem; align-items: baseline; font-size: .8rem; line-height: 1.4; }
+  .tool-row { display: flex; gap: .4rem; align-items: baseline; font: .74rem ui-monospace, monospace; line-height: 1.5; padding: .05rem 0; }
   .tool-row .name { color: var(--accent); font-weight: 600; white-space: nowrap; }
-  .tool-row .args { color: var(--muted); font: .74rem ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-  .tool-row .status { font-size: .7rem; color: var(--muted); white-space: nowrap; }
-  .tool-row.failed .status { color: var(--bad); }
+  .tool-row .args { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .tool-row .glyph { font-size: .7rem; color: var(--good); white-space: nowrap; }
+  .tool-row.failed .glyph { color: var(--bad); }
+  .tool-row.failed .name { color: var(--bad); }
+  .chev { display: inline-block; width: .8rem; color: var(--muted); transition: transform .12s ease; }
+  .collapsed > .turn-head .chev, details:not([open]) > summary .chev { transform: rotate(-90deg); }
   .tool-run { border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .5rem; display: flex; flex-direction: column; gap: .2rem; }
   .tool-run > summary { cursor: pointer; list-style: none; color: var(--muted); font-size: .76rem; font-family: ui-monospace, monospace; }
   .tool-run > summary::before { content: "▸ "; }
@@ -305,6 +308,8 @@
         <div class="small muted" id="viewer-sub"></div>
       </div>
       <div class="row" style="gap:.4rem">
+        <button class="tiny ghost" data-action="fold-all" title="Fold every turn">fold all</button>
+        <button class="tiny ghost" data-action="unfold-all" title="Unfold every turn">unfold all</button>
         <button class="tiny" data-action="follow" id="followBtn" hidden>jump to latest ↓</button>
         <button class="tiny ghost" data-action="copy-trace">copy</button>
         <button class="tiny ghost" data-action="close-viewer">close</button>
@@ -533,6 +538,13 @@ document.addEventListener("click", async (event) => {
     if (action === "reload") return await load();
     if (action === "close-viewer") return closeViewer();
     if (action === "follow") return followLatest();
+    if (action === "fold-all" || action === "unfold-all") {
+      const all = (currentSession?.turns || []).map((t) => t.n);
+      collapsed = new Set(action === "fold-all" ? all : []);
+      lastTrace = null;
+      if (currentSession) renderTrace(currentSession);
+      return undefined;
+    }
     if (action === "copy-trace") {
       if (!currentSession) return undefined;
       try {
@@ -690,18 +702,18 @@ function renderTrace(session) {
         parts.push(
           `<div class="tool-row${only.failed ? " failed" : ""}"><span class="name">${esc(only.name)}</span>` +
             `<span class="args">${esc(only.args || "")}</span>` +
-            `<span class="status">${only.failed ? "failed" : only.result ? "ok" : "…"}</span></div>` +
+            `<span class="glyph" title="${only.failed ? "failed" : only.result ? "ok" : "running"}">${only.failed ? "✗" : only.result ? "✓" : "·"}</span></div>` +
             (only.result ? resultBlock(only.result, only.failed) : ""),
         );
       } else {
         const ok = run.items.filter((i) => !i.failed).length;
         parts.push(
-          `<details class="tool-run"><summary>${run.items.length} tool calls${ok < run.items.length ? ` · ${run.items.length - ok} failed` : ""}</summary>` +
+          `<details class="tool-run"><summary><span class="chev">▾</span>${run.items.length} tool calls${ok < run.items.length ? ` · ${run.items.length - ok} failed` : ""}</summary>` +
             run.items
               .map(
                 (i) =>
                   `<div class="tool-row${i.failed ? " failed" : ""}"><span class="name">${esc(i.name)}</span><span class="args">${esc(i.args || "")}</span>` +
-                  `<span class="status">${i.failed ? "failed" : i.result ? "ok" : "…"}</span></div>` +
+                  `<span class="glyph" title="${i.failed ? "failed" : i.result ? "ok" : "running"}">${i.failed ? "✗" : i.result ? "✓" : "·"}</span></div>` +
                   (i.result ? resultBlock(i.result, i.failed) : ""),
               )
               .join("") +
@@ -730,7 +742,7 @@ function renderTrace(session) {
       flush();
       if (b.kind === "thinking") {
         parts.push(
-          `<details class="blk-think"><summary>thought · ${esc(String(b.text || "").length)} chars</summary><div>${esc(b.text)}</div></details>`,
+          `<details class="blk-think"><summary><span class="chev">▾</span>thought · ${esc(String(b.text || "").length)} chars</summary><div>${esc(b.text)}</div></details>`,
         );
       } else {
         parts.push(`<div class="blk-text">${esc(b.text)}</div>`);
@@ -749,6 +761,7 @@ function renderTrace(session) {
 
     return `<div class="turn${collapsed ? " collapsed" : ""}${isLast ? " live" : ""}" data-turn="${t.n}">
       <div class="turn-head" data-action="toggle-turn" data-n="${t.n}">
+        <span class="chev">▾</span>
         <span class="n">turn ${t.n}</span>
         <span class="meta">${esc(spine)}</span>
         <span class="tools">${esc(tools.slice(0, 3).map((x) => x.text).join(" "))}${tools.length > 3 ? " …" : ""}</span>
@@ -759,7 +772,7 @@ function renderTrace(session) {
 
   const resultBlock = (text, error) => {
     const first = String(text || "").split(String.fromCharCode(10))[0].slice(0, 90);
-    return `<details class="result"><summary>${esc(first)}${String(text || "").length > 90 ? " …" : ""}</summary><div class="blk-result${error ? " error" : ""}">${esc(text)}</div></details>`;
+    return `<details class="result"><summary><span class="chev">▾</span>${esc(first)}${String(text || "").length > 90 ? " …" : ""}</summary><div class="blk-result${error ? " error" : ""}">${esc(text)}</div></details>`;
   };
 
   body.innerHTML = promptBlock + turns.map((t, i) => turnHtml(t, session.live && i === turns.length - 1)).join("");

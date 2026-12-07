@@ -26,7 +26,7 @@
   @media (min-width: 68rem) { .layout { grid-template-columns: minmax(0, 1fr) minmax(24rem, 30rem); } }
   .trace-panel { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); display: flex; flex-direction: column; }
   @media (max-width: 67.99rem) { .trace-panel { position: static; max-height: none; } }
-  .trace-body { overflow: auto; padding: .2rem 1rem .8rem; }
+  .trace-body { overflow: auto; padding: .2rem 1rem .8rem; overflow-anchor: none; }
   h1 { font-size: 1.3rem; margin: 0; letter-spacing: -.01em; }
   h2 { font-size: .95rem; margin: 0; }
   .muted { color: var(--muted); }
@@ -106,25 +106,34 @@
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
   #viewer-body { margin: 0; padding: 0 1rem 1rem; overflow: auto; }
-  .turn { padding: .7rem 0 .7rem .7rem; border-left: 2px solid var(--line); margin-left: .1rem; }
-  .turn + .turn { margin-top: .2rem; }
+  .turn { padding: .55rem 0 .55rem .65rem; border-left: 2px solid var(--line); margin-left: .1rem; content-visibility: auto; contain-intrinsic-size: 0 6rem; }
   .turn.live { border-left-color: var(--accent); }
-  .turn-head { display: flex; gap: .5rem; align-items: baseline; cursor: pointer; user-select: none; }
-  .turn-head .n { font-size: .8rem; font-weight: 600; letter-spacing: .01em; }
-  .turn-head .meta { color: var(--muted); font-size: .76rem; }
-  .turn-head .chev { color: var(--muted); font-size: .7rem; margin-left: auto; }
-  .turn-body { margin-top: .45rem; display: flex; flex-direction: column; gap: .55rem; }
+  .turn-head { display: flex; gap: .45rem; align-items: baseline; cursor: pointer; user-select: none; line-height: 1.35; }
+  .turn-head .n { font-size: .78rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .turn-head .meta { color: var(--muted); font-size: .74rem; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .turn-head .tools { margin-left: auto; color: var(--muted); font-size: .72rem; font-family: ui-monospace, monospace; white-space: nowrap; }
+  .turn-body { margin-top: .4rem; display: flex; flex-direction: column; gap: .45rem; padding-left: .1rem; }
   .turn.collapsed .turn-body { display: none; }
-  .blk-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .92rem; }
-  .blk-think { color: var(--muted); font-size: .82rem; }
-  .blk-think summary { cursor: pointer; font-style: italic; list-style: none; }
+  .blk-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9rem; }
+  .blk-think { color: var(--muted); font-size: .8rem; }
+  .blk-think summary { cursor: pointer; list-style: none; }
   .blk-think summary::before { content: "▸ "; }
   .blk-think[open] summary::before { content: "▾ "; }
-  .blk-think > div { font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 2px solid var(--line); padding-left: .6rem; margin-top: .3rem; }
-  .blk-tool { display: block; font-size: .84rem; }
-  .blk-tool .name { font-weight: 600; color: var(--accent); }
-  .blk-tool .args { font: .78rem ui-monospace, monospace; color: var(--muted); overflow-wrap: anywhere; }
-  .blk-result { font: .76rem ui-monospace, monospace; color: var(--muted); background: var(--bg); border-radius: .35rem; padding: .4rem .55rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .blk-think > div { font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 2px solid var(--line); padding-left: .55rem; margin-top: .3rem; }
+  .tool-row { display: flex; gap: .45rem; align-items: baseline; font-size: .8rem; line-height: 1.4; }
+  .tool-row .name { color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .tool-row .args { color: var(--muted); font: .74rem ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .tool-row .status { font-size: .7rem; color: var(--muted); white-space: nowrap; }
+  .tool-row.failed .status { color: var(--bad); }
+  .tool-run { border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .5rem; display: flex; flex-direction: column; gap: .2rem; }
+  .tool-run > summary { cursor: pointer; list-style: none; color: var(--muted); font-size: .76rem; font-family: ui-monospace, monospace; }
+  .tool-run > summary::before { content: "▸ "; }
+  .tool-run[open] > summary::before { content: "▾ "; }
+  details.result > summary { cursor: pointer; list-style: none; color: var(--muted); font-size: .74rem; font-family: ui-monospace, monospace; padding-left: .2rem; }
+  details.result > summary::before { content: "▸ result · "; }
+  details.result[open] > summary::before { content: "▾ result · "; }
+  details.result > .blk-result { margin-top: .25rem; }
+  .blk-result { font: .74rem/1.45 ui-monospace, monospace; color: var(--muted); background: var(--bg); border-radius: .35rem; padding: .4rem .55rem; white-space: pre-wrap; overflow-wrap: anywhere; }
   .blk-result.error { color: var(--bad); background: var(--bad-bg); }
   .prompt { border: 1px solid var(--line); border-radius: .4rem; padding: .4rem .6rem; margin-bottom: .8rem; color: var(--muted); font-size: .8rem; }
   .prompt summary { cursor: pointer; }
@@ -654,35 +663,106 @@ let collapsed = new Set();
 function renderTrace(session) {
   const body = $("#viewer-body");
   $("#viewer-summary").textContent = session.summary || (session.live ? "waiting for the first turn…" : "");
-  // The prompt is context, not conversation: folded away, above the turns, there when someone asks "what was it told".
   const promptBlock = session.prompt
     ? `<details class="prompt"><summary>the prompt · ${esc(session.prompt.length)} chars${session.model ? ` · ${esc(session.model)}` : ""}</summary><pre>${esc(session.prompt)}</pre></details>`
     : "";
   const turns = session.turns || [];
   if (!turns.length) {
-    body.innerHTML = `<p class="muted small">${session.live ? "The review has started; its first turn is still running." : "No turns were recorded."}</p>`;
+    body.innerHTML = promptBlock + `<p class="muted small">${session.live ? "The review has started; its first turn is still running." : "No turns were recorded."}</p>`;
     return;
   }
-  body.innerHTML = promptBlock + turns.map((t) => {
-    const isCollapsed = collapsed.has(t.n);
-    const isLast = session.live && t === turns[turns.length - 1];
-    const blocks = (t.blocks || []).map((b) => {
-      // Reasoning folded by default, output always visible: a reader wants to see what the agent did, and only sometimes why.
-      if (b.kind === "thinking") {
-        return `<details class="blk-think"><summary>thinking · ${esc(String(b.text || "").length)} chars</summary><div>${esc(b.text)}</div></details>`;
+
+  // The spine of a turn stays visible: its number, its cost, and the tools it used. Everything a reader might want to read
+  // opens on a click — arguments, results, reasoning — because a hundred turns of expanded tool output is not a trace, it
+  // is a dump. Runs of consecutive tools collapse into one row for the same reason.
+  const turnHtml = (t, isLast) => {
+    const collapsed = collapsed.has(t.n);
+    const tools = (t.blocks || []).filter((b) => b.kind === "tool");
+    const failed = (t.blocks || []).filter((b) => b.kind === "result" && b.error).length;
+
+    // walk the blocks, gathering consecutive tool+result pairs into a run
+    const parts = [];
+    let run = null;
+    const flush = () => {
+      if (!run) return;
+      if (run.items.length === 1) {
+        const only = run.items[0];
+        parts.push(
+          `<div class="tool-row${only.failed ? " failed" : ""}"><span class="name">${esc(only.name)}</span>` +
+            `<span class="args">${esc(only.args || "")}</span>` +
+            `<span class="status">${only.failed ? "failed" : only.result ? "ok" : "…"}</span></div>` +
+            (only.result ? resultBlock(only.result, only.failed) : ""),
+        );
+      } else {
+        const ok = run.items.filter((i) => !i.failed).length;
+        parts.push(
+          `<details class="tool-run"><summary>${run.items.length} tool calls${ok < run.items.length ? ` · ${run.items.length - ok} failed` : ""}</summary>` +
+            run.items
+              .map(
+                (i) =>
+                  `<div class="tool-row${i.failed ? " failed" : ""}"><span class="name">${esc(i.name)}</span><span class="args">${esc(i.args || "")}</span>` +
+                  `<span class="status">${i.failed ? "failed" : i.result ? "ok" : "…"}</span></div>` +
+                  (i.result ? resultBlock(i.result, i.failed) : ""),
+              )
+              .join("") +
+            `</details>`,
+        );
       }
-      if (b.kind === "tool") return `<div class="blk-tool"><span class="name">${esc(b.text)}</span> <span class="args">${esc(b.args || "")}</span></div>`;
-      if (b.kind === "result") return `<div class="blk-result${b.error ? " error" : ""}">${esc(b.text)}</div>`;
-      return `<div class="blk-text">${esc(b.text)}</div>`;
-    }).join("");
-    return `<div class="turn${isCollapsed ? " collapsed" : ""}${isLast ? " live" : ""}" data-turn="${t.n}">
+      run = null;
+    };
+
+    for (const b of t.blocks || []) {
+      if (b.kind === "tool") {
+        if (!run) run = { items: [] };
+        run.items.push({ name: b.text, args: b.args, result: null, failed: false });
+        continue;
+      }
+      if (b.kind === "result") {
+        const last = run?.items[run.items.length - 1];
+        if (last && !last.result) {
+          last.result = b.text;
+          last.failed = Boolean(b.error);
+        } else {
+          parts.push(resultBlock(b.text, b.error));
+        }
+        continue;
+      }
+      flush();
+      if (b.kind === "thinking") {
+        parts.push(
+          `<details class="blk-think"><summary>thought · ${esc(String(b.text || "").length)} chars</summary><div>${esc(b.text)}</div></details>`,
+        );
+      } else {
+        parts.push(`<div class="blk-text">${esc(b.text)}</div>`);
+      }
+    }
+    flush();
+
+    const spine = [
+      t.meta?.[0],
+      t.meta?.find((m) => /out$/.test(m)),
+      tools.length ? `${tools.length} tool${tools.length === 1 ? "" : "s"}` : null,
+      failed ? `${failed} failed` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
+    return `<div class="turn${collapsed ? " collapsed" : ""}${isLast ? " live" : ""}" data-turn="${t.n}">
       <div class="turn-head" data-action="toggle-turn" data-n="${t.n}">
-        <span class="chev">${isCollapsed ? "▸" : "▾"}</span>
-        <span class="n">turn ${t.n}</span><span class="meta">${esc((t.meta || []).join(" · "))}</span>
+        <span class="n">turn ${t.n}</span>
+        <span class="meta">${esc(spine)}</span>
+        <span class="tools">${esc(tools.slice(0, 3).map((x) => x.text).join(" "))}${tools.length > 3 ? " …" : ""}</span>
       </div>
-      <div class="turn-body">${blocks}</div>
+      <div class="turn-body">${parts.join("")}</div>
     </div>`;
-  }).join("");
+  };
+
+  const resultBlock = (text, error) => {
+    const first = String(text || "").split(String.fromCharCode(10))[0].slice(0, 90);
+    return `<details class="result"><summary>${esc(first)}${String(text || "").length > 90 ? " …" : ""}</summary><div class="blk-result${error ? " error" : ""}">${esc(text)}</div></details>`;
+  };
+
+  body.innerHTML = promptBlock + turns.map((t, i) => turnHtml(t, session.live && i === turns.length - 1)).join("");
 }
 
 // Following: a live trace scrolls itself to the newest turn, and stops the moment the reader scrolls up — nothing is more
@@ -694,7 +774,7 @@ let viewerTimer = null;
 let lastTrace = null;
 let currentSession = null;
 
-const nearBottom = () => traceBody.scrollHeight - traceBody.scrollTop - traceBody.clientHeight < 48;
+const nearBottom = () => traceBody.scrollHeight - traceBody.scrollTop - traceBody.clientHeight < 64;
 
 traceBody.addEventListener("scroll", () => {
   if (!currentSession || !currentSession.live) return;

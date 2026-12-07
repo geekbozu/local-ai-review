@@ -28,6 +28,10 @@ export default function (pi) {
   const notes = process.env.AI_REVIEW_NOTES;
   const startedAt = Date.now();
   let steered = false;
+  // Counted here, not read from event.turnIndex: that index is the harness's per-run counter, and it is not the number of
+  // turns this review has spent. Measured: a cap of 60 steered at what the run itself called turn 104, so the "six turns
+  // then stop" grace never had a chance and a 60-turn budget permitted 106 turns.
+  let turns = 0;
 
   const note = (line) => {
     console.error(`[turn-cap] ${line}`);
@@ -47,6 +51,7 @@ export default function (pi) {
   };
 
   pi.on("turn_end", async (event) => {
+    turns += 1;
     if (steered) {
       grace += 1;
       if (grace > GRACE_TURNS) {
@@ -56,7 +61,7 @@ export default function (pi) {
       return;
     }
 
-    const turn = Number(event?.turnIndex ?? 0) + 1;
+    const turn = turns;
     const minutes = (Date.now() - startedAt) / 60000;
     const overTurns = turn >= cap;
     const overContext = contextLimit > 0 && usage(event && event.message) >= contextLimit;

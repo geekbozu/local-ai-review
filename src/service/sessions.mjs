@@ -20,6 +20,14 @@ function summarise(dir, name) {
   return { id: name, ...meta };
 }
 
+const hasTurns = (events) => {
+  try {
+    return /"type":"turn_end"/.test(readFileSync(events, "utf8"));
+  } catch {
+    return false;
+  }
+};
+
 function readMeta(sessionDir) {
   try {
     return JSON.parse(readFileSync(join(sessionDir, "meta.json"), "utf8"));
@@ -32,6 +40,11 @@ export function saveSession({ workdir, settings, item, staged, outcome, model })
   const id = sessionId(item.repo, item.pr, staged.head);
   const dir = join(workdir, DIR, id);
   try {
+    // The id is the commit, so a retry of the same commit lands on the same session. A retry that never reached the model
+    // has nothing to say and must not overwrite a trace that does: measured, a forty-minute review was replaced by an
+    // empty "skipped" from the attempt after it.
+    const existing = readMeta(dir);
+    if (Number(existing.turns || 0) > 0 && !hasTurns(join(staged.io, "events.jsonl"))) return null;
     mkdirSync(dir, { recursive: true });
     const events = join(staged.io, "events.jsonl");
     let turns = 0;

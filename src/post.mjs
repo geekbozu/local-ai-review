@@ -157,14 +157,19 @@ async function main() {
   // Seven characters, because the table is read by people. Both sides are shortened before they are compared, or a
   // full sha and its own short form would be two rows for one commit.
   const sha = String(full).slice(0, 7);
-  // `skipped` is the count the dedupe suppressed, and it was found: the line-level comment for it exists on an earlier
-  // commit, so calling this commit clean would be a claim about the code that the reviewer did not make.
-  const found = fresh.length + skipped;
-  const result = found
-    ? `${found} inline comment${found === 1 ? "" : "s"}${fresh.length ? "" : " (already posted)"}${outside.length ? `, ${outside.length} outside` : ""}`
-    : outside.length
-    ? `${outside.length} outside`
-    : "clean";
+  // What the review *found*, not what survived the filters. A finding dropped for being below the severity floor was
+  // still found: the run that filed two low findings against a medium floor posted nothing and was recorded as "clean",
+  // which is a claim about the code that the reviewer did not make. Same for one suppressed as already posted.
+  const found = fresh.length + skipped + dropped.length;
+  const result = [
+    fresh.length ? `${fresh.length} inline comment${fresh.length === 1 ? "" : "s"}` : null,
+    skipped ? `${skipped} already posted` : null,
+    dropped.length ? `${dropped.length} below the floor` : null,
+    outside.length ? `${outside.length} outside` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const row = found || outside.length ? result : "clean";
   const issueComments = [];
   for (let page = 1; page <= 5; page += 1) {
     const batch = await api(`/repos/${repo}/issues/${pr}/comments?per_page=100&page=${page}`);
@@ -178,7 +183,7 @@ async function main() {
   const earlier = anchorEntries(anchorNow?.body);
   // A commit appears once: a re-review of the same commit replaces its row, because a commit is what was reviewed and
   // two rows for it would say the same thing twice.
-  const entries = [{ sha, result }, ...earlier.filter((e) => String(e.sha).slice(0, 7) !== sha)];
+  const entries = [{ sha, result: row }, ...earlier.filter((e) => String(e.sha).slice(0, 7) !== sha)];
   const anchorText = anchorBody({ entries });
   if (anchorNow) {
     if (anchorNow.body !== anchorText) {

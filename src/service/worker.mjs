@@ -18,12 +18,12 @@ import { loadConfigFromRef } from "../lib/config.mjs";
 
 const git = (args, opts = {}) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
 
-// The mirror is fetched, never checked out: repo content is untrusted, and a hook or a filter would run outside the
-// container. Hooks off and no submodules is the whole hardening this needs.
+// A fetch runs no repository content: hooks are off, external and file transports are refused, and no submodule is
+// initialised. That is the whole hardening a checkout needs before an agent is let near it.
 const GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "protocol.ext=never", "-c", "protocol.file=never"];
 
-// The token travels in a header, not in the remote URL: a URL with a credential in it is written into the mirror's config
-// and into any error message git prints.
+// The token travels in a header, not in the remote URL: a URL with a credential in it is written into .git/config and into
+// any error message git prints.
 const authHeader = (token) => `http.extraHeader=AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
 
 // What the review container is asked to do. Pulled out so the two host-dependent facts — the runtime and the host path

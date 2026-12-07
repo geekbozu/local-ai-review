@@ -20,11 +20,15 @@ One Docker image. The host needs Docker and nothing else.
 ```
 image: ai-review-service        poller + node + git + docker CLI + the action's src/
   /app            the action's code, baked in, read only
-  /data           volume: GitHub App key, ledger, git mirrors
+  /data           volume: GitHub App key, ledger, config, logs
   /data/runs/<id> one review: the checkout and its output — deleted afterwards
 ```
 
 ## One review, step by step
+
+Nothing outlives a review except its log. Each review clones the repository into its own folder under `/data/runs/`,
+works there, and the folder is deleted in a `finally` whether the review posted, skipped, failed or threw. Measured on
+this repository: 1.1 s and 774 KB per clone, which is cheaper than keeping a mirror and pruning it.
 
 1. **Poll.** Every couple of minutes, list the open PRs. Skip drafts, closed PRs, PRs we already reviewed at this
    commit, and PRs that fail the trust rule.
@@ -43,7 +47,7 @@ review share one worker, and the admin API answers 409 rather than starting a se
 
 | where | what | deleted? |
 |---|---|---|
-| `/data` | GitHub App key, ledger, git mirrors | no |
+| `/data` | GitHub App key, ledger, config, logs | no |
 | `/data/runs/<id>` | checkout, findings, transcript, logs | yes, every review |
 | `/app` | the action's code | no |
 
@@ -132,7 +136,7 @@ docker run -d --restart unless-stopped --name ai-review \
   ai-review-service:local
 ```
 
-`/data` holds `service.json`, `app.pem`, `ledger.json`, `mirrors/` and `runs/`. Mount it at the same path in the poller
+`/data` holds `service.json`, `app.pem`, `ledger.json`, `logs/` and `runs/`. Mount it at the same path in the poller
 and on the host (`dataHostPath`), because sibling containers are started by the host daemon and a mount has to name a
 host path.
 

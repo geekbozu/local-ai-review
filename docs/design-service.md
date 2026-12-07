@@ -36,7 +36,8 @@ image: ai-review-service        poller + node + git + docker CLI + the action's 
    a second fence inside it.
 4. **Clean.** Delete `/data/runs/<id>`. Always, even after a crash — the poller also sweeps old folders at start.
 
-One review at a time. A lock file stops a second one from starting.
+One review at a time, and it is the poller's own guard rather than a lock file: a poll and a forced
+review share one worker, and the admin API answers 409 rather than starting a second review.
 
 ## What lives where
 
@@ -146,8 +147,8 @@ reach it, so the poller is the only thing that gets it, and it runs no model cod
 | `GET /state` | the ledger |
 | `POST /review` `{"repo":"owner/name","pr":12}` | force one review now, through the same path a poll uses |
 
-Set `admin.port` and `admin.token` in `service.json`. The token is required with a port: a container has no useful
-loopback, so the token is what makes the port safe rather than the bind address.
+Set `admin.port` in `service.json`. There is no token: whoever can reach the port can already read the App
+key from `/data`, so authentication belongs to whatever sits in front of this. Do not publish the port.
 
 ## The anchor comment
 

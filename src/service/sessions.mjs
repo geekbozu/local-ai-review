@@ -15,9 +15,10 @@ const DIR = "sessions";
 export const sessionId = (repo, pr, sha) => `${repo.replace("/", "__")}-${pr}-${String(sha).slice(0, 8)}`;
 
 // Only what the viewer needs to list a session without reading a 3 MB trace.
+// `dir` is already the sessions root; joining DIR again pointed at sessions/sessions/<id> and every list entry came back
+// with an id and nothing else.
 function summarise(dir, name) {
-  const meta = readMeta(join(dir, DIR, name));
-  return { id: name, ...meta };
+  return { id: name, ...readMeta(join(dir, name)) };
 }
 
 const hasTurns = (events) => {
@@ -155,8 +156,8 @@ export function parseTrace(text) {
     }
     const tool = /^\[tool\] (\S+)\s*(.*)$/.exec(line);
     if (tool) {
-      block(current, "tool").text.push(`${tool[1]}`);
-      current.blocks[current.blocks.length - 1].args = tool[2] || "";
+      // A tool block's text is its name, not lines to join: the name is one token and joining it produced `["bash"]`.
+      current.blocks.push({ kind: "tool", text: tool[1], args: tool[2] || "" });
       inThinking = false;
       continue;
     }
@@ -179,7 +180,10 @@ export function parseTrace(text) {
   }
 
   for (const t of turns) {
-    for (const b of t.blocks) if (!b.args) b.text = b.text.join("\n").trim();
+    for (const b of t.blocks) {
+      if (b.kind === "tool") continue;
+      b.text = b.text.join("\n").trim();
+    }
   }
   return { summary, turns };
 }

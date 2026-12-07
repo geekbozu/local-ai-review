@@ -76,23 +76,30 @@ export function writeAgentDir({ model, baseUrl, apiKeyEnv, settings }) {
                 maxTokens: settings.maxTokens > 0 ? settings.maxTokens : settings.contextWindow,
                 cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
                 compat,
-                samplingParams: {
-                  temperature: settings.temperature,
-                  top_p: settings.topP,
-                  top_k: settings.topK,
-                  min_p: settings.minP,
-                  presence_penalty: settings.presencePenalty,
-                  repeat_penalty: settings.repeatPenalty,
-                  // Sent only when a deployment sets them: a server that does not know a field may reject the request,
-                  // and these are for a model that loops, not for every model.
-                  ...(settings.frequencyPenalty > 0 ? { frequency_penalty: settings.frequencyPenalty } : {}),
-                  ...(settings.dryMultiplier > 0
-                    ? {
-                        dry_multiplier: settings.dryMultiplier,
-                        dry_allowed_length: Math.max(1, settings.dryAllowedLength || 2),
-                      }
-                    : {}),
-                },
+                // No temperature means no samplers at all, not "temperature omitted but the rest sent": a SmallTide
+                // deployment samples by phase and only does it while the request carries no sampler fields, so a stray
+                // top_p suppresses the behaviour just as surely as a temperature does.
+                ...(settings.temperature == null
+                  ? {}
+                  : {
+                      samplingParams: {
+                        temperature: settings.temperature,
+                        top_p: settings.topP,
+                        top_k: settings.topK,
+                        min_p: settings.minP,
+                        presence_penalty: settings.presencePenalty,
+                        repeat_penalty: settings.repeatPenalty,
+                        // Sent only when a deployment sets them: a server that does not know a field may reject the
+                        // request, and these are for a model that loops, not for every model.
+                        ...(settings.frequencyPenalty > 0 ? { frequency_penalty: settings.frequencyPenalty } : {}),
+                        ...(settings.dryMultiplier > 0
+                          ? {
+                              dry_multiplier: settings.dryMultiplier,
+                              dry_allowed_length: Math.max(1, settings.dryAllowedLength || 2),
+                            }
+                          : {}),
+                      },
+                    }),
                 thinkingLevelMap: levels,
               },
             ],

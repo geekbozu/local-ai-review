@@ -167,7 +167,7 @@ function validate(raw, path) {
   const numbers = [
     "contextWindow",
     "maxTokens",
-    "temperature",
+    "temperature", // null = send none
     "topP",
     "topK",
     "minP",

@@ -87,7 +87,9 @@ export function github({ appId, keyFile, owners = [], log = console.error }) {
       const res = await call("/app", { token: appJwt(appId, key) });
       if (!res.ok) throw new Error(`GitHub answered ${res.status} asking who this App is: ${res.body.slice(0, 120)}`);
       const slug = JSON.parse(res.body).slug;
-      me = slug;
+      // Comments are authored by `slug[bot]`, and the poster compares its own name against that. The bare slug made every
+      // comparison fail: de-duplication matched nothing and each review created another anchor.
+      me = `${slug}[bot]`;
       return me;
     },
 
@@ -124,8 +126,8 @@ export function github({ appId, keyFile, owners = [], log = console.error }) {
       }
       return { notModified: false, etag: tag, pulls };
     },
-    // The comment thread and the review are posted by src/post.mjs inside the review container, so the worker only needs
-    // a token to hand it.
+    // The comment thread and the review are posted by the poller itself, so it needs a token - and the review container
+    // never gets one.
     token: tokenFor,
   };
 }

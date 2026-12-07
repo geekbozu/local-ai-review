@@ -45,6 +45,11 @@ const DEFAULTS = {
   // The host path of /data, for the sibling container's mounts, and the host path mounted at /action:ro.
   dataHostPath: null,
   source: null,
+  // The review container's network. It must NOT be the poller's: containers on the default bridge reach each other by IP,
+  // and the admin port is bound on every interface inside the poller, so a sibling could drive /config, /state and
+  // /sessions from pull-request-controlled instructions. Measured, not assumed: a fresh container on the default bridge got
+  // {"ok":true,...} from the poller's container IP on :8080. The service creates this network at start if it is missing.
+  network: "ai-review-net",
   workdir: "/data",
   // Admin API: liveness, the configuration, and a way to force one review. There is no authentication here on purpose:
   // whoever can reach this port can already read the App key from the volume, so a token would be decoration. Put it
@@ -136,6 +141,7 @@ function validate(s, file) {
   if (s.dataHostPath !== null && (typeof s.dataHostPath !== "string" || !s.dataHostPath)) {
     throw new Error(`${file}: dataHostPath must be a host path or null`);
   }
+  if (typeof s.network !== "string" || !s.network.trim()) throw new Error(`${file}: network is required`);
   if (!Number.isFinite(s.timeBudgetMinutes) || s.timeBudgetMinutes < 0) throw new Error(`${file}: timeBudgetMinutes must be a number of minutes`);
   if (s.admin.port !== null && (!Number.isInteger(s.admin.port) || s.admin.port < 1 || s.admin.port > 65535)) {
     throw new Error(`${file}: admin.port must be null or a TCP port`);

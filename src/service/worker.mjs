@@ -91,8 +91,14 @@ export function reviewContainerArgv({ settings, staged, item, resolved }) {
     ...(settings.runtime === "runsc"
       ? ["--runtime", "runsc"]
       : ["--cap-add", "SYS_ADMIN", "--cap-add", "SYS_PTRACE", "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"]),
-    // Default bridge network: the review can reach the model and nothing on the poller, whose admin port is not published
-    // into this namespace.
+    // Its own network, not the poller's. On the default bridge a sibling reaches the poller by IP, and the admin port is
+    // bound on every interface there: "not published" was the wrong reasoning, and measured - a container on the default
+    // bridge read /health off the poller's container IP.
+    "--network", settings.network,
+    // Caps a review can hit but not exceed: a fork bomb or an allocation storm in a pull request's code is contained to
+    // itself rather than to the host's scheduler and memory.
+    "--pids-limit", "512",
+    "--memory", "6g",
     "-v", `${asHost(staged.work)}:/work`,
     "-v", `${asHost(staged.io)}:/io`,
     ...(settings.source ? ["-v", `${settings.source}:/action:ro`] : []),
@@ -158,7 +164,23 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
   // A review that never ends holds the queue, and the repository controls maxTurns and its own time budget. The bound is
   // the poller's.
   const timeout = Number(settings.reviewTimeoutMinutes || 0) * 60000 || undefined;
-  const run = ({ argv, env, cwd }) => spawn(argv[0], argv.slice(1), { env, cwd, timeout, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" });
+  const run = async ({ argv, env, cwd }) => {
+    try {
+      return await spawn(argv[0], argv.slice(1), { env, cwd, timeout, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" });
+    } catch (err) {
+      // `execFile`'s timeout kills the docker client, not the container: the client dies, the review keeps running, and the
+      // container is forever. Nothing else can stop it, so this does.
+      if (err?.killed || err?.signal) {
+        try {
+          execFileSync("docker", ["ps", "-q", "--filter", "label=ai-review-worker"], { encoding: "utf8" })
+            .split("\n")
+            .filter(Boolean)
+            .forEach((id) => execFileSync("docker", ["rm", "-f", id], { stdio: "ignore" }));
+        } catch {}
+      }
+      throw err;
+    }
+  };
 
   const stage = async ({ repo, pr, base = "main" }) => {
     const token = await tokenFor(repo);

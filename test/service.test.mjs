@@ -426,3 +426,17 @@ test("gVisor is the boundary when the deployment says so, and then bubblewrap is
   assert.ok(!argv.includes("--cap-add"), "gVisor needs no capabilities");
   assert.match(deploymentFile({ settings, resolved: { model: "m" } }), /"sandbox":"container"/, "the review is told the runtime is the fence");
 });
+
+// The default bridge is not a boundary: a sibling container on it reached the poller's admin port by IP, measured. The
+// review therefore gets its own network, and that is asserted here rather than trusted to a comment.
+test("the review container is put on its own network, not the poller's", async () => {
+  const { reviewContainerArgv } = await import("../src/service/worker.mjs");
+  const staged = { root: "/data/runs/x", work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main", head: "c".repeat(40) };
+  const settings = { workdir: "/data", image: "review:1", runtime: null, source: "/srv/action", sandbox: "bwrap", network: "ai-review-net" };
+  const argv = reviewContainerArgv({ settings, staged, item: { repo: "r/r", pr: 1 }, resolved: { model: "m", env: {} } }).join(" ");
+
+  assert.ok(argv.includes("--network ai-review-net"), "a network of its own");
+  assert.ok(!argv.includes("--network host"), "never the host's");
+  assert.ok(argv.includes("--pids-limit 512"), "and it can be exhausted without taking the host with it");
+  assert.ok(argv.includes("--memory 6g"));
+});

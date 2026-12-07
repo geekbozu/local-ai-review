@@ -115,6 +115,25 @@ export async function main({ log = console.error, once = false } = {}) {
   // every poll, and fixing the setting is what retries it.
   const configKey = () => configFingerprint(settings);
 
+  // The review container's network has to exist before the first review, or `docker run --network` fails. Creating it here
+  // keeps the deployment to one container: the operator does not have to remember a second command.
+  try {
+    const exists = (() => {
+      try {
+        execFileSync("docker", ["network", "inspect", settings.network], { stdio: "ignore" });
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    if (!exists) {
+      execFileSync("docker", ["network", "create", settings.network], { stdio: "ignore" });
+      log(`[start] created the review network ${settings.network}`);
+    }
+  } catch (err) {
+    log(`[start] could not prepare the review network ${settings.network}: ${err.message}`);
+  }
+
   // A listening server keeps the process alive; --once is one tick and an exit, so no API in that mode.
   if (settings.admin.port && !once) admin({ getSettings: () => settings, dir: settings.workdir, reload, ledger, force, log });
 

@@ -26,5 +26,10 @@ bwrap gives the review its own PID namespace and hides `/data`, but not its own 
 fence is the container, and the admin server listens on `0.0.0.0` there. A pull request controls the agent's instructions,
 so it can drive `GET /state`, `GET /sessions` (other pull requests' transcripts), `PATCH /config` and `POST /review`.
 
-The boundary decided for now is a separate container per review, where the network split is free. The reason it is not done
-already: the review moved inside the service earlier the same day, and the in-process fence is what made this reachable.
+A separate container per review was the first answer, and it was wrong on its own: containers on the default bridge reach
+each other by IP, so the review could still reach the poller's admin port (`{"ok":true}` from the poller's container IP,
+measured). The review now runs on its own bridge, `settings.network`, which the service creates at start.
+
+Still open: under `runtime: "runsc"` there is no bubblewrap inside the container, so the agent can read the model endpoint
+key from `/proc/1/environ` — the action's loopback proxy only hides it when a PID namespace does. The fix is to terminate
+that proxy in the poller and publish only the proxy port on the review network, so the container holds no credential at all.

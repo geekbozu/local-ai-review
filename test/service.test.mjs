@@ -397,3 +397,32 @@ test("the admin API serves the page, the configuration, and refuses an edit it c
   }
 });
 
+
+// The review meets a pull request's code, so what it can see is the boundary that matters. It gets the checkout and the
+// run's own io, in a container with its own network namespace, and none of the service's /data.
+test("the review container is given the checkout, not the service's data", async () => {
+  const { reviewContainerArgv } = await import("../src/service/worker.mjs");
+  const staged = { root: "/data/runs/x", work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main", head: "a".repeat(40) };
+  const item = { repo: "geek/repo", pr: 7 };
+  const settings = { workdir: "/data", dataHostPath: "/srv/ai-review", image: "review:1", runtime: null, source: "/srv/action", sandbox: "bwrap" };
+  const argv = reviewContainerArgv({ settings, staged, item, resolved: { model: "m", env: { AI_REVIEW_BASE_URL: "http://box/v1" } } }).join(" ");
+
+  assert.ok(argv.includes("-v /srv/ai-review/runs/x/work:/work"), "sibling mounts are named by the host path");
+  assert.ok(argv.includes("-v /srv/ai-review/runs/x/io:/io"));
+  assert.ok(!/-v [^ ]*\/data:\/data/.test(argv), "the poller's /data is not a mount");
+  assert.ok(!argv.includes("GITHUB_TOKEN"), "the poster's credential stays out of the container");
+  assert.ok(argv.includes("/srv/action:/action:ro"), "the review code is read-only");
+  assert.ok(!argv.includes("docker.sock"), "and the container cannot start containers");
+  assert.ok(argv.includes("--cap-add SYS_ADMIN"), "bubblewrap inside a container needs its caps");
+});
+
+test("gVisor is the boundary when the deployment says so, and then bubblewrap is not asked for", async () => {
+  const { reviewContainerArgv, deploymentFile } = await import("../src/service/worker.mjs");
+  const staged = { root: "/data/runs/x", work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main", head: "b".repeat(40) };
+  const settings = { workdir: "/data", image: "review:1", runtime: "runsc", source: "/srv/action", sandbox: "bwrap" };
+  const argv = reviewContainerArgv({ settings, staged, item: { repo: "r/r", pr: 1 }, resolved: { model: "m", env: {} } }).join(" ");
+
+  assert.ok(argv.includes("--runtime runsc"));
+  assert.ok(!argv.includes("--cap-add"), "gVisor needs no capabilities");
+  assert.match(deploymentFile({ settings, resolved: { model: "m" } }), /"sandbox":"container"/, "the review is told the runtime is the fence");
+});

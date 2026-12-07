@@ -40,41 +40,67 @@ const authHeader = (token) => `http.extraHeader=AUTHORIZATION: basic ${Buffer.fr
 // The backend's sampling settings, for the model it serves. A deployment owns the hardware: temperature, top_p, and the
 // chat template keyword that turns Qwen's reasoning off are properties of the server, not of a pull request.
 export function deploymentFile({ settings, resolved }) {
-  return JSON.stringify({ sandbox: settings.sandbox, sampling: resolved?.backend?.sampling ?? null });
+  // When the container runs under gVisor, the runtime is the boundary and there is no fence to add inside it.
+  const sandbox = settings.runtime === "runsc" ? "container" : settings.sandbox;
+  return JSON.stringify({ sandbox, sampling: resolved?.backend?.sampling ?? null });
 }
 
-export function reviewCommand({ settings, staged, item, resolved }) {
-  const env = {
-    ...process.env,
+// The review container. Its own filesystem and its own network namespace: the poller's /data — the App key, the backend
+// keys, the ledger, every other repository's trace — is not mounted here at all, and neither is the Docker socket. The
+// review reaches the model over the network; it reaches nothing else of ours.
+export function reviewContainerArgv({ settings, staged, item, resolved }) {
+  const hostPath = settings.dataHostPath || settings.workdir;
+  // Mounts are named by the *host*: the daemon resolves them, and the poller is itself a container.
+  const asHost = (path) => path.split(settings.workdir).join(hostPath);
+  const env = [
     // Resolved by the service from its own backends, so nothing here is configured twice. The review asks for
     // `AI_REVIEW_MODEL_RESOLVED` first: the repository's config may name a namespaced model, and a prefix would address a
     // place the backend does not know.
-    ...resolved.env,
-    AI_REVIEW_MODEL_RESOLVED: resolved.model,
-    AI_REVIEW_ALLOW_DEFAULTS: "1",
-    // Where the repository's own settings come from: the base commit, so a pull request cannot change the rules it is
-    // reviewed against, the instructions it is given, or the budget it may spend.
-    AI_REVIEW_CONFIG_REF: staged.base,
+    ...Object.entries(resolved.env).map(([k, v]) => `${k}=${v}`),
+    `AI_REVIEW_MODEL_RESOLVED=${resolved.model}`,
+    "AI_REVIEW_ALLOW_DEFAULTS=1",
+    // The repository's own settings come from the base commit, so a pull request cannot change the rules it is reviewed
+    // against, the instructions it is given, or the budget it may spend.
+    `AI_REVIEW_CONFIG_REF=${staged.base}`,
     // How the service learns what happened. review.mjs writes it last, and only it can say "skipped".
-    AI_REVIEW_OUTCOME: join(staged.io, "outcome.json"),
-    ...(item.request ? { AI_REVIEW_REQUEST: join(staged.io, "request.md"), AI_REVIEW_REQUESTED_BY: String(item.request.author || "") } : {}),
-    GITHUB_REPOSITORY: item.repo,
-    PR_NUMBER: String(item.pr),
-    GITHUB_SHA: staged.head,
-    BASE_REF: staged.base,
-    GITHUB_WORKSPACE: staged.work,
-    RUNNER_TEMP: staged.io,
-    FINDINGS_FILE: join(staged.io, "findings.jsonl"),
-    EVENTS_FILE: join(staged.io, "events.jsonl"),
-    NOTES_FILE: join(staged.io, "notes.txt"),
-    PROMPT_FILE: join(staged.io, "prompt.txt"),
-    TRANSCRIPT_FILE: join(staged.io, "transcript.md"),
-    FROZEN_DIR: join(staged.io, "frozen"),
-    PI_CODING_AGENT_DIR: join(staged.io, "pi-cache"),
-    ...(settings.timeBudgetMinutes ? { AI_REVIEW_TIME_BUDGET_MIN: String(settings.timeBudgetMinutes) } : {}),
-  };
-  delete env.GITHUB_TOKEN; // the poster's, not the review's
-  return { argv: [process.execPath, REVIEW], env, cwd: staged.work };
+    "AI_REVIEW_OUTCOME=/io/outcome.json",
+    `GITHUB_REPOSITORY=${item.repo}`,
+    `PR_NUMBER=${item.pr}`,
+    `GITHUB_SHA=${staged.head}`,
+    `BASE_REF=${staged.base}`,
+    "GITHUB_WORKSPACE=/work",
+    "RUNNER_TEMP=/io",
+    "FINDINGS_FILE=/io/findings.jsonl",
+    "EVENTS_FILE=/io/events.jsonl",
+    "NOTES_FILE=/io/notes.txt",
+    "PROMPT_FILE=/io/prompt.txt",
+    "TRANSCRIPT_FILE=/io/transcript.md",
+    "FROZEN_DIR=/io/frozen",
+    "PI_CODING_AGENT_DIR=/io/pi-cache",
+    ...(item.request
+      ? ["AI_REVIEW_REQUEST=/io/request.md", `AI_REVIEW_REQUESTED_BY=${String(item.request.author || "")}`]
+      : []),
+    ...(settings.timeBudgetMinutes ? [`AI_REVIEW_TIME_BUDGET_MIN=${settings.timeBudgetMinutes}`] : []),
+  ];
+
+  // No token: the poster holds it, and it runs in the poller.
+  return [
+    "run", "--rm",
+    "--label", "ai-review-worker",
+    // bubblewrap inside a container needs these; under gVisor they are unnecessary and left out.
+    ...(settings.runtime === "runsc"
+      ? ["--runtime", "runsc"]
+      : ["--cap-add", "SYS_ADMIN", "--cap-add", "SYS_PTRACE", "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"]),
+    // Default bridge network: the review can reach the model and nothing on the poller, whose admin port is not published
+    // into this namespace.
+    "-v", `${asHost(staged.work)}:/work`,
+    "-v", `${asHost(staged.io)}:/io`,
+    ...(settings.source ? ["-v", `${settings.source}:/action:ro`] : []),
+    "-w", "/work",
+    ...env.flatMap((e) => ["-e", e]),
+    settings.image,
+    "node", "/action/src/review.mjs",
+  ];
 }
 
 // The poster. It reads the frozen outputs and needs no checkout, and it is the only process given a token.
@@ -227,7 +253,7 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
         freeze(staged);
         let out;
         try {
-          out = await run(reviewCommand({ settings, staged, item, resolved }));
+          out = await run({ argv: ["docker", ...reviewContainerArgv({ settings, staged, item, resolved })], env: process.env, cwd: staged.root });
         } catch (err) {
           const text = String(err.stdout || "") + String(err.stderr || "");
           keep(text);

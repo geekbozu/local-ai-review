@@ -1,28 +1,30 @@
-# The service: the poller, the management page, and the reviewer, in one container.
+# The service: the poller, the management page, the poster.
 #
-# The review runs inside this container as a child process, so everything a review needs lives here: git to stage a pull
-# request, bubblewrap for the default boundary, ripgrep and fd for the agent's search tools, and the client the review
-# spawns. There is no Docker socket and no sibling container: the three boundaries — none, bwrap, container — are chosen
-# inside this image, and gVisor is a property of how this container is started (`docker run --runtime=runsc`), not
-# something the service can arrange for itself.
+# The review does not run here any more. It runs in its own container - `settings.image`, which carries pi, bubblewrap and
+# ripgrep - started through the host's Docker socket, with the checkout and the run's /io mounted and nothing else. That
+# container is where a pull request's code meets a model, so it is the one place that must not have the App key, the
+# ledger, or a route to this process's admin port.
 #
-# This is the same ingredient list as tools/eval/Dockerfile, on purpose: a sweep and a service review should differ in
-# where the model lives, not in what the review runs on.
+# This image needs three things beyond node: git to stage a pull request, the docker CLI to start that container, and the
+# action's source to run the poster.
 
-FROM node:24-bookworm-slim
+FROM node:24-slim
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git bubblewrap ripgrep fd-find ca-certificates \
- && rm -rf /var/lib/apt/lists/*
-
-RUN npm i -g @earendil-works/pi-coding-agent \
- && command -v pi
+ && apt-get install -y --no-install-recommends git ca-certificates curl gnupg \
+ && install -m 0755 -d /etc/apt/keyrings \
+ && curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc \
+ && chmod a+r /etc/apt/keyrings/docker.asc \
+ && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release && echo $VERSION_CODENAME) stable" \
+      > /etc/apt/sources.list.d/docker.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends docker-ce-cli \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY package.json /app/package.json
 COPY src /app/src
 
-# The default boundary is bubblewrap; `sandbox` in service.json picks none, bwrap or container.
 ENV AI_REVIEW_DATA=/data
 
 ENTRYPOINT ["node", "/app/src/service/main.mjs"]

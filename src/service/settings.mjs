@@ -36,6 +36,15 @@ const DEFAULTS = {
   //   bwrap      bubblewrap around the agent (the default, and what the action does on a runner)
   //   container  this container itself runs under gVisor (`docker run --runtime=runsc`), so nothing inner is needed
   sandbox: "bwrap",
+
+  // The review runs in its own container, so the service never holds the checkout and the agent never shares the
+  // service's filesystem or its network. `image` is that container: pi, bubblewrap, ripgrep. `runtime: "runsc"` makes
+  // gVisor the boundary instead of the container's default runtime.
+  image: "ai-review-eval:latest",
+  runtime: null,
+  // The host path of /data, for the sibling container's mounts, and the host path mounted at /action:ro.
+  dataHostPath: null,
+  source: null,
   workdir: "/data",
   // Admin API: liveness, the configuration, and a way to force one review. There is no authentication here on purpose:
   // whoever can reach this port can already read the App key from the volume, so a token would be decoration. Put it
@@ -120,6 +129,12 @@ function validate(s, file) {
   }
   if (!["none", "bwrap", "container"].includes(s.sandbox)) {
     throw new Error(`${file}: sandbox must be none, bwrap or container`);
+  }
+  if (typeof s.image !== "string" || !s.image.trim()) throw new Error(`${file}: image is required (the review container's image)`);
+  if (s.runtime !== null && !["runsc", "runc"].includes(s.runtime)) throw new Error(`${file}: runtime must be null, "runc" or "runsc"`);
+  if (s.source !== null && (typeof s.source !== "string" || !s.source)) throw new Error(`${file}: source must be a host path or null`);
+  if (s.dataHostPath !== null && (typeof s.dataHostPath !== "string" || !s.dataHostPath)) {
+    throw new Error(`${file}: dataHostPath must be a host path or null`);
   }
   if (!Number.isFinite(s.timeBudgetMinutes) || s.timeBudgetMinutes < 0) throw new Error(`${file}: timeBudgetMinutes must be a number of minutes`);
   if (s.admin.port !== null && (!Number.isInteger(s.admin.port) || s.admin.port < 1 || s.admin.port > 65535)) {

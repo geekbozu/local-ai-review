@@ -108,6 +108,21 @@ export function postArgv({ settings, staged, item, token, source = process.env.A
 
 // Docker runs must not block the event loop: a review takes minutes, and the admin API serves the page from the same
 // process. With execFileSync the whole service was unresponsive for the entire review — measured: /health hung.
+// The PR ref is fetched for exactly one review and then has no reader. Left alone, every PR a repository ever receives
+// keeps its objects in the mirror forever: a ref deleted here, unreachable objects reclaimed right after, and reflogs
+// expired first because they are what keeps an object alive after its ref is gone. The clone is hardlinked, so this runs
+// after the run folder is deleted or it would be reclaiming objects the checkout still points at.
+export function pruneMirror(mirror, pr) {
+  try {
+    git(["-C", mirror, ...GIT_SAFE, "update-ref", "-d", `refs/pull/${pr}/head`]);
+    git(["-C", mirror, ...GIT_SAFE, "reflog", "expire", "--expire=now", "--all"]);
+    git(["-C", mirror, ...GIT_SAFE, "gc", "--prune=now", "--quiet"]);
+    return true;
+  } catch {
+    return false; // a mirror that is busy or already gone is not worth failing a review over
+  }
+}
+
 // Same signature as execFileSync(file, argv, options), so the one seam the worker already had still means what it says.
 const runDocker = (file, argv, options) =>
   new Promise((resolve, reject) => {
@@ -173,7 +188,7 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
     git([...GIT_SAFE, "clone", "-q", "--local", "--no-checkout", mirror, join(root, "work")]);
     git(["-C", join(root, "work"), ...GIT_SAFE, "checkout", "-q", "--detach", head]);
 
-    return { root, work: join(root, "work"), io: join(root, "io"), base: `origin/${base}`, head };
+    return { root, work: join(root, "work"), io: join(root, "io"), base: `origin/${base}`, head, mirror };
   };
 
   // The repository's own settings, read from the base commit: a pull request that changes its own review policy is
@@ -260,6 +275,8 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
         return { ok: true, root: staged.root, sha: staged.head };
       } finally {
         rmSync(staged.root, { recursive: true, force: true });
+        // After the checkout is gone, so the objects being reclaimed are not ones this review still uses.
+        pruneMirror(staged.mirror, item.pr);
       }
     },
   };

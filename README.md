@@ -134,6 +134,7 @@ Then, on the App's page:
   "image": "ai-review-eval:latest",
   "runtime": null,
   "dryRun": false,
+  "timeBudgetMinutes": 20,
   "admin": { "port": 8080, "token": "a long random string" }
 }
 ```
@@ -148,6 +149,8 @@ Then, on the App's page:
   review container.
 - `dryRun: true` reviews and posts nothing: the findings and the container log land in `/data/logs`, and the ledger
   records `dry`, so the same commit is still reviewed for real later. Useful when a bot review on every push is noise.
+- `timeBudgetMinutes`: a wall-clock bound on one review. The turn cap alone allows ninety minutes, and a slow model
+  spends 60-90 s a turn on this repository, so the turn cap is not a time bound. `0` uses the action’s default.
 - `admin`: `GET /health`, `GET /state`, and `POST /review {"repo":"owner/name","pr":12}` to force one review through
   the same path a poll uses. A token is required whenever a port is set — a container has no useful loopback.
 

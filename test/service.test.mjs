@@ -225,3 +225,13 @@ test("a dry run reviews but does not post, and does not count as reviewed", asyn
   l.dry("geek/repo", 7, "f".repeat(40));
   assert.equal(l.done("geek/repo", 7, "f".repeat(40)), false, "a dry run leaves the commit to be reviewed for real");
 });
+
+test("a review can be bounded by wall clock, because a turn count is not a time bound", async () => {
+  const { reviewArgv } = await import("../src/service/worker.mjs");
+  const staged = { work: "/w", io: "/i", base: "origin/main" };
+  const item = { repo: "geek/repo", pr: 1 };
+  const withBudget = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null, timeBudgetMinutes: 20 }, staged, item, token: "t" }).join(" ");
+  assert.ok(withBudget.includes("AI_REVIEW_TIME_BUDGET_MIN=20"), "the budget reaches the review");
+  const without = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null, timeBudgetMinutes: 0 }, staged, item, token: "t" }).join(" ");
+  assert.ok(!without.includes("TIME_BUDGET"), "off stays off");
+});

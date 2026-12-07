@@ -40,6 +40,7 @@ export function reviewArgv({ settings, staged, item, token, source = process.env
     "FROZEN_DIR=/io/frozen",
     "PI_CODING_AGENT_DIR=/io/pi-cache",
     ...(settings.model ? [`AI_REVIEW_MODEL=${settings.model}`] : []),
+    ...(settings.timeBudgetMinutes ? [`AI_REVIEW_TIME_BUDGET_MIN=${settings.timeBudgetMinutes}`] : []),
     ...(settings.runtime === "runsc" ? ["AI_REVIEW_BOUNDARY=container"] : []),
   ];
 

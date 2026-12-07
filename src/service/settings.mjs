@@ -18,6 +18,10 @@ const DEFAULTS = {
   // Review, but do not post. The findings land in /data/logs with the transcript, and the ledger records "dry" so the
   // same commit is still reviewed for real later.
   dryRun: false,
+  // A review is not allowed to hold the queue forever. SmallTide spends 60-90 s per turn on this repository and the turn
+  // cap alone permits ninety minutes; measured: a two-file review was still reading at 13 turns and 11 minutes when it
+  // was stopped by hand. 0 leaves it to the action's own default.
+  timeBudgetMinutes: 0,
   image: "ai-review:local",
   runtime: null, // null = Docker's default runtime (bwrap provides the boundary)
   workdir: "/data",
@@ -70,6 +74,7 @@ function validate(s, file) {
     throw new Error(`${file}: trust.authors must be an array of logins`);
   }
   if (typeof s.dryRun !== "boolean") throw new Error(`${file}: dryRun must be true or false`);
+  if (!Number.isFinite(s.timeBudgetMinutes) || s.timeBudgetMinutes < 0) throw new Error(`${file}: timeBudgetMinutes must be a number of minutes`);
   if (s.admin.port !== null && (!Number.isInteger(s.admin.port) || s.admin.port < 1 || s.admin.port > 65535)) {
     throw new Error(`${file}: admin.port must be null or a TCP port`);
   }

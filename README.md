@@ -86,6 +86,30 @@ docker run -d --restart unless-stopped --name ai-review \
   --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
   ai-review-service:local
 
+### With compose
+
+```yaml
+services:
+  ai-review:
+    image: ai-review-service:<tag>
+    restart: unless-stopped
+    volumes:
+      - /srv/ai-review/data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - 127.0.0.1:8080:8080
+networks:
+  default:
+    driver_opts:
+      # The review runs in a sibling container. Certificates of inter-container traffic deny it the admin port, on the same
+      # network, without a second network name: measured, a peer container times out while the host's published port answers.
+      com.docker.network.bridge.enable_icc: "false"
+```
+
+Put the reverse proxy **outside** this project - on the host, or in another project - and point it at
+`127.0.0.1:8080`. ICC denies peer containers; the host is not a peer. A proxy inside this project would need ICC to allow
+it, which is the same door the review would use.
+
 # gVisor: the runtime is the boundary, so no bwrap and no caps
 docker run -d --restart unless-stopped --name ai-review \
   -v /srv/ai-review/data:/data -p 127.0.0.1:8080:8080 \

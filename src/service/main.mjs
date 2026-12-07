@@ -127,8 +127,21 @@ export async function main({ log = console.error, once = false } = {}) {
       }
     })();
     if (!exists) {
-      execFileSync("docker", ["network", "create", settings.network], { stdio: "ignore" });
-      log(`[start] created the review network ${settings.network}`);
+      // `enable_icc=false` is the lever that actually works: it denies container-to-container traffic at the bridge, so the
+      // review cannot reach the poller's admin port even when the platform routes freely between bridges (Docker Desktop
+      // does; a Linux daemon does not). The host is not a container, so the published UI port still works, and egress to the
+      // model still works - ICC blocks peers, not the gateway.
+      execFileSync("docker", ["network", "create", "-o", "com.docker.network.bridge.enable_icc=false", settings.network], { stdio: "ignore" });
+      log(`[start] created the review network ${settings.network} with inter-container traffic denied`);
+    } else {
+      const icc = execFileSync("docker", ["network", "inspect", settings.network, "--format", "{{index .Options \"com.docker.network.bridge.enable_icc\"}}"], { encoding: "utf8" }).trim();
+      if (icc !== "false") {
+        log(
+          `[start] ${settings.network} allows inter-container traffic, so a review can reach this admin port. ` +
+            `Recreate it: docker network rm ${settings.network} && docker network create -o ` +
+            `com.docker.network.bridge.enable_icc=false ${settings.network}`,
+        );
+      }
     }
   } catch (err) {
     log(`[start] could not prepare the review network ${settings.network}: ${err.message}`);

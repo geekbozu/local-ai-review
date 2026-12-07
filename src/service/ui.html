@@ -688,7 +688,9 @@ function renderTrace(session) {
   // opens on a click — arguments, results, reasoning — because a hundred turns of expanded tool output is not a trace, it
   // is a dump. Runs of consecutive tools collapse into one row for the same reason.
   const turnHtml = (t, isLast) => {
-    const collapsed = collapsed.has(t.n);
+    // Not `collapsed`: that name is the set of folded turns, and a local of the same name reads itself in its own
+    // temporal dead zone — which threw on every render and left the panel empty.
+    const folded = collapsed.has(t.n);
     const tools = (t.blocks || []).filter((b) => b.kind === "tool");
     const failed = (t.blocks || []).filter((b) => b.kind === "result" && b.error).length;
 
@@ -750,16 +752,18 @@ function renderTrace(session) {
     }
     flush();
 
+    // meta is [duration, tokens out, cached, stopReason]; the duration is the one ending in "s", and picking meta[0]
+    // blindly printed "116 out · 116 out" on a turn with no duration recorded.
     const spine = [
-      t.meta?.[0],
-      t.meta?.find((m) => /out$/.test(m)),
+      (t.meta || []).find((m) => /^\d+(\.\d+)?s$/.test(m)),
+      (t.meta || []).find((m) => /out$/.test(m)),
       tools.length ? `${tools.length} tool${tools.length === 1 ? "" : "s"}` : null,
       failed ? `${failed} failed` : null,
     ]
       .filter(Boolean)
       .join(" · ");
 
-    return `<div class="turn${collapsed ? " collapsed" : ""}${isLast ? " live" : ""}" data-turn="${t.n}">
+    return `<div class="turn${folded ? " collapsed" : ""}${isLast ? " live" : ""}" data-turn="${t.n}">
       <div class="turn-head" data-action="toggle-turn" data-n="${t.n}">
         <span class="chev">▾</span>
         <span class="n">turn ${t.n}</span>

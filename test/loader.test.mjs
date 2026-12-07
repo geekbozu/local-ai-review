@@ -149,22 +149,47 @@ test("a model that never appears in the gateway's list is bounded, not hung", as
 });
 
 // --- llama-swap: a different shape, kept as it was ---------------------------------------------------------------
-test("llama-swap waits out a swap and starts once the model answers", async () => {
+test("llama-swap waits by the clock, not by an attempt count", async () => {
+  // A cold load is the same order as twenty three-second attempts: a one-token request against a just-started model
+  // answered after 85 s. A fixed count made a cold box indistinguishable from a wedged one, and it failed as a skip.
   let attempts = 0;
   const server = createServer((req, res) => {
     attempts += 1;
-    res.writeHead(attempts < 2 ? 500 : 200, { "content-type": "application/json" });
-    res.end(attempts < 2 ? "server is shutting down" : JSON.stringify({ choices: [] }));
+    const ready = attempts > 25;
+    res.writeHead(ready ? 200 : 503, { "content-type": "application/json" });
+    res.end(ready ? JSON.stringify({ choices: [] }) : JSON.stringify({ busy: true, reason: "model loading" }));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const url = `http://127.0.0.1:${server.address().port}`;
-  const backend = loader({ kind: "llama-swap", baseUrl: `${url}/v1`, requestMs: 500, retryMs: 5 });
-  await backend.ensure("qwen4");
+  const backend = loader({ kind: "llama-swap", baseUrl: `${url}/v1`, requestMs: 500, retryMs: 5, budgetMs: 5000 });
+  try {
+    await backend.ensure("qwen4");
+  } finally {
+    // Close before asserting: a failed assertion here would leave the server listening and hang the whole file.
+    await new Promise((r) => {
+      server.closeAllConnections?.();
+      server.close(r);
+    });
+  }
+  assert.ok(attempts > 20, `kept trying past twenty attempts (saw ${attempts})`);
+});
+
+test("the give-up carries what the box said, not an attempt count", async () => {
+  const server = createServer((req, res) => {
+    res.writeHead(503, { "content-type": "application/json" });
+    res.end(JSON.stringify({ busy: true, reason: "display_active=Disabled (virtual display in use)" }));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const backend = loader({ kind: "llama-swap", baseUrl: `${url}/v1`, requestMs: 500, retryMs: 5, budgetMs: 400 });
+  await assert.rejects(
+    () => backend.ensure("qwen4"),
+    (err) => err.environmental === true && /display_active/.test(err.message) && /within 1 second/.test(err.message),
+  );
   await new Promise((r) => {
     server.closeAllConnections?.();
     server.close(r);
   });
-  assert.equal(attempts, 2);
 });
 
 test("an endpoint that accepts a connection and then says nothing is a dead box, not a refusal", async () => {
@@ -173,12 +198,17 @@ test("an endpoint that accepts a connection and then says nothing is a dead box,
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const url = `http://127.0.0.1:${server.address().port}`;
-  const backend = loader({ kind: "llama-swap", baseUrl: `${url}/v1`, requestMs: 60, retryMs: 5 });
-  await assert.rejects(() => backend.ensure("qwen4"), (err) => err.environmental === true);
-  await new Promise((r) => {
-    server.closeAllConnections?.();
-    server.close(r);
-  });
+  // The clock is the bound now, so a test that wants a fast give-up sets a short one; the default budget would sit on
+  // this silent endpoint for minutes and hang the file.
+  const backend = loader({ kind: "llama-swap", baseUrl: `${url}/v1`, requestMs: 60, retryMs: 5, budgetMs: 300 });
+  try {
+    await assert.rejects(() => backend.ensure("qwen4"), (err) => err.environmental === true);
+  } finally {
+    await new Promise((r) => {
+      server.closeAllConnections?.();
+      server.close(r);
+    });
+  }
 });
 
 // review.mjs calls loader() with neither knob; sleep(undefined) is a 1 ms timer, which once turned the poll into a
@@ -280,4 +310,14 @@ test("a firmware without /health is still served", async () => {
   await build(fake.url).ensure("org/model");
   await fake.close();
   assert.ok(!fake.calls.some((c) => c.includes("/launch")), "already resident and listed, so nothing to do");
+});
+
+test("the wait it reports is the wait it waited", async () => {
+  // Reported by the review of this change: both loaders rounded any budget under 30 s to "1 minutes", so a test's 400 ms
+  // give-up and a real minute read identically. The tests below assert the number, not just that there is one.
+  const { describeBudget } = await import("../src/steps/loader.mjs");
+  assert.equal(describeBudget(400), "1 second");
+  assert.equal(describeBudget(5000), "5 seconds");
+  assert.equal(describeBudget(60000), "1 minute");
+  assert.equal(describeBudget(360000), "6 minutes");
 });

@@ -21,7 +21,12 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
-  main { max-width: 62rem; margin: 0 auto; padding: 1.5rem 1.25rem 5rem; }
+  main { max-width: 88rem; margin: 0 auto; padding: 1.5rem 1.25rem 5rem; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
+  @media (min-width: 68rem) { .layout { grid-template-columns: minmax(0, 1fr) minmax(24rem, 30rem); } }
+  .trace-panel { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); display: flex; flex-direction: column; }
+  @media (max-width: 67.99rem) { .trace-panel { position: static; max-height: none; } }
+  .trace-body { overflow: auto; padding: .2rem 1rem .8rem; }
   h1 { font-size: 1.3rem; margin: 0; letter-spacing: -.01em; }
   h2 { font-size: .95rem; margin: 0; }
   .muted { color: var(--muted); }
@@ -97,27 +102,24 @@
   .save-bar { position: sticky; bottom: 0; display: none; gap: .6rem; align-items: center; padding: .6rem 1rem; background: var(--card); border-top: 1px solid var(--line); }
   .save-bar.show { display: flex; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  #viewer { position: fixed; inset: 0; background: rgb(0 0 0 / .45); display: flex; align-items: center; justify-content: center; padding: 2rem 1rem; z-index: 20; }
-  #viewer[hidden] { display: none; }
-  .viewer-panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); display: flex; flex-direction: column; max-width: 60rem; width: 100%; max-height: 100%; }
-  .viewer-panel .head { padding: .7rem 1rem; border-bottom: 1px solid var(--line); }
+
   #viewer-body { margin: 0; padding: 0 1rem 1rem; overflow: auto; }
-  .turn { border-bottom: 1px solid var(--line); padding: .8rem 0; }
-  .turn:last-child { border-bottom: 0; }
-  .turn-head { display: flex; gap: .6rem; align-items: baseline; cursor: pointer; }
-  .turn-head b { font-size: .85rem; }
-  .turn-meta { color: var(--muted); font-size: .76rem; display: flex; gap: .4rem; flex-wrap: wrap; }
-  .turn-meta span { background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 0 .45rem; }
-  .turn-body { margin-top: .5rem; display: flex; flex-direction: column; gap: .5rem; }
+  .turn { padding: .7rem 0 .7rem .7rem; border-left: 2px solid var(--line); margin-left: .1rem; }
+  .turn + .turn { margin-top: .2rem; }
+  .turn.live { border-left-color: var(--accent); }
+  .turn-head { display: flex; gap: .5rem; align-items: baseline; cursor: pointer; user-select: none; }
+  .turn-head .n { font-size: .8rem; font-weight: 600; letter-spacing: .01em; }
+  .turn-head .meta { color: var(--muted); font-size: .76rem; }
+  .turn-head .chev { color: var(--muted); font-size: .7rem; margin-left: auto; }
+  .turn-body { margin-top: .45rem; display: flex; flex-direction: column; gap: .55rem; }
   .turn.collapsed .turn-body { display: none; }
-  .blk-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-  .blk-think { color: var(--muted); font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 2px solid var(--line); padding-left: .6rem; }
-  .blk-tool { display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
-  .blk-tool .name { font-weight: 600; font-size: .82rem; background: var(--info-bg); color: var(--accent); border-radius: .3rem; padding: 0 .4rem; }
+  .blk-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .92rem; }
+  .blk-think { color: var(--muted); font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .88rem; }
+  .blk-tool { display: block; font-size: .84rem; }
+  .blk-tool .name { font-weight: 600; color: var(--accent); }
   .blk-tool .args { font: .78rem ui-monospace, monospace; color: var(--muted); overflow-wrap: anywhere; }
-  .blk-result { font: .76rem ui-monospace, monospace; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: .35rem; padding: .35rem .5rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
-  .blk-result.error { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
-  #viewer-summary { padding: .5rem 1rem; border-bottom: 1px solid var(--line); color: var(--muted); font-size: .82rem; }
+  .blk-result { font: .76rem ui-monospace, monospace; color: var(--muted); background: var(--bg); border-radius: .35rem; padding: .4rem .55rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .blk-result.error { color: var(--bad); background: var(--bad-bg); }
 </style>
 
 <main>
@@ -132,6 +134,8 @@
     </div>
   </header>
 
+  <div class="layout">
+  <div class="col">
   <div id="alerts"></div>
 
   <section class="card" aria-labelledby="status-h">
@@ -274,18 +278,25 @@
 
   <p class="small muted">No authentication: whoever can reach this port can change these settings and read the App key
   from the volume. Keep it on a private network or behind a proxy.</p>
-</main>
-
-<div id="viewer" hidden>
-  <div class="viewer-panel" role="dialog" aria-modal="true" aria-labelledby="viewer-h">
-    <div class="head">
-      <h2 id="viewer-h">trace</h2>
-      <div class="row"><span class="small muted" id="viewer-note"></span><button class="ghost" data-action="close-viewer">close</button></div>
-    </div>
-    <div id="viewer-summary"></div>
-    <div id="viewer-body"></div>
   </div>
-</div>
+
+  <aside class="card trace-panel" id="tracePanel" hidden aria-labelledby="viewer-h">
+    <div class="head">
+      <div>
+        <h2 id="viewer-h">trace</h2>
+        <div class="small muted" id="viewer-sub"></div>
+      </div>
+      <div class="row" style="gap:.4rem">
+        <button class="tiny" data-action="follow" id="followBtn" hidden>jump to latest ↓</button>
+        <button class="tiny ghost" data-action="copy-trace">copy</button>
+        <button class="tiny ghost" data-action="close-viewer">close</button>
+      </div>
+    </div>
+    <div id="viewer-summary" class="small muted" style="padding:.5rem 1rem; border-bottom:1px solid var(--line)"></div>
+    <div class="trace-body" id="viewer-body"></div>
+  </aside>
+  </div>
+</main>
 
 <div id="toast" role="status" aria-live="polite"></div>
 
@@ -487,7 +498,22 @@ document.addEventListener("click", async (event) => {
   try {
     if (action === "reload") return await load();
     if (action === "close-viewer") return closeViewer();
-    if (action === "view-session") return await openViewer(target.dataset.id);
+    if (action === "follow") return followLatest();
+    if (action === "copy-trace") {
+      if (!currentSession) return undefined;
+      try {
+        await navigator.clipboard.writeText(currentSession.markdown || "");
+        toast("trace copied");
+      } catch (err) {
+        toast(err.message, true);
+      }
+      return undefined;
+    }
+    if (action === "view-session") {
+      await openViewer(target.dataset.id);
+      if (window.matchMedia("(max-width: 67.99rem)").matches) $("#tracePanel").scrollIntoView({ behavior: "smooth", block: "start" });
+      return undefined;
+    }
     if (action === "toggle-turn") {
       const n = Number(target.dataset.n);
       if (collapsed.has(n)) collapsed.delete(n);
@@ -576,8 +602,7 @@ document.addEventListener("submit", async (event) => {
   }
 });
 
-// The trace, as turns. Each turn is collapsed/expanded by clicking its header; the newest turn starts open and older ones
-// stay as the reader left them.
+// The trace, as turns. Clicking a turn header folds it; the newest turn of a live run is marked.
 let collapsed = new Set();
 
 function renderTrace(session) {
@@ -590,65 +615,92 @@ function renderTrace(session) {
   }
   body.innerHTML = turns.map((t) => {
     const isCollapsed = collapsed.has(t.n);
-    const meta = (t.meta || []).map((m) => `<span>${esc(m)}</span>`).join("");
+    const isLast = session.live && t === turns[turns.length - 1];
     const blocks = (t.blocks || []).map((b) => {
       if (b.kind === "thinking") return `<div class="blk-think">${esc(b.text)}</div>`;
-      if (b.kind === "tool") return `<div class="blk-tool"><span class="name">${esc(b.text)}</span><span class="args">${esc(b.args || "")}</span></div>`;
+      if (b.kind === "tool") return `<div class="blk-tool"><span class="name">${esc(b.text)}</span> <span class="args">${esc(b.args || "")}</span></div>`;
       if (b.kind === "result") return `<div class="blk-result${b.error ? " error" : ""}">${esc(b.text)}</div>`;
       return `<div class="blk-text">${esc(b.text)}</div>`;
     }).join("");
-    return `<div class="turn${isCollapsed ? " collapsed" : ""}" data-turn="${t.n}">
+    return `<div class="turn${isCollapsed ? " collapsed" : ""}${isLast ? " live" : ""}" data-turn="${t.n}">
       <div class="turn-head" data-action="toggle-turn" data-n="${t.n}">
-        <b>turn ${t.n}</b><div class="turn-meta">${meta}</div>
+        <span class="chev">${isCollapsed ? "▸" : "▾"}</span>
+        <span class="n">turn ${t.n}</span><span class="meta">${esc((t.meta || []).join(" · "))}</span>
       </div>
       <div class="turn-body">${blocks}</div>
     </div>`;
   }).join("");
 }
 
-// The viewer is the agent's trace: turns, tool calls, what came back. Live sessions re-read every few seconds, because a
-// review takes minutes and the interesting part is the step it is on.
+// Following: a live trace scrolls itself to the newest turn, and stops the moment the reader scrolls up — nothing is more
+// annoying than a page that moves under your eyes while you read it. "jump to latest" turns following back on.
+const traceBody = $("#viewer-body");
+const followBtn = $("#followBtn");
+let follow = true;
 let viewerTimer = null;
 let lastTrace = null;
+let currentSession = null;
+
+const nearBottom = () => traceBody.scrollHeight - traceBody.scrollTop - traceBody.clientHeight < 48;
+
+traceBody.addEventListener("scroll", () => {
+  if (!currentSession || !currentSession.live) return;
+  follow = nearBottom();
+  followBtn.hidden = follow;
+});
 
 async function openViewer(id) {
-  const viewer = $("#viewer");
-  viewer.hidden = false;
-  $("#viewer-h").textContent = "trace";
-  $("#viewer-body").textContent = "loading…";
+  $("#tracePanel").hidden = false;
+  $("#viewer-body").innerHTML = `<p class="muted small">loading…</p>`;
+  currentSession = null;
+  lastTrace = null;
+  follow = true;
+  followBtn.hidden = true;
+  clearInterval(viewerTimer);
+
   const draw = async () => {
     try {
       const session = await api(`/sessions/${encodeURIComponent(id)}`);
-      $("#viewer-h").textContent = `${session.repo || ""} #${session.pr ?? ""} ${String(session.sha || "").slice(0, 7)}`;
-      $("#viewer-note").textContent = session.live ? "live — refreshing" : `${(session.turns || []).length} turns · ${session.outcome || ""}`;
-      // Only rebuild when something actually changed: a live trace that re-renders every two seconds steals text selection.
-      const fingerprint = JSON.stringify([session.summary, (session.turns || []).map((t) => [t.n, t.meta, t.blocks.length])]);
+      currentSession = session;
+      $("#viewer-h").textContent = session.live ? "live trace" : "trace";
+      $("#viewer-sub").textContent = `${session.repo || ""} #${session.pr ?? ""} ${String(session.sha || "").slice(0, 7)}`;
+      // Rebuild only when something changed: a re-render steals text selection mid-read.
+      const fingerprint = JSON.stringify([session.summary, (session.turns || []).map((t) => [t.n, t.meta, (t.blocks || []).length])]);
       if (fingerprint !== lastTrace) {
         lastTrace = fingerprint;
         renderTrace(session);
+        if (follow) traceBody.scrollTop = traceBody.scrollHeight;
+        if (session.live) followBtn.hidden = follow;
       }
       if (!session.live) {
         clearInterval(viewerTimer);
         viewerTimer = null;
       }
     } catch (err) {
-      $("#viewer-body").textContent = err.message;
+      $("#viewer-body").innerHTML = `<p class="bad small">${esc(err.message)}</p>`;
     }
   };
-  clearInterval(viewerTimer);
-  lastTrace = null;
+
   await draw();
-  if (!viewerTimer) viewerTimer = setInterval(draw, 2000);
+  if (currentSession?.live) viewerTimer = setInterval(draw, 2000);
+  traceBody.scrollTop = traceBody.scrollHeight;
 }
 
 function closeViewer() {
   clearInterval(viewerTimer);
   viewerTimer = null;
-  $("#viewer").hidden = true;
+  currentSession = null;
+  $("#tracePanel").hidden = true;
+}
+
+function followLatest() {
+  follow = true;
+  followBtn.hidden = true;
+  traceBody.scrollTop = traceBody.scrollHeight;
 }
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !$("#viewer").hidden) closeViewer();
+  if (event.key === "Escape" && !$("#tracePanel").hidden) closeViewer();
 });
 
 load();

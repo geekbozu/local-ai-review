@@ -7,6 +7,7 @@ import { appendFileSync, readFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { parseDiff } from "./lib/diff.mjs";
+import { openedFiles } from "./lib/coverage.mjs";
 import { loadConfig, loadConfigFromRef } from "./lib/config.mjs";
 import { buildReview, existingMarkers, loadFindings, wasReported, summarise } from "./lib/posting.mjs";
 
@@ -138,7 +139,9 @@ async function main() {
   const skipped = posted.length - fresh.length;
 
   const clamped = fresh.filter((p) => p.clamped).length;
-  const body = summarise({ posted: fresh, unplaced: outside, dropped, turns: coverage.turns, clamped });
+  // The turn count is all that is still read from the event stream: what the agent opened is the transcript’s business.
+  const turns = eventsFile ? openedFiles(eventsFile, { root: process.cwd() }).turns : 0;
+  const body = summarise({ posted: fresh, unplaced: outside, dropped, turns, clamped });
   const comments = fresh.map(({ path, line, start_line, start_side, side, body: text }) => ({
     path,
     line,
@@ -161,7 +164,7 @@ async function main() {
     outsideAlreadyReported: unplaced.length - outside.length,
     clamped,
     dropped: dropped.length,
-    turns: coverage.turns,
+    turns,
   };
   if (process.env.AI_REVIEW_NOTES && outside.length) {
     appendFileSync(

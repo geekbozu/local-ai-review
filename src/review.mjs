@@ -256,6 +256,7 @@ export async function run(options = {}) {
     "-e", join(extDir, "report-finding.js"),
     "-e", join(extDir, "turn-cap.js"),
     "-e", join(extDir, "truncate-results.js"),
+    "-e", join(extDir, "no-progress.js"),
     // pi-rules is the loader: it matches each rule's paths against the file being worked on and injects what applies,
     // at agent start and after every tool result. Given as a package spec rather than a path, so pi installs and caches
     // it; pinned to a commit, which pi never refetches once checked out.

@@ -138,7 +138,7 @@ loopback, so the token is what makes the port safe rather than the bind address.
 |---|---|
 | card busy, or the load timed out | wait, try again later |
 | device locked (needs a person) | try again slowly, and say so in the log |
-| model refused, config wrong | drop it, log once |
+| model refused, config wrong | retry on the next poll, and say so: the poller cannot tell a broken config from a busy card, and a review that is owed stays owed |
 | review posted | record the commit, done |
 
 ## Files
@@ -147,7 +147,7 @@ loopback, so the token is what makes the port safe rather than the bind address.
 src/service/main.mjs      poll, queue, run one at a time
 src/service/github.mjs    App key → token, list PRs, post reviews
 src/service/ledger.mjs    which PR at which commit was already reviewed
-src/service/worker.mjs    stage, run under bwrap, clean up
+src/service/worker.mjs    stage, run one container, clean up
 src/service/poll.mjs      find PRs that need a review
 ```
 

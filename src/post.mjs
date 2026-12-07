@@ -112,7 +112,11 @@ async function main() {
   // answers for an installation, and the bot's login is its slug.
   // /app answers for an installation token, /user for a personal one, and each 401s for the other. If neither answers,
   // the fallback still only trusts bot-authored comments.
-  const me = await api("/app")
+  // The poller resolves this from the App JWT and passes it down. Without it, `/app` is asked with an installation token,
+  // which answers 401: identity null, de-duplication dead, and the anchor adopted from any comment that carries the marker.
+  const me = process.env.AI_REVIEW_BOT_LOGIN
+    ? String(process.env.AI_REVIEW_BOT_LOGIN)
+    : await api("/app")
     .then((a) => (a?.slug ? `${a.slug}[bot]` : null))
     .catch(() => api("/user").then((u) => u?.login ?? null).catch(() => null));
   // Paginated: past the first hundred comments a re-run would re-post everything, and a busy pull request reaches that.
@@ -141,7 +145,12 @@ async function main() {
 
   const clamped = fresh.filter((p) => p.clamped).length;
   // The turn count is all that is still read from the event stream: what the agent opened is the transcript’s business.
-  const turns = eventsFile ? openedFiles(eventsFile, { root: process.cwd() }).turns : 0;
+  // The events file is optional and the root is the wrong one here, so a missing file must cost a turn count, not the
+  // whole post: this used to throw and turn every retry into the same failure.
+  let turns = 0;
+  try {
+    turns = eventsFile ? openedFiles(eventsFile, { root: process.cwd() }).turns : 0;
+  } catch {}
   const body = summarise({ posted: fresh, unplaced: outside, dropped, turns, clamped });
   const comments = fresh.map(({ path, line, start_line, start_side, side, body: text }) => ({
     path,

@@ -57,7 +57,13 @@ export async function run(options = {}) {
   // process.cwd(), not the workspace constant: this runs before that is read, and the checkout is the cwd in both the
   // action and the service.
   const fromRef = env.AI_REVIEW_CONFIG_REF ? loadConfigFromRef(env.AI_REVIEW_CONFIG_REF, process.cwd()) : null;
-  const config = fromRef || loadConfig() || (env.AI_REVIEW_ALLOW_DEFAULTS ? defaultConfig() : null);
+  // When a base commit is named, the checkout's own .ai-review.json is the pull request's copy and must never be read:
+  // `fromRef || loadConfig()` meant that a base branch without a config file silently promoted the PR's file to policy -
+  // its instructions into the reviewer's prompt, its rules over the tree, its severity floor over the findings. With no
+  // config at the base, the defaults are the answer.
+  const config = env.AI_REVIEW_CONFIG_REF
+    ? fromRef || (env.AI_REVIEW_ALLOW_DEFAULTS ? defaultConfig() : null)
+    : loadConfig() || (env.AI_REVIEW_ALLOW_DEFAULTS ? defaultConfig() : null);
   if (!config) {
     console.log(`No .ai-review.json at the repo root: this repository has not opted in. Nothing to do.`);
     writeOutcome({ skipped: "not opted in" });
@@ -323,7 +329,12 @@ export async function run(options = {}) {
     return { dryRun: true };
   }
 
+  // Paths the review has no business reading. In the service the run lives inside the container that holds the key
+  // material; in the action these do not exist and the list costs nothing.
+  const hides = ["/data"].filter((path) => existsSync(path));
+
   const sandboxArgs = sandboxArgv({
+    hide: hides,
     argv: [piBin, ...args],
     workspace,
     // The two files, not the directory. A writable runner.temp let the agent delete or replace events.jsonl, which is

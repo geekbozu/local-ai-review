@@ -191,7 +191,12 @@ export function parseTrace(text) {
 }
 
 export function readSession({ workdir, id }) {
-  const live = String(id).startsWith("live:");
+  // An id is used as a path. `..%2F..%2Fapp.pem` walked out of the sessions directory and read whatever happened to be
+  // called transcript.md or events.jsonl; only names this module can produce are accepted.
+  const raw = String(id);
+  const name = raw.startsWith("live:") ? raw.slice(5) : raw;
+  if (!/^[\w.-]+$/.test(name)) throw new Error(`not a session id: ${raw.slice(0, 80)}`);
+  const live = raw.startsWith("live:");
   const dir = live ? join(workdir, "runs", String(id).slice(5), "io") : join(workdir, DIR, String(id));
   const meta = live ? {} : readMeta(dir);
   if (!existsSync(dir)) throw new Error(`no session ${id}`);

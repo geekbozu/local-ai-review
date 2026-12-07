@@ -13,7 +13,7 @@
 // run gets at most two nudges. A review that files a finding and then re-reads is doing its job, which is why the nudge
 // asks for what is already confirmed rather than telling the model it is wrong.
 
-const PATHS = /[\w./-]+\.(?:mjs|cjs|js|ts|tsx|json|md|ya?ml|toml|py|go|rs|sh)\b/g;
+const PATHS = /[\w./-]+\.(?:mjs|cjs|js|jsx|ts|tsx|json|md|ya?ml|toml|py|go|rs|sh|java|rb|php|cs|swift|kt|c|h|cpp|txt|html|css|sql|vue|svelte|tf|proto)\b/g;
 const LIMIT = Number(process.env.AI_REVIEW_REPEAT_LIMIT || 4);
 const MIN_TURNS = Number(process.env.AI_REVIEW_REPEAT_MIN_TURNS || 8);
 
@@ -27,17 +27,31 @@ export default function (pi) {
     turns += 1;
   });
 
+  // Reads count too. Counting only bash missed the exact loop this exists to stop - the model re-reading one file with the
+  // read tool - and an agent that never shells out was invisible to it.
   pi.on("tool_result", async (event) => {
-    if ((event?.toolName || event?.tool) !== "bash") return;
-    const command = String(event?.args?.command ?? event?.arguments?.command ?? "");
-    if (!command) return;
+    const tool = event?.toolName || event?.tool;
+    const args = event?.args ?? event?.arguments ?? {};
+    const command = tool === "bash" || tool === "grep" || tool === "find" ? String(args.command ?? args.pattern ?? "") : "";
+    const explicit = tool === "read" ? [String(args.path ?? "")] : [];
+    if (!command && !explicit.length) return;
 
     // One file has several spellings: `./src/x.mjs` and `src/x.mjs` are the same file, and counting them apart let a run
     // read the same file seven times without ever reaching the limit. Measured: 5 + 2 for one test file.
+    // `cd src && cat x.mjs` and `cat src/x.mjs` are one file. The directory a command changes into is joined onto the
+    // paths that follow it, which is how the model actually writes them.
+    const cd = /(?:^|&&|;)\s*cd\s+(\S+)\s*&&?/.exec(command);
+    const base = cd ? cd[1].replace(/\/$/, "") : "";
     const paths = new Set(
-      (command.match(PATHS) || [])
-        .filter((p) => !p.includes("node_modules"))
-        .map((p) => p.replace(/^\.\//, "").replace(/\/{2,}/g, "/")),
+      [...(command.match(PATHS) || []), ...explicit]
+        .filter((p) => p && !p.includes("node_modules"))
+        .map((p) => {
+          // Report the path the way a reader knows it: the run's own absolute prefix is noise in a nudge.
+          const clean = p.replace(/^.*?\/work\//, "").replace(/^\.\//, "").replace(/\/{2,}/g, "/");
+          const joined = base && !clean.startsWith("/") && !clean.startsWith(base) ? `${base}/${clean}` : clean;
+          // Report the path as a reader knows it: the run's absolute prefix is noise in a nudge.
+          return joined.replace(/^.*?\/work\//, "").replace(/\/{2,}/g, "/");
+        }),
     );
     let worst = null;
     for (const path of paths) {

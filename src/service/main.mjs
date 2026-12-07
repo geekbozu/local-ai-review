@@ -24,14 +24,14 @@ export async function main({ log = console.error, once = false } = {}) {
   const ledger = openLedger(join(settings.workdir, "ledger.json"));
   let gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, log });
   const tokenFor = (repo) => gh.tokenFor(repo);
-  let run = worker({ settings, tokenFor, log });
+  let run = worker({ settings, tokenFor, loginFor: () => gh.botLogin(), log });
 
   // What a change to service.json takes effect on. Anything holding the old settings is rebuilt; the ledger is not,
   // because the work it records is not a setting.
   const reload = () => {
     settings = loadSettings();
     gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, log });
-    run = worker({ settings, tokenFor, log });
+    run = worker({ settings, tokenFor, loginFor: () => gh.botLogin(), log });
     return settings;
   };
 

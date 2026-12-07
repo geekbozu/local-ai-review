@@ -33,13 +33,20 @@ export function bwrapAvailable() {
 
 // Root is read-only; the workspace and a per-job directory are writable; the action's own checkout is hidden rather
 // than forbidden; the environment is cleared and rebuilt from the whitelist below.
-export function sandboxArgv({ argv, workspace, writable = [], envForChild = {} }) {
+export function sandboxArgv({ argv, workspace, writable = [], envForChild = {}, hide = [] }) {
   // No uid drop, and not by preference. A runner container commonly runs as root, and `--unshare-user` then maps root
   // to root, so `--uid 1000` lands on the overflow uid and can write nowhere — measured. Dropping privileges needs a
   // non-root runner user, which is the runner's decision rather than this action's. What is enforced instead: every
   // capability gone, so even as root there is no DAC override, no mount, no ptrace; nothing writable but two binds;
   // and the places worth reading hidden rather than guarded.
+  // `--ro-bind / /` makes the *whole* filesystem readable, and in the service this process runs inside the container that
+  // holds /data: the GitHub App's private key, every backend API key, the ledger, and every other repository's trace. A
+  // pull request reaches those through the agent's shell or through prompt injection alone, and a key in a finding body is
+  // posted to GitHub by the sanitiser that does not redact. So the run is bound what it needs and the paths named in `hide`
+  // are masked first: masking before the workspace bind keeps the workspace itself visible even when it lives under a
+  // hidden parent.
   const args = [
+    ...hide.flatMap((path) => ["--tmpfs", path]),
     "--ro-bind", "/", "/",
     "--bind", workspace, workspace,
     "--tmpfs", "/root",

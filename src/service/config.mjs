@@ -35,8 +35,16 @@ export function mergeBackends(raw, patch) {
       delete backends[name];
       continue;
     }
-    backends[name] = { ...(backends[name] || {}), ...backend };
-    if (backends[name].key === "") backends[name].key = raw.backends?.[name]?.key;
+    const previous = backends[name] || {};
+    const next = { ...previous, ...backend };
+    // An empty key means "keep the stored one", which is safe while the address stays the same. Moving a backend to a new
+    // address with the old key still attached hands the provider key to whoever controls that address - and the panel is
+    // unauthenticated by design, so this is one request from any peer, or from the agent if it can reach the port.
+    if (backend.key === "" && backend.baseUrl !== undefined && backend.baseUrl !== previous.baseUrl) {
+      throw new Error(`backends.${name}: changing baseUrl needs its key again; an empty key means "keep the stored one"`);
+    }
+    if (next.key === "") next.key = previous.key;
+    backends[name] = next;
   }
   return backends;
 }

@@ -78,12 +78,16 @@ export function reviewCommand({ settings, staged, item, resolved }) {
 }
 
 // The poster. It reads the frozen outputs and needs no checkout, and it is the only process given a token.
-export function postCommand({ staged, item, token }) {
+export function postCommand({ staged, item, token, login }) {
   return {
     argv: [process.execPath, POST],
     env: {
       ...process.env,
       GITHUB_TOKEN: token,
+      // The bot's own login, so the poster does not have to guess it from an installation token. `/app` wants the App JWT
+      // and an installation token gets 401 there: the poster's identity was silently null, which killed de-duplication and
+      // let the anchor match a comment somebody else wrote.
+      ...(login ? { AI_REVIEW_BOT_LOGIN: login } : {}),
       GITHUB_REPOSITORY: item.repo,
       PR_NUMBER: String(item.pr),
       GITHUB_SHA: staged.head,
@@ -91,7 +95,7 @@ export function postCommand({ staged, item, token }) {
       RUNNER_TEMP: staged.io,
       FINDINGS_FILE: join(staged.io, "findings.jsonl"),
       EVENTS_FILE: join(staged.io, "events.jsonl"),
-      FROZEN_DIR: join(staged.io, "frozen"),
+      FROZEN_DIR: join(staged.root, "frozen"),
     },
     cwd: staged.io,
   };
@@ -123,7 +127,7 @@ const runChild = (file, argv, options) =>
     child.stderr?.on("data", (chunk) => process.stderr.write(chunk));
   });
 
-export function worker({ settings, tokenFor, log = console.error, spawn = runChild }) {
+export function worker({ settings, tokenFor, loginFor = async () => null, log = console.error, spawn = runChild }) {
   const { workdir } = settings;
   // A review that never ends holds the queue, and the repository controls maxTurns and its own time budget. The bound is
   // the poller's.
@@ -170,11 +174,12 @@ export function worker({ settings, tokenFor, log = console.error, spawn = runChi
     }
   };
 
-  // The review writes the frozen policy, and the agent can reach that file, so the poller writes it again from the base
-  // commit before the poster reads it.
-  const refreeze = (staged) => {
+  // The posting policy, frozen from the base commit *before* the agent runs and written outside both of its mounts
+  // (<root> is not mounted; only <root>/work and <root>/io are). Re-deriving it after the run read refs inside the
+  // checkout the agent can write, so a PR could move origin/main and choose its own floor, ignore list and diff.
+  const freeze = (staged) => {
     const config = loadConfigFromRef(staged.base, staged.work) || {};
-    const dir = join(staged.io, "frozen");
+    const dir = join(staged.root, "frozen");
     mkdirSync(dir, { recursive: true });
     writeFileSync(
       join(dir, "meta.json"),
@@ -184,7 +189,7 @@ export function worker({ settings, tokenFor, log = console.error, spawn = runChi
         confidenceFloor: config.confidenceFloor ?? 7,
       }),
     );
-    writeFileSync(join(staged.io, "diff.txt"), git(["-C", staged.work, ...GIT_SAFE, "diff", "-U10", `${staged.base}...HEAD`], { maxBuffer: 64 * 1024 * 1024 }));
+    writeFileSync(join(dir, "diff.txt"), git(["-C", staged.work, ...GIT_SAFE, "diff", "-U10", `${staged.base}...HEAD`], { maxBuffer: 64 * 1024 * 1024 }));
     return dir;
   };
 
@@ -218,6 +223,8 @@ export function worker({ settings, tokenFor, log = console.error, spawn = runChi
           writeFileSync(join(staged.io, "request.md"), String(item.request.body || "").slice(0, 8000));
         }
         mkdirSync(join(staged.io, "frozen"), { recursive: true });
+        // Frozen once, before the agent can touch anything.
+        freeze(staged);
         let out;
         try {
           out = await run(reviewCommand({ settings, staged, item, resolved }));
@@ -246,10 +253,9 @@ export function worker({ settings, tokenFor, log = console.error, spawn = runChi
           return { ok: true, dry: true, root: staged.root, sha: staged.head };
         }
 
-        refreeze(staged);
         const token = await tokenFor(item.repo);
         try {
-          await run(postCommand({ staged, item, token }));
+          await run(postCommand({ staged, item, token, login: await loginFor() }));
         } catch (err) {
           const text = String(err.stdout || "") + String(err.stderr || "");
           keep(`[review ok, post failed]\n${text}`);

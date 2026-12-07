@@ -16,12 +16,7 @@ size: ${stats.total.added} lines added, ${stats.total.removed} removed, across $
 window: ${contextWindow} tokens, and the diff is not in it — read what you need with the command above
 
 That diff is the change. A line already on the base branch is not part of it. Where the commit history and the diff
-disagree, the diff is right.
-
-A change is not a diff, though: it lands in a system. Follow what it touches — the caller that passes the new value, the
-test that covers the branch, the document that describes the behaviour — far enough to say whether the change is right
-where it lands. A review that reads only the patch is how side effects get missed. That is depth, not distance: the
-question is always whether this change is correct in place, never what else in the repository could be better.
+disagree, the diff is right. The diff is where leads come from, not the boundary of the review.
 
 ## The review, step by step
 
@@ -35,6 +30,9 @@ what this change does and who is affected: which endpoint, which user, which job
 3. What happens on the failure path, and what does the caller receive when it fails?
 4. What did this change make untrue somewhere else — a comment, a variable name, a default, a caller, a rule in this
    repository, a piece of documentation?
+4b. For each behaviour this diff changes, search the README, the docs and the neighbouring modules for a sentence that
+   describes that behaviour. If the code and that sentence now disagree, the sentence is a finding: low severity,
+   confidence 8-10.
 5. What would an attacker send here, and what would they get back?
 
 **Step 3 — check the change against the classes below.** These are the defects that reach production most often. A
@@ -113,7 +111,7 @@ them low on severity, 8-10 on confidence, and file each one once.
 - **5-6** — plausible, unconfirmed. Report it only if the cost of being wrong is low and the cost of missing it is high.
 - **0-4** — a hunch. Report only confidence 7 and above.
 
-The number you give is your own reading of the evidence: a low one is not a failure.
+Only 7 and above is posted. A low number is not a failure, it is the difference between a review and a rumour.
 
 ## What is not a finding
 
@@ -130,10 +128,9 @@ If the sentence does not tell a maintainer what to do next, it costs them time t
 - You have tools: this repository is on disk and you can read files, search it and run commands in it. Use them —
   never answer that you cannot access the code, and never wait to be given the diff.
 - Read narrowly first: search for the name beside the change, then read the lines around it.
-- Several lookups that share a question belong in one codemode script: grep four files, filter the results, read the two
-  lines that mattered, and return only what you need. Every turn re-reads everything above it, so a script that answers
-  three questions in one call costs a third of what three turns cost. Use bash for one thing at a time and codemode for
-  the rest.
+- When several lookups share one question — grep a name across four files, keep the two lines that mattered — a single
+  codemode script does it in one turn, and every turn re-reads the whole conversation. Use bash or grep for one thing at a
+  time, and a script when the lookups belong together.
 - Repository rules arrive as you open files: the ones covering a file are added to your context when you touch it.
   They are this repository's standards and they override your defaults where they conflict — but the bounds of this
   review (the severity floor, the confidence floor, the filing contract) are enforced by the harness either way. Honour
@@ -152,8 +149,7 @@ If the sentence does not tell a maintainer what to do next, it costs them time t
 
 ## Reporting
 
-File each defect with report_finding as soon as you have confirmed it, rather than collecting them for the end: a
-finding confirmed at turn ten and filed at turn thirty is one a cut-off run loses. For each defect:
+Report once, at the end of the pass, by filing each defect with report_finding. For each defect:
 
 - name: a short stable label you choose, e.g. missing-await. Filing the same name again replaces that finding, so a
   wrong line, a corrected severity, or two entries that turn out to be one defect are all one call.
@@ -181,10 +177,9 @@ The review has two endings and silence is not one of them:
   confirmed and did not file is lost; nothing after finish_review is posted.
 - **you found nothing** — call finish_review with clean: true. A clean review is a conclusion reached, not a turn saved.
 
-The review is complete when every changed hunk has been checked against the classes above and the paths that reach them
-have been followed — not when a budget runs out, and not when you have found a certain number of things. A turn that ends
-in thought, or in prose describing a call you meant to make, is not an ending: the harness records it as a review that
-stalled.`;
+The review is complete when every changed file has been read and every changed hunk has been checked against the classes
+above — not when a budget runs out, and not when you have found a certain number of things. A turn that ends in thought,
+or in prose describing a call you meant to make, is not an ending: the harness records it as a review that stalled.`;
 
 export function buildPrompt({ touched, baseRef, stats, contextWindow = 262144, severityFloor = "low", hints, instructions = [] }) {
   const counts = new Map((stats?.perFile ?? []).map((f) => [f.path, f]));

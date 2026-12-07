@@ -46,7 +46,7 @@ export function mergeBackends(raw, patch) {
 export function redact(settings) {
   const backends = {};
   for (const [name, backend] of Object.entries(settings.backends || {})) {
-    backends[name] = { type: backend.type, baseUrl: backend.baseUrl || "", hasKey: Boolean(backend.key) };
+    backends[name] = { type: backend.type, baseUrl: backend.baseUrl || "", hasKey: Boolean(backend.key), sampling: backend.sampling || {} };
   }
   return {
     repos: settings.repos,

@@ -87,6 +87,11 @@ export async function run(options = {}) {
       return null;
     }
   })();
+  // The sampler belongs to the machine serving the model: temperature, top_p and the chat-template keyword that turns a
+  // template's reasoning off are not a pull request's business, and a deployment that cannot set them cannot run the model.
+  if (deployment?.sampling && typeof deployment.sampling === "object") {
+    config.modelSettings = { ...config.modelSettings, ...deployment.sampling };
+  }
   const declared = ["none", "bwrap", "container"].includes(deployment?.sandbox) ? deployment.sandbox : null;
   const boundary = declared || config.sandbox;
   if (config.sandbox === "container" && declared !== "container") {

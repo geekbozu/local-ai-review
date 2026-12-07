@@ -83,6 +83,9 @@ function validateBackends(s, file) {
       throw new Error(`${file}: backends.${name}.type must be one of ${kinds.join(", ")}`);
     }
     if (backend.type !== "none" && !backend.baseUrl) throw new Error(`${file}: backends.${name}.baseUrl is required`);
+    if (backend.sampling !== undefined && (typeof backend.sampling !== "object" || backend.sampling === null)) {
+      throw new Error(`${file}: backends.${name}.sampling must be an object of model settings`);
+    }
   }
   if (s.defaultBackend !== null && !s.backends[s.defaultBackend]) {
     throw new Error(`${file}: defaultBackend ${JSON.stringify(s.defaultBackend)} is not in backends`);

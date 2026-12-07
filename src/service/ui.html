@@ -69,6 +69,8 @@
   button.tiny { padding: .15rem .45rem; font-size: .82rem; }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+  textarea { font: .8rem/1.5 ui-monospace, monospace; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: .45rem; padding: .5rem; width: 100%; resize: vertical; }
+  textarea:focus { border-color: var(--accent); }
   input, select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: .45rem; padding: .35rem .5rem; width: 100%; }
   input:focus, select:focus { border-color: var(--accent); }
   input::placeholder { color: var(--muted); }
@@ -378,7 +380,23 @@ function backendRows() {
       <td>${esc(b.type)}</td>
       <td class="mono" style="overflow-wrap:anywhere">${esc(b.baseUrl)}</td>
       <td>${b.hasKey ? "set" : `<span class="muted">none</span>`}</td>
-      <td style="text-align:right"><button class="tiny danger" data-action="drop-backend" data-name="${esc(name)}">remove</button></td>
+      <td style="text-align:right">
+        <button class="tiny ghost" data-action="edit-sampling" data-name="${esc(name)}">sampling</button>
+        <button class="tiny danger" data-action="drop-backend" data-name="${esc(name)}">remove</button>
+      </td>
+    </tr>
+    <tr class="sampling-row" data-sampling="${esc(name)}" hidden>
+      <td colspan="5">
+        <p class="small muted" style="margin:.2rem 0 .4rem">Model settings for this backend, as JSON. These win over
+        a repository's own <code>modelSettings</code>, because they describe the server.</p>
+        <textarea class="sampling-editor" data-name="${esc(name)}" rows="8" spellcheck="false"
+          placeholder='{ "temperature": 0.6, "thinking": "minimal", "chatTemplateKwargs": { "enable_thinking": false } }'></textarea>
+        <div class="row" style="margin-top:.4rem">
+          <button class="tiny primary" data-action="save-sampling" data-name="${esc(name)}">save sampling</button>
+          <span class="small muted">keys: temperature, topP, topK, minP, maxTokens, contextWindow, thinking, thinkingFormat,
+            reasoning, frequencyPenalty, presencePenalty, repeatPenalty, dryMultiplier, chatTemplateKwargs</span>
+        </div>
+      </td>
     </tr>`;
   }).join("");
 }
@@ -538,6 +556,27 @@ document.addEventListener("click", async (event) => {
       const outcome = await api("/review", { method: "POST", body: JSON.stringify({ repo: target.dataset.repo, pr: Number(asked) }) });
       toast(`${target.dataset.repo}#${asked}: ${outcome.outcome}${outcome.reason ? ` — ${outcome.reason}` : ""}`, !outcome.ok);
       return await load();
+    }
+    if (action === "edit-sampling") {
+      const row = document.querySelector(`[data-sampling="${CSS.escape(target.dataset.name)}"]`);
+      const editor = row.querySelector("textarea");
+      const backend = state.config.backends[target.dataset.name] || {};
+      if (!editor.value.trim()) editor.value = JSON.stringify(backend.sampling || {}, null, 2);
+      row.hidden = !row.hidden;
+      if (!row.hidden) editor.focus();
+      return undefined;
+    }
+    if (action === "save-sampling") {
+      const name = target.dataset.name;
+      const editor = document.querySelector(`textarea.sampling-editor[data-name="${CSS.escape(name)}"]`);
+      let sampling;
+      try {
+        sampling = editor.value.trim() ? JSON.parse(editor.value) : {};
+      } catch (err) {
+        return toast(`that is not JSON: ${err.message}`, true);
+      }
+      if (typeof sampling !== "object" || Array.isArray(sampling)) return toast("sampling must be a JSON object", true);
+      return await savePatch({ backends: { [name]: { sampling } } }, `sampling saved for ${name}`);
     }
     if (action === "drop-backend") {
       if (!confirm(`Remove backend ${target.dataset.name}? A model that names it stops resolving.`)) return;

@@ -37,6 +37,12 @@ const authHeader = (token) => `http.extraHeader=AUTHORIZATION: basic ${Buffer.fr
 
 // The review process, and what it is told. Pulled out so the boundary and the resolved backend are asserted in a test
 // rather than discovered on a box.
+// The backend's sampling settings, for the model it serves. A deployment owns the hardware: temperature, top_p, and the
+// chat template keyword that turns Qwen's reasoning off are properties of the server, not of a pull request.
+export function deploymentFile({ settings, resolved }) {
+  return JSON.stringify({ sandbox: settings.sandbox, sampling: resolved?.backend?.sampling ?? null });
+}
+
 export function reviewCommand({ settings, staged, item, resolved }) {
   const env = {
     ...process.env,
@@ -132,6 +138,8 @@ export function worker({ settings, tokenFor, log = console.error, spawn = runChi
 
     // The deployment's own settings for this review, as a file rather than environment: the sandbox is a configuration
     // choice, and a config file cannot be set by accident the way a stray variable can.
+    // The sandbox is a deployment fact known before anything else; the sampling needs the resolved backend and is added
+    // below once that is known.
     writeFileSync(join(root, "io", "deployment.json"), JSON.stringify({ sandbox: settings.sandbox }));
     // Who this run is, for the session viewer: it lists a review in flight from here rather than parsing a folder name.
     writeFileSync(join(root, "io", "run.json"), JSON.stringify({ repo, pr, base }));
@@ -201,6 +209,7 @@ export function worker({ settings, tokenFor, log = console.error, spawn = runChi
         // mistake, and the pull request must not see a review that never happened.
         const resolved = resolveModel({ settings, model: configAtBase(staged)?.model ?? settings.model });
         resolvedModel = resolved.ok ? resolved.model : null;
+        if (resolved.ok) writeFileSync(join(staged.io, "deployment.json"), deploymentFile({ settings, resolved }));
         if (!resolved.ok) return { ok: false, blocked: resolved.reason, root: staged.root, sha: staged.head };
 
         mkdirSync(join(staged.io, "frozen"), { recursive: true });

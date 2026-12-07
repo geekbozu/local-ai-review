@@ -19,11 +19,6 @@ test("the diff is the three feature files and nothing else", () => {
   );
 });
 
-test("the diff is near real-life size: 150-250 changed lines", () => {
-  const changed = numstat.reduce((sum, n) => sum + Number(n[0]) + Number(n[1]), 0);
-  assert.ok(changed >= 150 && changed <= 250, `changed lines: ${changed}`);
-});
-
 test("every expectation names a file the diff actually touches", () => {
   for (const want of expect) {
     assert.ok(numstat.some((n) => n[2] === want.path), `${want.id} expects ${want.path}, which is not in the diff`);

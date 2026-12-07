@@ -18,7 +18,7 @@ card is in use.
 One Docker image. The host needs Docker and nothing else.
 
 ```
-image: ai-review-service        poller + node + git + docker CLI + the action's src/
+image: ai-review-service        poller + node + git + bubblewrap + the agent client + the action's src/
   /app            the action's code, baked in, read only
   /data           volume: GitHub App key, ledger, config, logs
   /data/runs/<id> one review: the checkout and its output — deleted afterwards
@@ -51,9 +51,9 @@ review share one worker, and the admin API answers 409 rather than starting a se
 | `/data/runs/<id>` | checkout, findings, transcript, logs | yes, every review |
 | `/app` | the action's code | no |
 
-The review container is given `/work` — the checkout — and `/io`, where findings and the transcript land, and nothing
-else. `/data` is not one of its mounts, so the App key and the ledger are unreachable from the model whether or not
-bwrap is on. bwrap is what hides the rest of the container from it.
+The review is a child process of the service, so the key and the ledger are in the same filesystem as the review — which
+is why the fence matters: `bwrap` gives the agent the checkout and the run's `/io` and nothing else, and `sandbox:
+"container"` means the service container itself runs under gVisor. `/data` is where the key is; the agent never sees it.
 
 ## Trust
 
@@ -96,27 +96,27 @@ review refuses unless the launcher set `AI_REVIEW_BOUNDARY=container`, and only 
 do is get less than the deployment gives it — a PR asking for `bwrap` under `runsc` is still inside gVisor.
 
 `src/steps/sandbox.mjs` is the bwrap fence, and it fails rather than running unfenced when bwrap is missing. The
-container path's boundary is the worker's `--runtime`, and nothing inside the container re-checks it: that is exactly
-why `container` requires the launcher's word instead of taking the repository's.
+container path's boundary is the runtime the service itself was started with, and nothing inside re-checks it: that is
+exactly why the deployment's word is a setting the repository cannot override.
 
-A host with gVisor sets `runtime: "runsc"` in `service.json` and `sandbox: "container"` in the repository's
-`.ai-review.json`; bwrap is then redundant. Where gVisor is not available the default `bwrap` stays, and the Docker
-container is the outer boundary.
+A host with gVisor starts the service with `docker run --runtime=runsc` and sets `"sandbox": "container"` in
+`service.json`; bwrap is then redundant. Where gVisor is not available the default `"sandbox": "bwrap"` puts bubblewrap
+around the agent, and `"none"` exists for a machine you trust.
 
 ## Deployment check
 
-The service has run on a Windows box with Docker and bwrap inside it, and nowhere else. Before it is trusted with
-anybody's repository, these are the things that have never been exercised. Each one fails loudly if it is wrong, which
-is why they can be checked in an afternoon:
+The service has run on a Windows box with Docker, one sandboxed review at a time, and nowhere else. Before it is trusted
+with anybody's repository, these are the things that have never been exercised:
 
-1. **gVisor actually runs.** `docker info | grep -i runc` shows `runsc` registered; `service.json` says
-   `"runtime": "runsc"`; the repository's `.ai-review.json` says `"sandbox": "container"`. Force a review and confirm the
-   container was `runsc`, not the default runtime — `docker inspect` while it runs, and `docker run --runtime runsc` fails
-   outright on a host without it, so a completed review is not nothing.
-2. **The key is unreachable from a review.** Inside the review container, `/data` does not exist and `ls /` shows only
-   `/work`, `/io`, `/action`. This is the claim the doc makes twice and nothing tests.
-3. **Cleanup after a kill.** Start a review, kill the poller, start it again: the log says how many run folders it removed,
-   `runs/` is empty, and `docker ps --filter label=ai-review-worker` shows nothing.
+1. **gVisor actually runs.** `docker info | grep -i runc` shows `runsc` registered, the service is started with
+   `--runtime=runsc`, and `service.json` says `"sandbox": "container"`. Force a review and confirm the container was
+   `runsc` — `docker run --runtime runsc` fails outright on a host without it, so a completed review is not nothing.
+2. **The agent cannot reach the key.** With `sandbox: "bwrap"`, the agent sees the checkout and its own `/io` and no
+   `/data`: from inside a run, `ls /data` fails and `cat /data/app.pem` fails. This is the claim the design leans on and
+   nothing has tested.
+3. **A killed review leaves nothing that confuses the next one.** Kill the service mid-review, start it again, and the
+   leftover folder is either reused by the next review of that pull request or harmless. Nothing sweeps at startup: a run
+   cleans up after itself, and a killed run's folder is its own debris.
 4. **A clean review leaves one comment that updates**, not a comment per push. `dryRun: true` first, so nothing lands on
    somebody's pull request while checking.
 
@@ -124,24 +124,27 @@ is why they can be checked in an afternoon:
 
 ```bash
 # once, for testing: one poll, then exit
-docker run --rm \
-  -v /srv/ai-review/data:/data \
+docker run --rm -v /srv/ai-review/data:/data \
+  --cap-add SYS_ADMIN --cap-add SYS_PTRACE \
+  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
   --entrypoint node ai-review-service:local /app/src/service/main.mjs --once
 
-# as a service
+# as a service, bubblewrap as the boundary
 docker run -d --restart unless-stopped --name ai-review \
-  -v /srv/ai-review/data:/data \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  -p 8080:8080 \
+  -v /srv/ai-review/data:/data -p 127.0.0.1:8080:8080 \
+  --cap-add SYS_ADMIN --cap-add SYS_PTRACE \
+  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
   ai-review-service:local
+
+# as a service, the container runtime as the boundary
+docker run -d --restart unless-stopped --name ai-review \
+  -v /srv/ai-review/data:/data -p 127.0.0.1:8080:8080 \
+  --runtime=runsc ai-review-service:local
 ```
 
-`/data` holds `service.json`, `app.pem`, `ledger.json`, `logs/` and `runs/`. Mount it at the same path in the poller
-and on the host (`dataHostPath`), because sibling containers are started by the host daemon and a mount has to name a
-host path.
-
-The Docker socket is what lets the poller start a review container. That is root on the host for anything that can
-reach it, so the poller is the only thing that gets it, and it runs no model code: reviews are siblings.
+`/data` holds `service.json`, `app.pem`, `ledger.json`, `logs/` and `runs/`. It is the only mount, and the image needs no
+Docker socket: the review is a child process of the service, in the same container, and the boundary is the one named in
+`sandbox`.
 
 ### Admin API
 

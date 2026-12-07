@@ -78,16 +78,22 @@ reviews one pull request at a time, and remembers what it has already reviewed. 
 prompt, the same sandbox, the same poster.
 
 ```bash
+# bubblewrap inside the container needs these; the review runs here, there is no second container
 docker run -d --restart unless-stopped --name ai-review \
   -v /srv/ai-review/data:/data \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
+  --cap-add SYS_ADMIN --cap-add SYS_PTRACE \
+  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
   ai-review-service:local
+
+# gVisor: the runtime is the boundary, so no bwrap and no caps
+docker run -d --restart unless-stopped --name ai-review \
+  -v /srv/ai-review/data:/data -p 127.0.0.1:8080:8080 \
+  --runtime=runsc ai-review-service:local
 ```
 
-`/data` holds `service.json`, `app.pem`, and the state the service keeps. Mount it at the same path on the host and in
-the container: each review runs in its own container, started through the Docker socket, so its mounts have to name host
-paths.
+`/data` holds `service.json`, `app.pem`, the ledger and the logs. Nothing else is mounted, and the image needs no Docker
+socket: the review is a child process of the service, so the only boundary is the one named in `sandbox`.
 
 ### Bring your own GitHub App
 
@@ -120,7 +126,7 @@ Then, on the App's page:
 
 1. Note the **App ID** at the top — that is `app.id` in `service.json`.
 2. **Private keys → Generate a private key**. Rename it `app.pem`, put it in `/data`, and `chmod 600` it. The poller
-   reads it; the review containers never see it.
+   reads it; the review process never sees it.
 3. **Install App** → choose the account → pick the repositories → Install.
 
 `service.json`:
@@ -137,8 +143,7 @@ Then, on the App's page:
   },
   "defaultBackend": "swap",
   "model": "swap/smalltide-qwen4",
-  "image": "ai-review-eval:latest",
-  "runtime": null,
+  "sandbox": "bwrap",
   "dryRun": false,
   "timeBudgetMinutes": 20,
   "admin": { "port": 8080 }
@@ -156,9 +161,10 @@ Then, on the App's page:
   is minted. Empty means any installation.
 - `trust.sameRepo` skips pull requests from forks; `trust.authors` limits reviews to named logins. Both empty reviews
   everything.
-- `runtime`: `"runsc"` puts each review in gVisor (which needs `AI_REVIEW_BOUNDARY=container`, set for you, and a
-  repository configured with `"sandbox": "container"`); `null` uses the default runtime and `bubblewrap` inside the
-  review container.
+- `sandbox`: what holds the agent in, inside this container. `bwrap` (the default) puts bubblewrap around it; `none` runs
+  it unfenced on a machine you trust; `container` means this container itself runs under gVisor
+  (`docker run --runtime=runsc`) and nothing inner is needed. The deployment states what it provides; a repository can ask
+  for a stricter boundary, never a looser one.
 - `dryRun: true` reviews and posts nothing: the findings and the container log land in `/data/logs`, and the ledger
   records `dry`, so the same commit is still reviewed for real later. Useful when a bot review on every push is noise.
 - `timeBudgetMinutes`: a wall-clock bound on one review. The turn cap alone allows ninety minutes, and a slow model

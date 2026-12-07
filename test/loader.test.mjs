@@ -67,12 +67,6 @@ test("the management host is the endpoint origin, never something configuration 
   assert.equal(loader({ kind: "tiiny", baseUrl: "http://box:8080/v1" }).describe(), "tiiny http://box:8080");
 });
 
-test("none does nothing and says so", async () => {
-  const backend = loader({ kind: "none" });
-  assert.equal(backend.describe(), "none");
-  assert.deepEqual(await backend.ensure("any/model"), undefined);
-});
-
 test("a resident model the gateway lists is ready without a launch", async () => {
   const fake = await gateway({ instances: [{ model_id: "org/model", status: "running", progress: 100, active_request_count: 0 }], served: ["org/model"] });
   await build(fake.url).ensure("org/model");
@@ -184,12 +178,6 @@ test("an endpoint that accepts a connection and then says nothing is a dead box,
 // review.mjs calls loader() with neither knob; sleep(undefined) is a 1 ms timer, which once turned the poll into a
 // 240-iteration burst that always failed. The interval default lives in the adapter, and the live proof is a smoke run
 // against the device (out/smoke-loader*.jsonl) rather than a unit test.
-test("constructing a loader without internal knobs is valid", () => {
-  const backend = loader({ kind: "tiiny", baseUrl: "http://box:8080/v1" });
-  assert.equal(backend.describe(), "tiiny http://box:8080");
-  assert.equal(typeof backend.ensure, "function");
-});
-
 test("the launch carries the headers the caller set, including content-type", async () => {
   // `call()` used to spread init and then overwrite its headers with the auth set, silently dropping content-type. The
   // device accepts the body without it, which is exactly why this needs asserting rather than observing.

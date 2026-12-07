@@ -12,7 +12,6 @@ const DEFAULTS = {
   pollSeconds: 120,
   // Cards and boxes go quiet at their own pace; a PR older than this is dropped rather than reviewed late.
   maxAgeMinutes: 720,
-  // The container the review runs in, and the runtime that holds it. "runsc" is gVisor; omit for the default runtime.
   // Where models live. A backend owns its address and its key, so neither a repository nor the deployment has to repeat
   // them: a model name carries the backend in front of it (`swap/qwen4`), and `defaultBackend` answers for a bare one.
   // type is the discrete kind the loader knows: llama-swap | tiiny | none.
@@ -30,13 +29,12 @@ const DEFAULTS = {
   // cap alone permits ninety minutes; measured: a two-file review was still reading at 13 turns and 11 minutes when it
   // was stopped by hand. 0 leaves it to the action's own default.
   timeBudgetMinutes: 0,
-  image: "ai-review:local",
-  runtime: null, // null = Docker's default runtime (bwrap provides the boundary)
+  // What holds the agent in, inside this container. The deployment names the one it provides:
+  //   none       a trusted machine: no fence, and the config has to say so on purpose
+  //   bwrap      bubblewrap around the agent (the default, and what the action does on a runner)
+  //   container  this container itself runs under gVisor (`docker run --runtime=runsc`), so nothing inner is needed
+  sandbox: "bwrap",
   workdir: "/data",
-  // The host path to the same directory. The poller runs in a container and starts review containers through the host
-  // daemon, so anything it mounts for a sibling has to be named by its host path. Mount /data at the same path in both
-  // and this can stay as it is.
-  dataHostPath: "/data",
   // Admin API: liveness, the configuration, and a way to force one review. There is no authentication here on purpose:
   // whoever can reach this port can already read the App key from the volume, so a token would be decoration. Put it
   // behind whatever the network provides — a proxy, a private network — and do not publish the port.
@@ -113,14 +111,16 @@ function validate(s, file) {
   if (!Number.isFinite(s.reviewTimeoutMinutes) || s.reviewTimeoutMinutes < 0) {
     throw new Error(`${file}: reviewTimeoutMinutes must be a number of minutes, 0 for none`);
   }
+  if (!["none", "bwrap", "container"].includes(s.sandbox)) {
+    throw new Error(`${file}: sandbox must be none, bwrap or container`);
+  }
   if (!Number.isFinite(s.timeBudgetMinutes) || s.timeBudgetMinutes < 0) throw new Error(`${file}: timeBudgetMinutes must be a number of minutes`);
   if (s.admin.port !== null && (!Number.isInteger(s.admin.port) || s.admin.port < 1 || s.admin.port > 65535)) {
     throw new Error(`${file}: admin.port must be null or a TCP port`);
   }
   if (s.model !== null && typeof s.model !== "string") throw new Error(`${file}: model must be a string like "swap/qwen4"`);
   validateBackends(s, file);
-  // A runtime the daemon does not have fails at `docker run`, one container per PR, which is the worst way to find out.
-  s.runtime = s.runtime || null;
+
 }
 
 // What the ledger records about a blocked row, so the poll after it can stay quiet. A hash, because the ledger is

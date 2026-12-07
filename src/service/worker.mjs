@@ -1,20 +1,28 @@
-// One review, in its own container — and the poster in a second one.
+// One review, inside this container.
 //
 // Stage, review, post, clean — in that order, and the clean happens whatever else did. Each review clones the repository
-// into its own folder and deletes the folder afterwards: nothing outlives a review but the log, so there is no mirror to
-// prune and no object store that grows. Measured on this repository: 1.1 s and 774 KB per clone.
+// into its own folder and deletes the folder afterwards: nothing outlives a review but the log. Measured on this
+// repository: 1.1 s and 774 KB per clone.
 //
-// Two containers, because the review container must not hold a posting credential. A model that never answers makes
-// review.mjs exit 0 as a skip (that is how the action keeps a dead box from failing CI), and with `review.mjs && post.mjs`
-// in one container that skip ran the poster: an empty findings file, a `clean` anchor row, and a commit marked reviewed
-// that was never reviewed. The outcome file is what the poller reads instead, and the token only exists in the second
-// container.
+// The review is a child process of this service, not a sibling container. Three boundaries, all of them inside the
+// service container, and the deployment names the one it is providing: `none` (a trusted machine, no fence), `bwrap` (the
+// default: bubblewrap around the agent), `container` (the service container itself runs under gVisor, so nothing inside
+// needs a second fence). That is the same three-way choice the action makes, and the same code makes it.
+//
+// Review and post are two processes, because the review must not hold a posting credential. A model that never answers
+// makes review.mjs exit 0 as a skip (that is how the action keeps a dead box from failing CI), so a skip has to be read
+// from the outcome file rather than inferred from an exit code — the poster runs only when the outcome says a review
+// happened, and it is the only process given a GitHub token.
 
 import { execFile, execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { resolveModel } from "./backends.mjs";
 import { loadConfigFromRef } from "../lib/config.mjs";
+
+const REVIEW = fileURLToPath(new URL("../review.mjs", import.meta.url));
+const POST = fileURLToPath(new URL("../post.mjs", import.meta.url));
 
 const git = (args, opts = {}) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
 
@@ -26,91 +34,72 @@ const GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "protocol.ext=never", 
 // any error message git prints.
 const authHeader = (token) => `http.extraHeader=AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
 
-// What the review container is asked to do. Pulled out so the two host-dependent facts — the runtime and the host path
-// a sibling container must be given — are asserted in a test rather than discovered on a box.
-export function reviewArgv({ settings, staged, item, resolved, source = process.env.AI_REVIEW_SOURCE || "/app" }) {
-  const hostPath = settings.dataHostPath || settings.workdir;
-  const asHost = (p) => p.split(settings.workdir).join(hostPath);
-  const env = [
-    // Resolved by the service from its own backends, so nothing here has to be configured twice. The review asks for
+// The review process, and what it is told. Pulled out so the boundary and the resolved backend are asserted in a test
+// rather than discovered on a box.
+export function reviewCommand({ settings, staged, item, resolved }) {
+  const env = {
+    ...process.env,
+    // Resolved by the service from its own backends, so nothing here is configured twice. The review asks for
     // `AI_REVIEW_MODEL_RESOLVED` first: the repository's config may name a namespaced model, and a prefix would address a
     // place the backend does not know.
-    ...Object.entries(resolved.env).map(([k, v]) => `${k}=${v}`),
-    `AI_REVIEW_MODEL_RESOLVED=${resolved.model}`,
-    "AI_REVIEW_ALLOW_DEFAULTS=1",
-    // Where the repository's own settings are read from: the base commit, so a pull request cannot change the rules it is
+    ...resolved.env,
+    AI_REVIEW_MODEL_RESOLVED: resolved.model,
+    AI_REVIEW_ALLOW_DEFAULTS: "1",
+    // Where the repository's own settings come from: the base commit, so a pull request cannot change the rules it is
     // reviewed against, the instructions it is given, or the budget it may spend.
-    `AI_REVIEW_CONFIG_REF=${staged.base}`,
-    // How the poller learns what happened. review.mjs writes it last, and only it can say "skipped".
-    "AI_REVIEW_OUTCOME=/io/outcome.json",
-    `GITHUB_REPOSITORY=${item.repo}`,
-    `PR_NUMBER=${item.pr}`,
-    `GITHUB_SHA=${staged.head}`,
-    `BASE_REF=${staged.base}`,
-    "GITHUB_WORKSPACE=/work",
-    "RUNNER_TEMP=/io",
-    "FINDINGS_FILE=/io/findings.jsonl",
-    "EVENTS_FILE=/io/events.jsonl",
-    "NOTES_FILE=/io/notes.txt",
-    "PROMPT_FILE=/io/prompt.txt",
-    "TRANSCRIPT_FILE=/io/transcript.md",
-    "FROZEN_DIR=/io/frozen",
-    "PI_CODING_AGENT_DIR=/io/pi-cache",
-    ...(settings.timeBudgetMinutes ? [`AI_REVIEW_TIME_BUDGET_MIN=${settings.timeBudgetMinutes}`] : []),
-    ...(settings.runtime === "runsc" ? ["AI_REVIEW_BOUNDARY=container"] : []),
-  ];
-
-  return [
-    "run", "--rm",
-    "--label", "ai-review-worker",
-    // bubblewrap inside a container needs these; under gVisor they are unnecessary and left out.
-    ...(settings.runtime === "runsc"
-      ? ["--runtime", "runsc"]
-      : ["--cap-add", "SYS_ADMIN", "--cap-add", "SYS_PTRACE", "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"]),
-    "-v", `${asHost(staged.work)}:/work`,
-    "-v", `${asHost(staged.io)}:/io`,
-    "-v", `${source}:/action:ro`,
-    "-w", "/work",
-    ...env.flatMap((e) => ["-e", e]),
-    settings.image,
-    "sh", "-c", "mkdir -p /io && node /action/src/review.mjs",
-  ];
+    AI_REVIEW_CONFIG_REF: staged.base,
+    // How the service learns what happened. review.mjs writes it last, and only it can say "skipped".
+    AI_REVIEW_OUTCOME: join(staged.io, "outcome.json"),
+    GITHUB_REPOSITORY: item.repo,
+    PR_NUMBER: String(item.pr),
+    GITHUB_SHA: staged.head,
+    BASE_REF: staged.base,
+    GITHUB_WORKSPACE: staged.work,
+    RUNNER_TEMP: staged.io,
+    FINDINGS_FILE: join(staged.io, "findings.jsonl"),
+    EVENTS_FILE: join(staged.io, "events.jsonl"),
+    NOTES_FILE: join(staged.io, "notes.txt"),
+    PROMPT_FILE: join(staged.io, "prompt.txt"),
+    TRANSCRIPT_FILE: join(staged.io, "transcript.md"),
+    FROZEN_DIR: join(staged.io, "frozen"),
+    PI_CODING_AGENT_DIR: join(staged.io, "pi-cache"),
+    ...(settings.timeBudgetMinutes ? { AI_REVIEW_TIME_BUDGET_MIN: String(settings.timeBudgetMinutes) } : {}),
+  };
+  delete env.GITHUB_TOKEN; // the poster's, not the review's
+  return { argv: [process.execPath, REVIEW], env, cwd: staged.work };
 }
 
-// The poster, on its own. It reads the freed outputs in /io and needs no checkout: the diff and the policy it is judged
-// against were frozen from the base commit. This is the only container that is given a GitHub token.
-export function postArgv({ settings, staged, item, token, source = process.env.AI_REVIEW_SOURCE || "/app" }) {
-  const hostPath = settings.dataHostPath || settings.workdir;
-  const asHost = (p) => p.split(settings.workdir).join(hostPath);
-  const env = [
-    `GITHUB_TOKEN=${token}`,
-    `GITHUB_REPOSITORY=${item.repo}`,
-    `PR_NUMBER=${item.pr}`,
-    `GITHUB_SHA=${staged.head}`,
-    `GITHUB_WORKSPACE=/work`,
-    "RUNNER_TEMP=/io",
-    "FINDINGS_FILE=/io/findings.jsonl",
-    "EVENTS_FILE=/io/events.jsonl",
-    "FROZEN_DIR=/io/frozen",
-  ];
-  return [
-    "run", "--rm",
-    "--label", "ai-review-poster",
-    ...(settings.runtime === "runsc" ? ["--runtime", "runsc"] : []),
-    "-v", `${asHost(staged.work)}:/work:ro`,
-    "-v", `${asHost(staged.io)}:/io`,
-    "-v", `${source}:/action:ro`,
-    "-w", "/io",
-    ...env.flatMap((e) => ["-e", e]),
-    settings.image,
-    "node", "/action/src/post.mjs",
-  ];
+// The poster. It reads the frozen outputs and needs no checkout, and it is the only process given a token.
+export function postCommand({ staged, item, token }) {
+  return {
+    argv: [process.execPath, POST],
+    env: {
+      ...process.env,
+      GITHUB_TOKEN: token,
+      GITHUB_REPOSITORY: item.repo,
+      PR_NUMBER: String(item.pr),
+      GITHUB_SHA: staged.head,
+      GITHUB_WORKSPACE: staged.work,
+      RUNNER_TEMP: staged.io,
+      FINDINGS_FILE: join(staged.io, "findings.jsonl"),
+      EVENTS_FILE: join(staged.io, "events.jsonl"),
+      FROZEN_DIR: join(staged.io, "frozen"),
+    },
+    cwd: staged.io,
+  };
 }
 
-// Docker runs must not block the event loop: a review takes minutes, and the admin API serves the page from the same
-// process. With execFileSync the whole service was unresponsive for the entire review — measured: /health hung.
-// Same signature as execFileSync(file, argv, options), so the one seam the worker already had still means what it says.
-const runDocker = (file, argv, options) =>
+// What review.mjs's outcome permits. A skip is not a review and must not reach the poster: a dead model exits 0 with a
+// notice, and treating that as success is a false clean review on a real pull request.
+export function reviewResult({ settings, outcome }) {
+  if (!outcome || typeof outcome !== "object") return { failure: "the review wrote no outcome, so nothing is posted" };
+  if (outcome.skipped) return { skip: String(outcome.skipped).slice(0, 300) };
+  if (!outcome.ok) return { failure: `the review reported: ${String(outcome.reason || "no result").slice(0, 300)}` };
+  if (settings.dryRun) return { dry: true };
+  return { post: true };
+}
+
+const runChild = (file, argv, options) =>
   new Promise((resolve, reject) => {
     execFile(file, argv, options, (err, stdout, stderr) => {
       if (err) {
@@ -122,25 +111,12 @@ const runDocker = (file, argv, options) =>
     });
   });
 
-// What review.mjs's outcome permits. A skip is not a review and must not reach the poster: a container whose model was
-// down exits 0 with a notice, and `review.mjs && post.mjs` used to run the poster on exactly that, writing a clean
-// anchor row and marking the commit reviewed.
-export function reviewResult({ settings, outcome }) {
-  if (!outcome || typeof outcome !== "object") return { failure: "the review wrote no outcome, so nothing is posted" };
-  if (outcome.skipped) return { skip: String(outcome.skipped).slice(0, 300) };
-  if (!outcome.ok) {
-    return { failure: `the review reported: ${String(outcome.reason || "no result").slice(0, 300)}` };
-  }
-  if (settings.dryRun) return { dry: true };
-  return { post: true };
-}
-
-export function worker({ settings, tokenFor, log = console.error, runContainer = runDocker }) {
+export function worker({ settings, tokenFor, log = console.error, spawn = runChild }) {
   const { workdir } = settings;
-  // A review that never ends blocks the only worker there is. The bound is the poller's, not the repository's: a PR that
-  // sets maxTurns to a million must not be able to hold the queue.
+  // A review that never ends holds the queue, and the repository controls maxTurns and its own time budget. The bound is
+  // the poller's.
   const timeout = Number(settings.reviewTimeoutMinutes || 0) * 60000 || undefined;
-  const run = (argv) => runContainer("docker", argv, { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024 });
+  const run = ({ argv, env, cwd }) => spawn(argv[0], argv.slice(1), { env, cwd, timeout, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" });
 
   const stage = async ({ repo, pr, base = "main" }) => {
     const token = await tokenFor(repo);
@@ -149,11 +125,15 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
     mkdirSync(join(root, "io"), { recursive: true });
     const work = join(root, "work");
 
-    // One clone per review, into the folder that is deleted with it. The token travels in a header and the remote is stored
-    // without one, so the checkout the agent is given holds no credential and can still run git: a blobless clone would
-    // fetch on demand, which needs exactly the credential that is deliberately absent inside the container.
-    // shortcut: a full clone per review; a large repository would want a persistent mirror instead, and this is the only
-    // place that would change.
+    // The deployment's own settings for this review, as a file rather than environment: the sandbox is a configuration
+    // choice, and a config file cannot be set by accident the way a stray variable can.
+    writeFileSync(join(root, "io", "deployment.json"), JSON.stringify({ sandbox: settings.sandbox }));
+
+    // One clone per review, into the folder that is deleted with it. The token travels in a header and the remote is
+    // stored without one, so the checkout the agent is given holds no credential and can still run git: a blobless clone
+    // would fetch on demand, which needs exactly the credential that is deliberately absent inside the fence.
+    // shortcut: a full clone per review; a large repository would want something incremental, and this is the only place
+    // that would change.
     git([...GIT_SAFE, "-c", authHeader(token), "clone", "-q", "--no-checkout", `https://github.com/${repo}.git`, work]);
     git(["-C", work, ...GIT_SAFE, "-c", authHeader(token), "fetch", "-q", "origin", `+refs/pull/${pr}/head:refs/pull/${pr}/head`]);
     const head = git(["-C", work, "rev-parse", `refs/pull/${pr}/head`]).trim();
@@ -174,9 +154,8 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
     }
   };
 
-  // The review container writes the frozen policy, and in container mode that file is inside a writable bind: the agent
-  // could raise its own floor. Both files are cheap to produce from the base commit, so the poller produces them again
-  // after the review and the poster never reads the agent's copy.
+  // The review writes the frozen policy, and the agent can reach that file, so the poller writes it again from the base
+  // commit before the poster reads it.
   const refreeze = (staged) => {
     const config = loadConfigFromRef(staged.base, staged.work) || {};
     const dir = join(staged.io, "frozen");
@@ -207,15 +186,15 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
       };
 
       try {
-        // Resolved before any container runs: a model that names a backend the deployment does not have is a
-        // service-side mistake, and the pull request must not see a review that never happened.
+        // Resolved before the review runs: a model that names a backend the deployment does not have is a service-side
+        // mistake, and the pull request must not see a review that never happened.
         const resolved = resolveModel({ settings, model: configAtBase(staged)?.model ?? settings.model });
         if (!resolved.ok) return { ok: false, blocked: resolved.reason, root: staged.root, sha: staged.head };
 
         mkdirSync(join(staged.io, "frozen"), { recursive: true });
         let out;
         try {
-          out = await run(reviewArgv({ settings, staged, item, resolved }));
+          out = await run(reviewCommand({ settings, staged, item, resolved }));
         } catch (err) {
           const text = String(err.stdout || "") + String(err.stderr || "");
           keep(text);
@@ -223,7 +202,6 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
         }
         keep(String(out || ""));
 
-        // review.mjs says what happened. A skip is not a review, and it must not reach the poster.
         let outcome = null;
         try {
           outcome = JSON.parse(readFileSync(join(staged.io, "outcome.json"), "utf8"));
@@ -239,7 +217,7 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
         refreeze(staged);
         const token = await tokenFor(item.repo);
         try {
-          await run(postArgv({ settings, staged, item, token }));
+          await run(postCommand({ staged, item, token }));
         } catch (err) {
           const text = String(err.stdout || "") + String(err.stderr || "");
           keep(`[review ok, post failed]\n${text}`);

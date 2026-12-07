@@ -120,33 +120,6 @@ test("the admin port takes no token: authentication is the deployment's, not the
   assert.equal(loadSettings(dir).admin.token, "old", "passed through, never checked");
 });
 
-test("the review container is built for the host it runs on", async () => {
-  const { reviewArgv } = await import("../src/service/worker.mjs");
-  const staged = { work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main" };
-  const item = { repo: "geek/repo", pr: 7 };
-
-  const resolved = { model: "qwen4", env: { AI_REVIEW_BASE_URL: "http://box/v1", AI_REVIEW_API_KEY: "k", AI_REVIEW_LOADER: "llama-swap" } };
-  const plain = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null }, staged, item, token: "t", resolved }).join(" ");
-  assert.match(plain, /--cap-add SYS_ADMIN/, "a plain container gets the caps bubblewrap needs");
-  assert.ok(!plain.includes("AI_REVIEW_BOUNDARY"), "and no boundary claim, because bwrap is the boundary");
-  assert.ok(plain.includes("-v /data/runs/x/work:/work"), "the poller mounts its own path when they are the same");
-
-  const gvisor = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: "runsc" }, staged, item, token: "t", resolved }).join(" ");
-  assert.match(gvisor, /--runtime runsc/);
-  assert.match(gvisor, /AI_REVIEW_BOUNDARY=container/, "the caller declares the runtime is the boundary");
-  assert.ok(!gvisor.includes("--cap-add"), "gVisor needs no caps");
-
-  // The poller is a container asking the host daemon for a sibling, so the mount has to name the host path.
-  const mapped = reviewArgv({
-    settings: { workdir: "/data", dataHostPath: "/srv/ai-review", image: "img", runtime: "runsc" },
-    staged,
-    item,
-    token: "t",
-    resolved,
-  }).join(" ");
-  assert.ok(mapped.includes("-v /srv/ai-review/runs/x/work:/work"), "sibling mounts use the host path");
-});
-
 test("a repository in another org gets its own installation token", async () => {
   // Two orgs are two installations. A single cached token read one org's repos and 404s on the other's.
   const { github } = await import("../src/service/github.mjs");
@@ -212,26 +185,6 @@ test("an installation from an account that is not listed is refused before a tok
   }
 });
 
-test("the review container holds no posting credential, and the poster is its own container", async () => {
-  const { reviewArgv, postArgv } = await import("../src/service/worker.mjs");
-  const staged = { work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main" };
-  const item = { repo: "geek/repo", pr: 7 };
-  const settings = { workdir: "/data", image: "img", runtime: null };
-  const resolved = { model: "m", env: { AI_REVIEW_API_KEY: "endpoint-key" } };
-
-  const review = reviewArgv({ settings, staged, item, resolved }).join(" ");
-  assert.ok(review.includes("node /action/src/review.mjs"), "the review runs");
-  assert.ok(!review.includes("GITHUB_TOKEN="), "and it cannot post: a skip must not be able to reach the poster");
-  assert.ok(!review.includes("post.mjs"), "the poster is not the review's job");
-  assert.match(review, /AI_REVIEW_OUTCOME=\/io\/outcome\.json/, "it says what happened in a file");
-  assert.match(review, /AI_REVIEW_CONFIG_REF=origin\/main/, "and reads the repository's settings from the base commit");
-
-  const post = postArgv({ settings, staged, item, token: "ghs_token" }).join(" ");
-  assert.ok(post.includes("node /action/src/post.mjs"));
-  assert.ok(post.includes("GITHUB_TOKEN=ghs_token"), "the token exists only here");
-  assert.ok(post.includes("-v /data/runs/x/work:/work:ro"), "the poster does not write the checkout");
-});
-
 test("a dry run is recorded as dry, not as reviewed", async () => {
   const { dryAt } = await import("../src/service/ledger.mjs");
   const l = freshLedger();
@@ -240,17 +193,6 @@ test("a dry run is recorded as dry, not as reviewed", async () => {
   assert.equal(l.dryAt("geek/repo", 7, "f".repeat(40)), true, "and is remembered as dry");
 });
 
-test("a review can be bounded by wall clock, because a turn count is not a time bound", async () => {
-  const { reviewArgv } = await import("../src/service/worker.mjs");
-  const staged = { work: "/w", io: "/i", base: "origin/main" };
-  const item = { repo: "geek/repo", pr: 1 };
-  const withBudget = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null, timeBudgetMinutes: 20 }, staged, item, token: "t", resolved: { model: "m", env: {} } }).join(" ");
-  assert.ok(withBudget.includes("AI_REVIEW_TIME_BUDGET_MIN=20"), "the budget reaches the review");
-  const without = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null, timeBudgetMinutes: 0 }, staged, item, token: "t", resolved: { model: "m", env: {} } }).join(" ");
-  assert.ok(!without.includes("TIME_BUDGET"), "off stays off");
-});
-
-// The model names a backend; the backend owns the address and the key. A repository never states a place.
 test("a model name picks its backend, and a bare name means the default one", async () => {
   const { resolveModel } = await import("../src/service/backends.mjs");
   const settings = {

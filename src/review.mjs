@@ -77,17 +77,23 @@ export async function run(options = {}) {
   if (!baseUrl) throw new Error("no endpoint: set AI_REVIEW_BASE_URL");
   if (!env[apiKeyEnv]) throw new Error(`${apiKeyEnv} is empty; the endpoint needs a key`);
 
-  // What holds the agent in, named in config. A dry run stops before the spawn, so it needs no boundary.
-  const boundary = config.sandbox;
-  if (boundary === "container" && !options.dry) {
-    // The launcher — the worker, or the workflow — is the only thing that can say the runtime is the boundary, and it is
-    // trusted. Without that statement this would silently run with no sandbox at all, which the config says is not the case.
-    if (env.AI_REVIEW_BOUNDARY !== "container") {
-      throw new Error(
-        "sandbox is \"container\", so the caller must set AI_REVIEW_BOUNDARY=container: the runtime around this " +
-          "process is the boundary (gVisor), and only the thing that started it can promise that.",
-      );
+  // What holds the agent in. The launcher is trusted and says so in a file next to the run — the service always writes
+  // one, and a workflow does not — so the choice is configuration rather than an environment variable that can be set by
+  // accident. A repository can ask for a stricter boundary than it is given, never a looser one.
+  const deployment = (() => {
+    try {
+      return JSON.parse(readFileSync(join(env.RUNNER_TEMP || "", "deployment.json"), "utf8"));
+    } catch {
+      return null;
     }
+  })();
+  const declared = ["none", "bwrap", "container"].includes(deployment?.sandbox) ? deployment.sandbox : null;
+  const boundary = declared || config.sandbox;
+  if (config.sandbox === "container" && declared !== "container") {
+    throw new Error(
+      `sandbox is "container", so the runner must provide it: the runtime around this process is the boundary (gVisor), ` +
+        `and only the thing that started it can promise that.`,
+    );
   }
   if (boundary === "bwrap" && sandbox && !options.dry && !bwrapAvailable()) {
     throw new Error(

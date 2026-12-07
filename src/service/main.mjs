@@ -5,7 +5,6 @@
 
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
 import { loadSettings, configFingerprint } from "./settings.mjs";
 import { github } from "./github.mjs";
 import { ledger as openLedger } from "./ledger.mjs";
@@ -39,18 +38,6 @@ export async function main({ log = console.error, once = false } = {}) {
   // One review at a time, whichever way it was asked for: a poll, or the admin API. Two reviews on one model box do not
   // halve the wall time, they corrupt both, and they write the same ledger row.
   let busy = false;
-
-  // A docker run --rm container outlives the CLI that started it, so a killed poller leaves a review running with a
-  // token in its environment, writing into a folder the next start deletes. Nothing is legitimately running this early.
-  try {
-    const strays = execFileSync("docker", ["ps", "-q", "--filter", "label=ai-review-worker"], { encoding: "utf8" })
-      .split("\n")
-      .filter(Boolean);
-    if (strays.length) {
-      execFileSync("docker", ["rm", "-f", ...strays], { stdio: "ignore" });
-      log(`[start] stopped ${strays.length} review container${strays.length === 1 ? "" : "s"} left by an earlier process`);
-    }
-  } catch {}
 
   // ETag per repository, so a poll that finds nothing new costs no rate limit.
   const etags = new Map();

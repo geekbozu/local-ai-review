@@ -89,7 +89,9 @@ export async function main({ log = console.error, once = false } = {}) {
   };
 
   // A forced review looks the PR up by number, because the caller should not have to know the commit. It bypasses what
-  // has already been reviewed, and nothing else: draft, fork, author and age are still the deployment's policy.
+  // has already been reviewed and how old the pull request is — those are the two reasons a review would otherwise not
+  // happen, and "force" that refuses them is not force. Draft, fork and author are still policy: asking for a review of
+  // somebody else's fork does not make it yours.
   const force = async ({ repo, pr }) => {
     const listed = await gh.openPulls(repo, null);
     if (listed.notModified) return { ok: false, outcome: "unknown", reason: "GitHub returned no list" };
@@ -102,7 +104,7 @@ export async function main({ log = console.error, once = false } = {}) {
       pulls: [pull],
       ledger: nothingDone,
       trust: settings.trust,
-      maxAgeMinutes: settings.maxAgeMinutes,
+      maxAgeMinutes: Infinity,
       dryRun: false,
     });
     if (!queue.length) return { ok: false, outcome: "skipped", reason: skipped[0]?.reason || "not eligible" };

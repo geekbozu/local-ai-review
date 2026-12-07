@@ -54,7 +54,9 @@ export async function run(options = {}) {
   // reviewed, with defaults. The action keeps the opt-in, because any repository can add a workflow.
   // The service names the base commit, so the repository's settings are the ones on the base branch: a pull request that
   // changes the rules, the instructions or the budget must not be reviewed under its own version.
-  const fromRef = env.AI_REVIEW_CONFIG_REF ? loadConfigFromRef(env.AI_REVIEW_CONFIG_REF, workspace) : null;
+  // process.cwd(), not the workspace constant: this runs before that is read, and the checkout is the cwd in both the
+  // action and the service.
+  const fromRef = env.AI_REVIEW_CONFIG_REF ? loadConfigFromRef(env.AI_REVIEW_CONFIG_REF, process.cwd()) : null;
   const config = fromRef || loadConfig() || (env.AI_REVIEW_ALLOW_DEFAULTS ? defaultConfig() : null);
   if (!config) {
     console.log(`No .ai-review.json at the repo root: this repository has not opted in. Nothing to do.`);

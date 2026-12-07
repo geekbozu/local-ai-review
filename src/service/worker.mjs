@@ -9,7 +9,7 @@
 // that was never reviewed. The outcome file is what the poller reads instead, and the token only exists in the second
 // container.
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveModel } from "./backends.mjs";
@@ -106,6 +106,21 @@ export function postArgv({ settings, staged, item, token, source = process.env.A
   ];
 }
 
+// Docker runs must not block the event loop: a review takes minutes, and the admin API serves the page from the same
+// process. With execFileSync the whole service was unresponsive for the entire review — measured: /health hung.
+// Same signature as execFileSync(file, argv, options), so the one seam the worker already had still means what it says.
+const runDocker = (file, argv, options) =>
+  new Promise((resolve, reject) => {
+    execFile(file, argv, options, (err, stdout, stderr) => {
+      if (err) {
+        err.stdout = stdout;
+        err.stderr = stderr;
+        return reject(err);
+      }
+      resolve(stdout);
+    });
+  });
+
 // What review.mjs's outcome permits. A skip is not a review and must not reach the poster: a container whose model was
 // down exits 0 with a notice, and `review.mjs && post.mjs` used to run the poster on exactly that, writing a clean
 // anchor row and marking the commit reviewed.
@@ -119,7 +134,7 @@ export function reviewResult({ settings, outcome }) {
   return { post: true };
 }
 
-export function worker({ settings, tokenFor, log = console.error, runContainer = execFileSync }) {
+export function worker({ settings, tokenFor, log = console.error, runContainer = runDocker }) {
   const { workdir } = settings;
   // A review that never ends blocks the only worker there is. The bound is the poller's, not the repository's: a PR that
   // sets maxTurns to a million must not be able to hold the queue.
@@ -212,7 +227,7 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
         mkdirSync(join(staged.io, "frozen"), { recursive: true });
         let out;
         try {
-          out = run(reviewArgv({ settings, staged, item, resolved }));
+          out = await run(reviewArgv({ settings, staged, item, resolved }));
         } catch (err) {
           const text = String(err.stdout || "") + String(err.stderr || "");
           keep(text);
@@ -236,7 +251,7 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
         refreeze(staged);
         const token = await tokenFor(item.repo);
         try {
-          run(postArgv({ settings, staged, item, token }));
+          await run(postArgv({ settings, staged, item, token }));
         } catch (err) {
           const text = String(err.stdout || "") + String(err.stderr || "");
           keep(`[review ok, post failed]\n${text}`);

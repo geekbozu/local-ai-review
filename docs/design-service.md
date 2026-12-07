@@ -143,9 +143,18 @@ reach it, so the poller is the only thing that gets it, and it runs no model cod
 
 | | |
 |---|---|
-| `GET /health` | liveness, and how many rows are done / running / retrying |
+| `GET /` | the page: status, repositories, defaults, backends, review-now, the ledger |
+| `GET /health` | liveness, and how many rows are done / running / retrying / blocked / dry |
 | `GET /state` | the ledger |
-| `POST /review` `{"repo":"owner/name","pr":12}` | force one review now, through the same path a poll uses |
+| `GET /config` | the effective settings, with each backend's key replaced by `hasKey` |
+| `PUT /repos` `{"repos":[…]}‌` | replace the watched list |
+| `PATCH /config` | the defaults: model, defaultBackend, backends, trust, dryRun, pollSeconds, maxAgeMinutes, timeBudgetMinutes, reviewTimeoutMinutes, owners |
+| `POST /review` `{"repo":"owner/name","pr":12}` | force one review now, through the same path a poll uses; 409 if one is already running |
+
+A write is validated before it is renamed into place, so an edit that would not load changes nothing and the service
+keeps the last good configuration. The poller re-reads the file every tick, so a change takes effect on the next poll
+without a restart. What the page may change is a list: `image` and the App id are the deployment's, and a PATCH naming
+them is refused rather than ignored.
 
 Set `admin.port` in `service.json`. There is no token: whoever can reach the port can already read the App
 key from `/data`, so authentication belongs to whatever sits in front of this. Do not publish the port.

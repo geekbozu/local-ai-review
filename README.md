@@ -163,7 +163,8 @@ Then, on the App's page:
   records `dry`, so the same commit is still reviewed for real later. Useful when a bot review on every push is noise.
 - `timeBudgetMinutes`: a wall-clock bound on one review. The turn cap alone allows ninety minutes, and a slow model
   spends 60-90 s a turn on this repository, so the turn cap is not a time bound. `0` uses the action’s default.
-- `admin`: `GET /health`, `GET /state`, and `POST /review {"repo":"owner/name","pr":12}` to force one review through
+- `admin`: the management page at `/` and its API — `GET /health`, `GET /state`, `GET /config`, `PUT /repos`,
+  `PATCH /config`, and `POST /review {"repo":"owner/name","pr":12}` to force one review through
   the same path a poll uses. A token is required whenever a port is set — a container has no useful loopback.
 
 Test a tick without waiting for a pull request:

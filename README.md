@@ -133,7 +133,7 @@ Then, on the App's page:
   "trust": { "sameRepo": true, "authors": [] },
   "backends": {
     "swap":  { "type": "llama-swap", "baseUrl": "https://swap.internal.example/v1", "key": "..." },
-    "tiiny": { "type": "tiiny", "baseUrl": "http://192.168.1.50:8080/v1" }
+    "tiiny": { "type": "tiiny", "baseUrl": "http://tiiny.example.internal:8080/v1" }
   },
   "defaultBackend": "swap",
   "model": "swap/smalltide-qwen4",

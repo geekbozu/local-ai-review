@@ -80,13 +80,26 @@ export function github({ appId, keyFile, owners = [], log = console.error }) {
     // Open pull requests, with the ETag kept so a quiet poll costs no rate limit.
     async openPulls(repo, etag = null) {
       const token = await tokenFor(repo);
-      const res = await call(`/repos/${repo}/pulls?state=open&per_page=100`, {
-        token,
-        headers: etag ? { "if-none-match": etag } : {},
-      });
-      if (res.status === 304) return { notModified: true };
-      if (!res.ok) throw new Error(`GitHub answered ${res.status} listing ${repo}'s pull requests: ${res.body.slice(0, 160)}`);
-      return { notModified: false, etag: res.headers.get("etag"), pulls: JSON.parse(res.body) };
+      const pulls = [];
+      let tag = etag;
+      for (let page = 1; page <= 10; page += 1) {
+        const res = await call(`/repos/${repo}/pulls?state=open&per_page=100&page=${page}`, {
+          token,
+          headers: tag ? { "if-none-match": tag } : {},
+        });
+        // The tag only describes the first page; a second page means the listing is not complete and must not be cached.
+        if (res.status === 304 && page === 1) return { notModified: true };
+        if (!res.ok) throw new Error(`GitHub answered ${res.status} listing ${repo}'s pull requests: ${res.body.slice(0, 160)}`);
+        const batch = JSON.parse(res.body);
+        pulls.push(...batch);
+        if (page === 1) tag = res.headers.get("etag");
+        else tag = null;
+        if (batch.length < 100) break;
+        // A repository with more than a thousand open pull requests is not this service's problem, but the log should say
+        // the list was cut rather than let the poller believe it saw everything.
+        if (page === 10) log(`[poll] ${repo}: more than 1000 open pull requests; the rest are not polled`);
+      }
+      return { notModified: false, etag: tag, pulls };
     },
     // The comment thread and the review are posted by src/post.mjs inside the review container, so the worker only needs
     // a token to hand it.

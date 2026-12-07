@@ -258,6 +258,11 @@ export async function run(options = {}) {
     // No MCP: the review reaches nothing outside this machine and its model. A consumer's MCP servers would make the
     // review a path to external systems, which is not what a code review is for.
     "--no-mcp",
+    // --no-extensions is what stops the checkout supplying executable extensions, and it also disables the built-in
+    // extensions - codemode among them. So `--tools codemode` selected a tool that was not there, silently, and a review
+    // with only codemode declared had no way to read a file at all: measured, that arm made six report_finding calls and
+    // never opened the repository. Loading the built-in by name gives the tool without re-opening the checkout's path.
+    "-e", "builtin:codemode",
     "-e", join(extDir, "report-finding.js"),
     "-e", join(extDir, "turn-cap.js"),
     "-e", join(extDir, "no-progress.js"),

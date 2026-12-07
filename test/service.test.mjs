@@ -426,7 +426,7 @@ test("the admin API serves the page, the configuration, and refuses an edit it c
   const url = `http://127.0.0.1:${server.address().port}`;
   try {
     const page = await fetch(`${url}/`);
-    assert.match(await page.text(), /AI review service/);
+    assert.match(await page.text(), /<title>AI review<\/title>/);
 
     const health = await (await fetch(`${url}/health`)).json();
     assert.equal(health.ok, true);

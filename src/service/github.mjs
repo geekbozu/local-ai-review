@@ -80,9 +80,12 @@ export function github({ appId, keyFile, owners = [], log = console.error }) {
   return {
     tokenFor,
     // The bot's own login, from the App: a comment that mentions it is a request. Cached, because it does not change.
-    async botLogin() {
+    async botLogin(repo) {
       if (me) return me;
-      const res = await call("/app");
+      // /app answers for an installation, and an installation token is what proves which installation this is. Without one
+      // it is a 401 — which is how the first real mention test failed.
+      const token = await tokenFor(repo);
+      const res = await call("/app", { token });
       if (!res.ok) throw new Error(`GitHub answered ${res.status} asking who this App is: ${res.body.slice(0, 120)}`);
       const slug = JSON.parse(res.body).slug;
       me = slug;

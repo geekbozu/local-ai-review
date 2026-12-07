@@ -193,10 +193,14 @@ export function worker({ settings, tokenFor, log = console.error, spawn = runChi
         } catch {}
       };
 
+      // Declared out here because the finally needs it: a const declared inside the try is not in scope there, and the
+      // ReferenceError that produced turned every review into a failure after the model had already done the work.
+      let resolvedModel = null;
       try {
         // Resolved before the review runs: a model that names a backend the deployment does not have is a service-side
         // mistake, and the pull request must not see a review that never happened.
         const resolved = resolveModel({ settings, model: configAtBase(staged)?.model ?? settings.model });
+        resolvedModel = resolved.ok ? resolved.model : null;
         if (!resolved.ok) return { ok: false, blocked: resolved.reason, root: staged.root, sha: staged.head };
 
         mkdirSync(join(staged.io, "frozen"), { recursive: true });
@@ -242,7 +246,7 @@ export function worker({ settings, tokenFor, log = console.error, spawn = runChi
       } finally {
         // The trace outlives the folder: the turns, the tool calls and what came back are what answers a question about
         // this review later. /data/sessions holds it; the clone itself is not worth keeping.
-        saveSession({ workdir, settings, item, staged, outcome: sessionOutcome, model: resolved?.model });
+        saveSession({ workdir, settings, item, staged, outcome: sessionOutcome, model: resolvedModel });
         rmSync(staged.root, { recursive: true, force: true });
       }
     },

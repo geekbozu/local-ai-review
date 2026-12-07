@@ -114,7 +114,11 @@
   .turn-body { margin-top: .45rem; display: flex; flex-direction: column; gap: .55rem; }
   .turn.collapsed .turn-body { display: none; }
   .blk-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .92rem; }
-  .blk-think { color: var(--muted); font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .88rem; }
+  .blk-think { color: var(--muted); font-size: .82rem; }
+  .blk-think summary { cursor: pointer; font-style: italic; list-style: none; }
+  .blk-think summary::before { content: "▸ "; }
+  .blk-think[open] summary::before { content: "▾ "; }
+  .blk-think > div { font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 2px solid var(--line); padding-left: .6rem; margin-top: .3rem; }
   .blk-tool { display: block; font-size: .84rem; }
   .blk-tool .name { font-weight: 600; color: var(--accent); }
   .blk-tool .args { font: .78rem ui-monospace, monospace; color: var(--muted); overflow-wrap: anywhere; }
@@ -617,7 +621,10 @@ function renderTrace(session) {
     const isCollapsed = collapsed.has(t.n);
     const isLast = session.live && t === turns[turns.length - 1];
     const blocks = (t.blocks || []).map((b) => {
-      if (b.kind === "thinking") return `<div class="blk-think">${esc(b.text)}</div>`;
+      // Reasoning folded by default, output always visible: a reader wants to see what the agent did, and only sometimes why.
+      if (b.kind === "thinking") {
+        return `<details class="blk-think"><summary>thinking · ${esc(String(b.text || "").length)} chars</summary><div>${esc(b.text)}</div></details>`;
+      }
       if (b.kind === "tool") return `<div class="blk-tool"><span class="name">${esc(b.text)}</span> <span class="args">${esc(b.args || "")}</span></div>`;
       if (b.kind === "result") return `<div class="blk-result${b.error ? " error" : ""}">${esc(b.text)}</div>`;
       return `<div class="blk-text">${esc(b.text)}</div>`;

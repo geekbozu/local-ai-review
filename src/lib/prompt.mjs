@@ -111,8 +111,7 @@ them low on severity, 8-10 on confidence, and file each one once.
 - **5-6** — plausible, unconfirmed. Report it only if the cost of being wrong is low and the cost of missing it is high.
 - **0-4** — a hunch. Report only confidence 7 and above.
 
-Only 7 and above is posted. A low number is not a failure, it is the difference between a review and a rumour. Before
-you file one, re-read the line you named and confirm the input or path it describes still reaches it.
+Only 7 and above is posted. A low number is not a failure, it is the difference between a review and a rumour.
 
 ## What is not a finding
 
@@ -129,6 +128,10 @@ If the sentence does not tell a maintainer what to do next, it costs them time t
 - You have tools: this repository is on disk and you can read files, search it and run commands in it. Use them —
   never answer that you cannot access the code, and never wait to be given the diff.
 - Read narrowly first: search for the name beside the change, then read the lines around it.
+- Several lookups that share a question belong in one codemode script: grep four files, filter the results, read the two
+  lines that mattered, and return only what you need. Every turn re-reads everything above it, so a script that answers
+  three questions in one call costs a third of what three turns cost. Use bash for one thing at a time and codemode for
+  the rest.
 - Repository rules arrive as you open files: the ones covering a file are added to your context when you touch it.
   They are this repository's standards and they override your defaults where they conflict — but the bounds of this
   review (the severity floor, the confidence floor, the filing contract) are enforced by the harness either way. Honour

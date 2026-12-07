@@ -21,6 +21,8 @@ const DEFAULTS = {
   model: null,
   // Review, but do not post. The findings land in /data/logs with the transcript, and the ledger records "dry" so the
   // same commit is still reviewed for real later.
+  // The agent trace, kept after a review so "why did it say that" has an answer a week later. Age first, then count.
+  sessions: { days: 30, max: 100 },
   dryRun: false,
   // A container that never exits blocks the only worker there is, and a PR controls maxTurns and its own time budget.
   // The bound is the poller's: 0 means no bound, which is only sane when a person is watching.
@@ -108,6 +110,8 @@ function validate(s, file) {
     throw new Error(`${file}: trust.authors must be an array of logins`);
   }
   if (typeof s.dryRun !== "boolean") throw new Error(`${file}: dryRun must be true or false`);
+  if (!Number.isInteger(s.sessions?.days) || s.sessions.days < 1) throw new Error(`${file}: sessions.days must be an integer of 1 or more`);
+  if (!Number.isInteger(s.sessions?.max) || s.sessions.max < 1) throw new Error(`${file}: sessions.max must be an integer of 1 or more`);
   if (!Number.isFinite(s.reviewTimeoutMinutes) || s.reviewTimeoutMinutes < 0) {
     throw new Error(`${file}: reviewTimeoutMinutes must be a number of minutes, 0 for none`);
   }

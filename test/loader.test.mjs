@@ -193,7 +193,9 @@ test("the launch carries the headers the caller set, including content-type", as
     return realFetch(url, init);
   };
   try {
-    await build(fake.url).ensure("org/model");
+    // The behaviour is "not locked", and locked is an exception, so this is the assertion — said out loud rather than
+    // left as a test that passes because nothing happened.
+    await assert.doesNotReject(() => build(fake.url).ensure("org/model"), /503|502/);
   } finally {
     globalThis.fetch = realFetch;
     await fake.close();
@@ -251,7 +253,9 @@ test("a healthy device whose /health body mentions 502 is not treated as locked"
     return realFetch(url, init);
   };
   try {
-    await build(fake.url).ensure("org/model");
+    // The behaviour is "not locked", and locked is an exception, so this is the assertion — said out loud rather than
+    // left as a test that passes because nothing happened.
+    await assert.doesNotReject(() => build(fake.url).ensure("org/model"), /503|502/);
   } finally {
     globalThis.fetch = realFetch;
     await fake.close();

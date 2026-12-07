@@ -19,6 +19,7 @@ import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "no
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { resolveModel } from "./backends.mjs";
+import { saveSession } from "./sessions.mjs";
 import { loadConfigFromRef } from "../lib/config.mjs";
 
 const REVIEW = fileURLToPath(new URL("../review.mjs", import.meta.url));
@@ -132,6 +133,8 @@ export function worker({ settings, tokenFor, log = console.error, spawn = runChi
     // The deployment's own settings for this review, as a file rather than environment: the sandbox is a configuration
     // choice, and a config file cannot be set by accident the way a stray variable can.
     writeFileSync(join(root, "io", "deployment.json"), JSON.stringify({ sandbox: settings.sandbox }));
+    // Who this run is, for the session viewer: it lists a review in flight from here rather than parsing a folder name.
+    writeFileSync(join(root, "io", "run.json"), JSON.stringify({ repo, pr, base }));
 
     // One clone per review, into the folder that is deleted with it. The token travels in a header and the remote is
     // stored without one, so the checkout the agent is given holds no credential and can still run git: a blobless clone
@@ -179,6 +182,7 @@ export function worker({ settings, tokenFor, log = console.error, spawn = runChi
   return {
     async review(item) {
       const staged = await stage({ repo: item.repo, pr: item.pr, base: item.base || "main" });
+      let sessionOutcome = "failed";
       const keep = (text) => {
         try {
           mkdirSync(join(workdir, "logs"), { recursive: true });
@@ -213,10 +217,16 @@ export function worker({ settings, tokenFor, log = console.error, spawn = runChi
           return { ok: false, root: staged.root, sha: staged.head, failure: "the review wrote no outcome, so nothing is posted" };
         }
         const verdict = reviewResult({ settings, outcome });
-        if (verdict.skip) return { ok: false, root: staged.root, sha: staged.head, skip: verdict.skip };
+        if (verdict.skip) {
+          sessionOutcome = "skipped";
+          return { ok: false, root: staged.root, sha: staged.head, skip: verdict.skip };
+        }
         if (verdict.failure) return { ok: false, root: staged.root, sha: staged.head, failure: verdict.failure };
         // A dry run stops here: the findings and the log are kept, nothing is posted, the ledger records "dry".
-        if (verdict.dry) return { ok: true, dry: true, root: staged.root, sha: staged.head };
+        if (verdict.dry) {
+          sessionOutcome = "dry";
+          return { ok: true, dry: true, root: staged.root, sha: staged.head };
+        }
 
         refreeze(staged);
         const token = await tokenFor(item.repo);
@@ -227,9 +237,12 @@ export function worker({ settings, tokenFor, log = console.error, spawn = runChi
           keep(`[review ok, post failed]\n${text}`);
           return { ok: false, root: staged.root, sha: staged.head, failure: `the post failed: ${String(err.message || err).slice(0, 300)}` };
         }
+        sessionOutcome = "reviewed";
         return { ok: true, root: staged.root, sha: staged.head };
       } finally {
-        // The clone, the events and the findings: everything except the log, which was copied to /data/logs.
+        // The trace outlives the folder: the turns, the tool calls and what came back are what answers a question about
+        // this review later. /data/sessions holds it; the clone itself is not worth keeping.
+        saveSession({ workdir, settings, item, staged, outcome: sessionOutcome, model: resolved?.model });
         rmSync(staged.root, { recursive: true, force: true });
       }
     },

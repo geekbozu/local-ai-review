@@ -97,6 +97,11 @@
   .save-bar { position: sticky; bottom: 0; display: none; gap: .6rem; align-items: center; padding: .6rem 1rem; background: var(--card); border-top: 1px solid var(--line); }
   .save-bar.show { display: flex; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  #viewer { position: fixed; inset: 0; background: rgb(0 0 0 / .45); display: flex; align-items: center; justify-content: center; padding: 2rem 1rem; z-index: 20; }
+  #viewer[hidden] { display: none; }
+  .viewer-panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); display: flex; flex-direction: column; max-width: 60rem; width: 100%; max-height: 100%; }
+  .viewer-panel .head { padding: .7rem 1rem; border-bottom: 1px solid var(--line); }
+  #viewer-body { margin: 0; padding: 1rem; overflow: auto; font: .82rem/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
 
 <main>
@@ -221,6 +226,19 @@
     </div>
   </section>
 
+  <section class="card" aria-labelledby="sessions-h">
+    <div class="head">
+      <h2 id="sessions-h">Sessions</h2>
+      <span class="small muted">the agent's own trace, kept 30 days</span>
+    </div>
+    <div class="body flush">
+      <table>
+        <thead><tr><th>pull request</th><th>commit</th><th>outcome</th><th>turns</th><th>when</th><th style="width:1%"></th></tr></thead>
+        <tbody id="sessions"></tbody>
+      </table>
+    </div>
+  </section>
+
   <section class="card" aria-labelledby="activity-h">
     <div class="head">
       <h2 id="activity-h">Activity</h2>
@@ -241,6 +259,16 @@
   <p class="small muted">No authentication: whoever can reach this port can change these settings and read the App key
   from the volume. Keep it on a private network or behind a proxy.</p>
 </main>
+
+<div id="viewer" hidden>
+  <div class="viewer-panel" role="dialog" aria-modal="true" aria-labelledby="viewer-h">
+    <div class="head">
+      <h2 id="viewer-h">trace</h2>
+      <div class="row"><span class="small muted" id="viewer-note"></span><button class="ghost" data-action="close-viewer">close</button></div>
+    </div>
+    <pre id="viewer-body"></pre>
+  </div>
+</div>
 
 <div id="toast" role="status" aria-live="polite"></div>
 
@@ -386,15 +414,32 @@ function render() {
     .filter((r) => state.filter === "all" ? true : state.filter === "running" ? r.state === "running" : ["retry", "blocked", "failed"].includes(r.state))
     .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")))
     .slice(0, 100);
+  $("#sessions").innerHTML = sessionRows(state.sessions || []);
+
   $("#activity").innerHTML = filtered.length
     ? filtered.map(activityRow).join("")
     : `<tr><td colspan="5" class="empty">${state.filter === "problems" ? "Nothing needs a look." : "Nothing here yet."}</td></tr>`;
 }
 
+function sessionRows(sessions) {
+  if (!sessions.length) return `<tr><td colspan="6" class="empty">No reviews yet. A completed review keeps its trace here.</td></tr>`;
+  return sessions.slice(0, 30).map((x) => {
+    const when = x.live ? `<span class="badge running">live</span>` : esc(ago(x.at));
+    return `<tr>
+      <td><span class="mono">${esc(x.repo || "?")}</span> <a class="mono" href="https://github.com/${esc(x.repo || "")}/pull/${esc(x.pr)}" target="_blank" rel="noreferrer">#${esc(x.pr)}</a></td>
+      <td class="mono">${esc(String(x.sha || "").slice(0, 7))}</td>
+      <td>${esc(x.outcome || (x.live ? "running" : ""))}</td>
+      <td class="muted">${esc(x.turns ?? "")}</td>
+      <td class="muted small">${when}</td>
+      <td style="text-align:right"><button class="tiny" data-action="view-session" data-id="${esc(x.id)}">open</button></td>
+    </tr>`;
+  }).join("");
+}
+
 async function load({ quiet = false } = {}) {
   try {
-    const [health, ledger, config] = await Promise.all([api("/health"), api("/state"), api("/config")]);
-    Object.assign(state, { health, ledger, config, loadedAt: new Date() });
+    const [health, ledger, config, sessions] = await Promise.all([api("/health"), api("/state"), api("/config"), api("/sessions")]);
+    Object.assign(state, { health, ledger, config, sessions, loadedAt: new Date() });
     if (!quiet) state.dirty = false;
     render();
     $("#saveBar").classList.toggle("show", state.dirty);
@@ -424,6 +469,8 @@ document.addEventListener("click", async (event) => {
   const { action } = target.dataset;
   try {
     if (action === "reload") return await load();
+    if (action === "close-viewer") return closeViewer();
+    if (action === "view-session") return await openViewer(target.dataset.id);
     if (action === "unwatch") {
       if (!confirm(`Stop watching ${target.dataset.repo}? Its ledger rows are kept.`)) return;
       state.config = await api("/repos", { method: "PUT", body: JSON.stringify({ repos: state.config.repos.filter((r) => r !== target.dataset.repo) }) });
@@ -503,6 +550,46 @@ document.addEventListener("submit", async (event) => {
   } catch (err) {
     toast(err.message, true);
   }
+});
+
+// The viewer is the agent's trace: turns, tool calls, what came back. Live sessions re-read every few seconds, because a
+// review takes minutes and the interesting part is the step it is on.
+let viewerTimer = null;
+
+async function openViewer(id) {
+  const viewer = $("#viewer");
+  viewer.hidden = false;
+  $("#viewer-h").textContent = "trace";
+  $("#viewer-body").textContent = "loading…";
+  const draw = async () => {
+    try {
+      const session = await api(`/sessions/${encodeURIComponent(id)}`);
+      $("#viewer-h").textContent = `${session.repo || ""} #${session.pr ?? ""} ${String(session.sha || "").slice(0, 7)}`;
+      $("#viewer-note").textContent = session.live ? "live — refreshing" : `${session.turns ?? "?"} turns · ${session.outcome || ""}`;
+      const atBottom = $("#viewer-body").scrollTop + $("#viewer-body").clientHeight >= $("#viewer-body").scrollHeight - 40;
+      $("#viewer-body").textContent = session.markdown || "(empty trace)";
+      if (atBottom) $("#viewer-body").scrollTop = $("#viewer-body").scrollHeight;
+      if (!session.live) {
+        clearInterval(viewerTimer);
+        viewerTimer = null;
+      }
+    } catch (err) {
+      $("#viewer-body").textContent = err.message;
+    }
+  };
+  clearInterval(viewerTimer);
+  await draw();
+  if (!viewerTimer) viewerTimer = setInterval(draw, 4000);
+}
+
+function closeViewer() {
+  clearInterval(viewerTimer);
+  viewerTimer = null;
+  $("#viewer").hidden = true;
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("#viewer").hidden) closeViewer();
 });
 
 load();

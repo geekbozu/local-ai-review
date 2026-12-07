@@ -9,8 +9,10 @@
 // is never published.
 
 import { createServer } from "node:http";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { mergeBackends, redact, updateService } from "./config.mjs";
+import { listSessions, readSession } from "./sessions.mjs";
 
 const reply = (res, status, body) => {
   res.writeHead(status, { "content-type": "application/json" });
@@ -37,6 +39,15 @@ const body = (req) =>
     });
     req.on("error", reject);
   });
+
+// A run folder carries its own identity: repo, pull request and commit, written before the review starts.
+const readMetaFile = (ioDir) => {
+  try {
+    return JSON.parse(readFileSync(`${ioDir}/run.json`, "utf8"));
+  } catch {
+    return {};
+  }
+};
 
 // Everything the page may change, and nothing else. `app` and `image` are the deployment's, not the operator's: an
 // App id is created in GitHub's UI and an image is pinned by whoever built it.
@@ -83,6 +94,34 @@ export function admin({ getSettings, dir, reload, ledger, force, log = console.e
     if (req.method === "GET" && url === "/state") return reply(res, 200, ledger.all());
 
     if (req.method === "GET" && url === "/config") return reply(res, 200, redact(getSettings()));
+
+    if (req.method === "GET" && url === "/sessions") {
+      // A review in flight is listed too, so the page can show a trace while it is being written.
+      const runs = {};
+      const runsDir = join(getSettings().workdir, "runs");
+      // Only "there is no runs folder yet" is expected. Anything else is a bug, and swallowing it here is how a
+      // ReferenceError in this handler looked like "no sessions".
+      let entries = [];
+      try {
+        entries = readdirSync(runsDir);
+      } catch (err) {
+        if (err.code !== "ENOENT") throw err;
+      }
+      for (const entry of entries) {
+        const meta = readMetaFile(join(runsDir, entry, "io"));
+        if (!meta.repo) continue;
+        runs[entry] = { ...meta, at: statSync(join(runsDir, entry)).mtime.toISOString() };
+      }
+      return reply(res, 200, listSessions({ workdir: getSettings().workdir, runs }));
+    }
+
+    if (req.method === "GET" && url.startsWith("/sessions/")) {
+      try {
+        return reply(res, 200, readSession({ workdir: getSettings().workdir, id: decodeURIComponent(url.slice("/sessions/".length)) }));
+      } catch (err) {
+        return reply(res, 404, { error: err.message });
+      }
+    }
 
     if (req.method === "PUT" && url === "/repos") {
       return body(req)

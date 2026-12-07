@@ -91,9 +91,11 @@ export function reviewContainerArgv({ settings, staged, item, resolved }) {
     ...(settings.runtime === "runsc"
       ? ["--runtime", "runsc"]
       : ["--cap-add", "SYS_ADMIN", "--cap-add", "SYS_PTRACE", "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"]),
-    // Its own network, not the poller's. On the default bridge a sibling reaches the poller by IP, and the admin port is
-    // bound on every interface there: "not published" was the wrong reasoning, and measured - a container on the default
-    // bridge read /health off the poller's container IP.
+    // Its own network, not the poller's: on the default bridge a sibling reaches the poller by IP and the admin port is
+    // bound on every interface there. Measured, and the measurement is the caveat: a container on a *separate* bridge also
+    // reached the poller on this host, because Docker Desktop does not enforce isolation between bridge networks. Where the
+    // platform does enforce it - a Linux daemon, which is the deployment target - this is the boundary. deployment check 5
+    // exists to prove it there rather than assume it here.
     "--network", settings.network,
     // Caps a review can hit but not exceed: a fork bomb or an allocation storm in a pull request's code is contained to
     // itself rather than to the host's scheduler and memory.

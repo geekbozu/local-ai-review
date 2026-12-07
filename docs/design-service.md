@@ -117,7 +117,11 @@ with anybody's repository, these are the things that have never been exercised:
 3. **A killed review leaves nothing that confuses the next one.** Kill the service mid-review, start it again, and the
    leftover folder is either reused by the next review of that pull request or harmless. Nothing sweeps at startup: a run
    cleans up after itself, and a killed run's folder is its own debris.
-4. **A clean review leaves one comment that updates**, not a comment per push. `dryRun: true` first, so nothing lands on
+4. **The review cannot reach the admin port.** Start a review, then from inside a container on the review network
+   (`docker run --rm --network ai-review-net <review image> …`) try the poller's container IP on `:8080`. It must fail. On
+   Docker Desktop it will not — measured, no isolation between bridge networks there — which is why this check belongs on
+   the host that will run it, not on a laptop.
+5. **A clean review leaves one comment that updates**, not a comment per push. `dryRun: true` first, so nothing lands on
    somebody's pull request while checking.
 
 ## Running it

@@ -455,30 +455,3 @@ test("the admin API serves the page, the configuration, and refuses an edit it c
   }
 });
 
-// A mirror keeps every object any PR ever brought in unless it is told not to. The ref is deleted with the review, the
-// reflog expires, and the objects go: what is left is the history of the branches, which is what a mirror is for.
-test("the pull request's objects leave the mirror with the review", async () => {
-  const { pruneMirror } = await import("../src/service/worker.mjs");
-  const { execFileSync } = await import("node:child_process");
-  const run = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-
-  const dir = mkdtempSync(join(tmpdir(), "svc-mirror-"));
-  const work = join(dir, "work");
-  const mirror = join(dir, "mirror.git");
-  mkdirSync(work, { recursive: true });
-  run(["init", "-q"], work);
-  run(["-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "base"], work);
-  run(["-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "the pull request"], work);
-  const prSha = run(["rev-parse", "HEAD"], work).trim();
-  // The branch must not point at the PR commit, or the commit is reachable through it and nothing is unreachable: a pull
-  // request commit lives on refs/pull/N/head and nowhere else.
-  const branch = run(["symbolic-ref", "--short", "HEAD"], work).trim();
-  run(["reset", "-q", "--hard", "HEAD~1"], work);
-  run(["clone", "-q", "--bare", work, mirror], dir);
-  assert.ok(branch, "the fixture has a branch");
-  run(["update-ref", "refs/pull/7/head", prSha], mirror);
-
-  assert.ok(run(["cat-file", "-e", `${prSha}^{commit}`], mirror) !== null, "the PR commit is in the mirror");
-  assert.equal(pruneMirror(mirror, 7), true);
-  assert.throws(() => run(["cat-file", "-e", `${prSha}^{commit}`], mirror), "and it is gone after the review");
-});

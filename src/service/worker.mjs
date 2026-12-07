@@ -1,7 +1,8 @@
 // One review, in its own container — and the poster in a second one.
 //
-// Stage, review, post, clean — in that order, and the clean happens whatever else did. The checkout is a local clone of a
-// bare mirror, so a PR costs a fetch and a shared-object checkout rather than a full clone of the repository.
+// Stage, review, post, clean — in that order, and the clean happens whatever else did. Each review clones the repository
+// into its own folder and deletes the folder afterwards: nothing outlives a review but the log, so there is no mirror to
+// prune and no object store that grows. Measured on this repository: 1.1 s and 774 KB per clone.
 //
 // Two containers, because the review container must not hold a posting credential. A model that never answers makes
 // review.mjs exit 0 as a skip (that is how the action keeps a dead box from failing CI), and with `review.mjs && post.mjs`
@@ -108,21 +109,6 @@ export function postArgv({ settings, staged, item, token, source = process.env.A
 
 // Docker runs must not block the event loop: a review takes minutes, and the admin API serves the page from the same
 // process. With execFileSync the whole service was unresponsive for the entire review — measured: /health hung.
-// The PR ref is fetched for exactly one review and then has no reader. Left alone, every PR a repository ever receives
-// keeps its objects in the mirror forever: a ref deleted here, unreachable objects reclaimed right after, and reflogs
-// expired first because they are what keeps an object alive after its ref is gone. The clone is hardlinked, so this runs
-// after the run folder is deleted or it would be reclaiming objects the checkout still points at.
-export function pruneMirror(mirror, pr) {
-  try {
-    git(["-C", mirror, ...GIT_SAFE, "update-ref", "-d", `refs/pull/${pr}/head`]);
-    git(["-C", mirror, ...GIT_SAFE, "reflog", "expire", "--expire=now", "--all"]);
-    git(["-C", mirror, ...GIT_SAFE, "gc", "--prune=now", "--quiet"]);
-    return true;
-  } catch {
-    return false; // a mirror that is busy or already gone is not worth failing a review over
-  }
-}
-
 // Same signature as execFileSync(file, argv, options), so the one seam the worker already had still means what it says.
 const runDocker = (file, argv, options) =>
   new Promise((resolve, reject) => {
@@ -156,39 +142,26 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
   const timeout = Number(settings.reviewTimeoutMinutes || 0) * 60000 || undefined;
   const run = (argv) => runContainer("docker", argv, { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024 });
 
-  const mirrorFor = async (repo) => {
-    const dir = join(workdir, "mirrors", repo.replace("/", "__") + ".git");
-    if (!existsSync(dir)) {
-      mkdirSync(dir, { recursive: true });
-      git(["init", "-q", "--bare", dir]);
-      git(["-C", dir, ...GIT_SAFE, "remote", "add", "origin", `https://github.com/${repo}.git`]);
-    }
-    return dir;
-  };
-
   const stage = async ({ repo, pr, base = "main" }) => {
     const token = await tokenFor(repo);
-    const mirror = await mirrorFor(repo);
-    git([
-      "-C", mirror, ...GIT_SAFE, "-c", authHeader(token),
-      "fetch", "-q", "--prune", "origin",
-      `+refs/heads/${base}:refs/heads/${base}`,
-      `+refs/pull/${pr}/head:refs/pull/${pr}/head`,
-    ]);
-    // The review diffs `<baseRef>...HEAD`, so the base has to be reachable as a remote-tracking ref from inside the
-    // checkout, which is how the action finds it on a runner.
-    const head = git(["-C", mirror, "rev-parse", `refs/pull/${pr}/head`]).trim();
-    git(["-C", mirror, "update-ref", `refs/remotes/origin/${base}`, `refs/heads/${base}`]);
-
-    const root = join(workdir, "runs", `${repo.replace("/", "__")}-${pr}-${head.slice(0, 8)}`);
+    const root = join(workdir, "runs", `${repo.replace("/", "__")}-${pr}`);
     rmSync(root, { recursive: true, force: true });
     mkdirSync(join(root, "io"), { recursive: true });
-    // --local shares objects with the mirror instead of copying them, and the checkout carries its own .git, so the
-    // review container needs nothing but /work and /io.
-    git([...GIT_SAFE, "clone", "-q", "--local", "--no-checkout", mirror, join(root, "work")]);
-    git(["-C", join(root, "work"), ...GIT_SAFE, "checkout", "-q", "--detach", head]);
+    const work = join(root, "work");
 
-    return { root, work: join(root, "work"), io: join(root, "io"), base: `origin/${base}`, head, mirror };
+    // One clone per review, into the folder that is deleted with it. The token travels in a header and the remote is stored
+    // without one, so the checkout the agent is given holds no credential and can still run git: a blobless clone would
+    // fetch on demand, which needs exactly the credential that is deliberately absent inside the container.
+    // shortcut: a full clone per review; a large repository would want a persistent mirror instead, and this is the only
+    // place that would change.
+    git([...GIT_SAFE, "-c", authHeader(token), "clone", "-q", "--no-checkout", `https://github.com/${repo}.git`, work]);
+    git(["-C", work, ...GIT_SAFE, "-c", authHeader(token), "fetch", "-q", "origin", `+refs/pull/${pr}/head:refs/pull/${pr}/head`]);
+    const head = git(["-C", work, "rev-parse", `refs/pull/${pr}/head`]).trim();
+    git(["-C", work, ...GIT_SAFE, "checkout", "-q", "--detach", head]);
+
+    // The clone brings every branch as a remote-tracking ref, which is where the review finds `origin/<base>` and its
+    // merge base.
+    return { root, work, io: join(root, "io"), base: `origin/${base}`, head };
   };
 
   // The repository's own settings, read from the base commit: a pull request that changes its own review policy is
@@ -274,9 +247,8 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
         }
         return { ok: true, root: staged.root, sha: staged.head };
       } finally {
+        // The clone, the events and the findings: everything except the log, which was copied to /data/logs.
         rmSync(staged.root, { recursive: true, force: true });
-        // After the checkout is gone, so the objects being reclaimed are not ones this review still uses.
-        pruneMirror(staged.mirror, item.pr);
       }
     },
   };

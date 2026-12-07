@@ -21,7 +21,6 @@ export async function main({ log = console.error, once = false } = {}) {
   let settings = loadSettings();
   const runs = join(settings.workdir, "runs");
   mkdirSync(runs, { recursive: true });
-  mkdirSync(join(settings.workdir, "mirrors"), { recursive: true });
 
   // There is one worker, so at start nothing is in flight: anything left in runs/ is a folder a killed poller never got
   // to clean up, and the review container that was using it is gone too. Swept before the first poll rather than by age,

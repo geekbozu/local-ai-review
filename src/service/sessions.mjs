@@ -57,6 +57,9 @@ export function saveSession({ workdir, settings, item, staged, outcome, model })
       writeFileSync(join(dir, "transcript.md"), renderTranscript(lines));
     }
     if (existsSync(join(staged.io, "findings.jsonl"))) copyFileSync(join(staged.io, "findings.jsonl"), join(dir, "findings.jsonl"));
+    // The prompt the review was given. It is not in the event stream — the client adds its own system prompt at request
+    // time and never echoes it — so this file is the only copy of what the model was told.
+    if (existsSync(join(staged.io, "prompt.txt"))) copyFileSync(join(staged.io, "prompt.txt"), join(dir, "prompt.txt"));
     writeFileSync(
       join(dir, "meta.json"),
       JSON.stringify(
@@ -194,5 +197,7 @@ export function readSession({ workdir, id }) {
     : null;
   if (text === null) throw new Error(`session ${id} has no trace yet`);
   const parsed = parseTrace(text);
-  return { ...meta, live, summary: parsed.summary, turns: parsed.turns, markdown: text };
+  const promptFile = join(dir, "prompt.txt");
+  const prompt = existsSync(promptFile) ? readFileSync(promptFile, "utf8") : null;
+  return { ...meta, live, summary: parsed.summary, turns: parsed.turns, prompt, markdown: text };
 }

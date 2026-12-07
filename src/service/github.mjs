@@ -27,6 +27,8 @@ export function github({ appId, keyFile, owners = [], log = console.error }) {
   // the only one that can read it. A single cached token worked on one account and 404s across two.
   const tokens = new Map(); // installation id -> { token, expiresAt }
 
+  let me = null;
+
   const call = async (path, { method = "GET", token, body, headers = {} } = {}) => {
     const res = await fetch(path.startsWith("http") ? path : `${API}${path}`, {
       method,
@@ -77,6 +79,25 @@ export function github({ appId, keyFile, owners = [], log = console.error }) {
 
   return {
     tokenFor,
+    // The bot's own login, from the App: a comment that mentions it is a request. Cached, because it does not change.
+    async botLogin() {
+      if (me) return me;
+      const res = await call("/app");
+      if (!res.ok) throw new Error(`GitHub answered ${res.status} asking who this App is: ${res.body.slice(0, 120)}`);
+      const slug = JSON.parse(res.body).slug;
+      me = slug;
+      return me;
+    },
+
+    // The comments on a pull request, newest last. `since` is an ISO time, so a quiet pull request costs one cheap call.
+    async issueComments(repo, pr, since = null) {
+      const token = await tokenFor(repo);
+      const query = `per_page=100${since ? `&since=${encodeURIComponent(since)}` : ""}`;
+      const res = await call(`/repos/${repo}/issues/${pr}/comments?${query}`, { token });
+      if (!res.ok) throw new Error(`GitHub answered ${res.status} listing comments on ${repo}#${pr}: ${res.body.slice(0, 120)}`);
+      return JSON.parse(res.body);
+    },
+
     // Open pull requests, with the ETag kept so a quiet poll costs no rate limit.
     async openPulls(repo, etag = null) {
       const token = await tokenFor(repo);

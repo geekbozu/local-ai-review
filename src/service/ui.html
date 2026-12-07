@@ -126,6 +126,9 @@
   .blk-tool .args { font: .78rem ui-monospace, monospace; color: var(--muted); overflow-wrap: anywhere; }
   .blk-result { font: .76rem ui-monospace, monospace; color: var(--muted); background: var(--bg); border-radius: .35rem; padding: .4rem .55rem; white-space: pre-wrap; overflow-wrap: anywhere; }
   .blk-result.error { color: var(--bad); background: var(--bad-bg); }
+  .prompt { border: 1px solid var(--line); border-radius: .4rem; padding: .4rem .6rem; margin-bottom: .8rem; color: var(--muted); font-size: .8rem; }
+  .prompt summary { cursor: pointer; }
+  .prompt pre { margin: .5rem 0 0; font: .74rem/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; }
 </style>
 
 <main>
@@ -651,12 +654,16 @@ let collapsed = new Set();
 function renderTrace(session) {
   const body = $("#viewer-body");
   $("#viewer-summary").textContent = session.summary || (session.live ? "waiting for the first turn…" : "");
+  // The prompt is context, not conversation: folded away, above the turns, there when someone asks "what was it told".
+  const promptBlock = session.prompt
+    ? `<details class="prompt"><summary>the prompt · ${esc(session.prompt.length)} chars${session.model ? ` · ${esc(session.model)}` : ""}</summary><pre>${esc(session.prompt)}</pre></details>`
+    : "";
   const turns = session.turns || [];
   if (!turns.length) {
     body.innerHTML = `<p class="muted small">${session.live ? "The review has started; its first turn is still running." : "No turns were recorded."}</p>`;
     return;
   }
-  body.innerHTML = turns.map((t) => {
+  body.innerHTML = promptBlock + turns.map((t) => {
     const isCollapsed = collapsed.has(t.n);
     const isLast = session.live && t === turns[turns.length - 1];
     const blocks = (t.blocks || []).map((b) => {

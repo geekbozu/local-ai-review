@@ -118,6 +118,55 @@ export async function main({ log = console.error, once = false } = {}) {
   // A listening server keeps the process alive; --once is one tick and an exit, so no API in that mode.
   if (settings.admin.port && !once) admin({ getSettings: () => settings, dir: settings.workdir, reload, ledger, force, log });
 
+  // A comment that mentions the bot, from somebody the deployment trusts, is a request. Only comments newer than the last
+  // review of that pull request count, so one comment cannot start two reviews; `since` keeps the call cheap.
+  const requested = async ({ repo, pulls, listed }) => {
+    let login;
+    try {
+      login = await gh.botLogin();
+    } catch (err) {
+      log(`[poll] ${repo}: cannot name the bot, so mentions are ignored this tick: ${err.message}`);
+      return [];
+    }
+    const trusted = settings.trust.authors.map((a) => a.toLowerCase());
+    const asked = [];
+    for (const pull of pulls) {
+      const row = ledger.all()[`${repo}#${pull.number}`];
+      const since = row?.at || null;
+      // Nothing new has been said on a pull request nobody touched since its last review.
+      if (since && pull.updated_at && Date.parse(pull.updated_at) <= Date.parse(since)) continue;
+      let comments;
+      try {
+        comments = await gh.issueComments(repo, pull.number, since);
+      } catch (err) {
+        log(`[poll] ${repo}#${pull.number}: cannot read comments: ${err.message}`);
+        continue;
+      }
+      const mention = [...comments]
+        .reverse()
+        .find((c) => {
+          const text = String(c.body || "").toLowerCase();
+          const by = String(c.user?.login || "").toLowerCase();
+          if (!text.includes(`@${login.toLowerCase()}`)) return false;
+          // The trust list decides who may ask. An empty list means the repository's own people: never a fork.
+          if (trusted.length) return trusted.includes(by);
+          return !settings.trust.sameRepo || pull.head?.repo?.full_name?.toLowerCase() === repo.toLowerCase();
+        });
+      if (!mention) continue;
+      asked.push({
+        repo,
+        pr: pull.number,
+        sha: pull.head.sha,
+        title: pull.title || "",
+        author: pull.user?.login || "",
+        base: pull.base?.ref || "main",
+        request: { body: String(mention.body || ""), author: mention.user?.login || "", url: mention.html_url || "" },
+      });
+      log(`[poll] ${repo}#${pull.number}: ${mention.user?.login} asked for a review in a comment`);
+    }
+    return asked;
+  };
+
   const once$ = async () => {
     try {
       reload();
@@ -140,9 +189,20 @@ export async function main({ log = console.error, once = false } = {}) {
       if (listed.notModified) continue;
       etags.set(repo, listed.etag);
 
+      const asked = await requested({ repo, pulls: listed.pulls, listed });
+      for (const item of asked) {
+        try {
+          await reviewNow(item);
+        } catch (err) {
+          ledger.retry(item.repo, item.pr, item.sha, `request failed: ${String(err.message || err).slice(0, 200)}`);
+          log(`[review] ${item.repo}#${item.pr} requested review failed: ${err.message}`);
+        }
+      }
+      const requestedPrs = new Set(asked.map((i) => i.pr));
+
       const { queue, skipped } = decide({
         repo,
-        pulls: listed.pulls,
+        pulls: listed.pulls.filter((p) => !requestedPrs.has(p.number)),
         ledger,
         trust: settings.trust,
         maxAgeMinutes: settings.maxAgeMinutes,

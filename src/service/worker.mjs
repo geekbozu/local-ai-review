@@ -57,6 +57,7 @@ export function reviewCommand({ settings, staged, item, resolved }) {
     AI_REVIEW_CONFIG_REF: staged.base,
     // How the service learns what happened. review.mjs writes it last, and only it can say "skipped".
     AI_REVIEW_OUTCOME: join(staged.io, "outcome.json"),
+    ...(item.request ? { AI_REVIEW_REQUEST: join(staged.io, "request.md"), AI_REVIEW_REQUESTED_BY: String(item.request.author || "") } : {}),
     GITHUB_REPOSITORY: item.repo,
     PR_NUMBER: String(item.pr),
     GITHUB_SHA: staged.head,
@@ -212,6 +213,10 @@ export function worker({ settings, tokenFor, log = console.error, spawn = runChi
         if (resolved.ok) writeFileSync(join(staged.io, "deployment.json"), deploymentFile({ settings, resolved }));
         if (!resolved.ok) return { ok: false, blocked: resolved.reason, root: staged.root, sha: staged.head };
 
+        // The comment that asked for this review, verbatim: it is the instruction, and the review reads it as one.
+        if (item.request) {
+          writeFileSync(join(staged.io, "request.md"), String(item.request.body || "").slice(0, 8000));
+        }
         mkdirSync(join(staged.io, "frozen"), { recursive: true });
         let out;
         try {

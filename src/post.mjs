@@ -151,16 +151,6 @@ async function main() {
     body: text,
   }));
 
-  // A clean review creates no review object: the anchor says it was clean, and a review saying "0 inline comments" on
-  // every push is the noise the anchor exists to remove. Outside-the-change findings live in the review body, so they
-  // still earn one.
-  if (comments.length || outside.length) {
-    await api(`/repos/${repo}/pulls/${pr}/reviews`, {
-      method: "POST",
-      body: JSON.stringify({ event: "COMMENT", body, comments }),
-    });
-  }
-
   // One comment per pull request, keyed by commit. `GITHUB_SHA` is set by the action; the service sets it too, and a
   // local run falls back to the checkout.
   const full = process.env.GITHUB_SHA || execFileSync("git", ["-C", ws, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -196,6 +186,15 @@ async function main() {
     }
   } else {
     await api(`/repos/${repo}/issues/${pr}/comments`, { method: "POST", body: JSON.stringify({ body: anchorText }) });
+  }
+
+  // The inline comments ride on a review, and a review is one object per POST — so the summary goes up first and the
+  // comments follow. Otherwise the comment that summarises the pass sits below every line it summarises.
+  if (comments.length || outside.length) {
+    await api(`/repos/${repo}/pulls/${pr}/reviews`, {
+      method: "POST",
+      body: JSON.stringify({ event: "COMMENT", body, comments }),
+    });
   }
 
   const report = {

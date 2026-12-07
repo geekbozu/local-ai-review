@@ -163,7 +163,10 @@ async function main() {
 
   // One comment per pull request, keyed by commit. `GITHUB_SHA` is set by the action; the service sets it too, and a
   // local run falls back to the checkout.
-  const sha = process.env.GITHUB_SHA || execFileSync("git", ["-C", ws, "rev-parse", "--short=7", "HEAD"], { encoding: "utf8" }).trim();
+  const full = process.env.GITHUB_SHA || execFileSync("git", ["-C", ws, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  // Seven characters, because the table is read by people. Both sides are shortened before they are compared, or a
+  // full sha and its own short form would be two rows for one commit.
+  const sha = String(full).slice(0, 7);
   const result = fresh.length
     ? `${fresh.length} inline comment${fresh.length === 1 ? "" : "s"}${outside.length ? `, ${outside.length} outside` : ""}`
     : outside.length
@@ -182,7 +185,7 @@ async function main() {
   const earlier = anchorEntries(anchorNow?.body);
   // A commit appears once: a re-review of the same commit replaces its row, because a commit is what was reviewed and
   // two rows for it would say the same thing twice.
-  const entries = [{ sha, result }, ...earlier.filter((e) => e.sha !== sha)];
+  const entries = [{ sha, result }, ...earlier.filter((e) => String(e.sha).slice(0, 7) !== sha)];
   const anchorText = anchorBody({ entries });
   if (anchorNow) {
     if (anchorNow.body !== anchorText) {

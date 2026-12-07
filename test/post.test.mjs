@@ -545,6 +545,13 @@ test("a re-review of one commit replaces its row instead of adding a second", ()
   assert.match(after, /^\| `9c7c3a1` \| clean \|$/m, "the newer result wins");
 });
 
+test("a full sha and its short form are one row, because they are one commit", () => {
+  const before = anchorBody({ entries: [{ sha: "9c7c3a107e14cc09f2e3e3d90a98736c44f322ac", result: "1 inline comment" }] });
+  const earlier = anchorEntries(before);
+  const entries = [{ sha: "9c7c3a1", result: "clean" }, ...earlier.filter((e) => String(e.sha).slice(0, 7) !== "9c7c3a1")];
+  assert.equal(anchorEntries(anchorBody({ entries })).length, 1, "one row");
+});
+
 test("the anchor stays readable however long the pull request lives", () => {
   const entries = Array.from({ length: 13 }, (_, i) => ({ sha: `aaaaaa${i}`, result: "clean" }));
   const text = anchorBody({ entries });

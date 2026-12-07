@@ -123,7 +123,7 @@ export async function main({ log = console.error, once = false } = {}) {
   const requested = async ({ repo, pulls, listed }) => {
     let login;
     try {
-      login = await gh.botLogin(repo);
+      login = await gh.botLogin();
     } catch (err) {
       log(`[poll] ${repo}: cannot name the bot, so mentions are ignored this tick: ${err.message}`);
       return [];

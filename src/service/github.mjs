@@ -80,12 +80,11 @@ export function github({ appId, keyFile, owners = [], log = console.error }) {
   return {
     tokenFor,
     // The bot's own login, from the App: a comment that mentions it is a request. Cached, because it does not change.
-    async botLogin(repo) {
+    async botLogin() {
       if (me) return me;
-      // /app answers for an installation, and an installation token is what proves which installation this is. Without one
-      // it is a 401 — which is how the first real mention test failed.
-      const token = await tokenFor(repo);
-      const res = await call("/app", { token });
+      // /app is an App-level endpoint: it wants the JWT, not an installation token. An installation token gets a 401, which
+      // is how the first two attempts at this failed.
+      const res = await call("/app", { token: appJwt(appId, key) });
       if (!res.ok) throw new Error(`GitHub answered ${res.status} asking who this App is: ${res.body.slice(0, 120)}`);
       const slug = JSON.parse(res.body).slug;
       me = slug;

@@ -64,7 +64,7 @@ jobs:
       - uses: geekbozu/local-ai-review@<40-character-sha>   # pin a commit, not a tag
         with:
           base-ref: origin/${{ github.base_ref || 'main' }}
-          base-url: ${{ vars.AI_REVIEW_BASE_URL }}          # e.g. http://model-box/v1
+          base-url: ${{ vars.AI_REVIEW_BASE_URL }}          # e.g. http://model-box.example/v1
         env:
           AI_REVIEW_API_KEY: ${{ secrets.AI_REVIEW_API_KEY }}
 ```
@@ -132,7 +132,7 @@ Then, on the App's page:
   "owners": ["your-login", "your-org"],
   "trust": { "sameRepo": true, "authors": [] },
   "backends": {
-    "swap":  { "type": "llama-swap", "baseUrl": "https://swap.internal.example/v1", "key": "..." },
+    "swap":  { "type": "llama-swap", "baseUrl": "https://swap.example.internal/v1", "key": "..." },
     "tiiny": { "type": "tiiny", "baseUrl": "http://tiiny.example.internal:8080/v1" }
   },
   "defaultBackend": "swap",

@@ -33,7 +33,10 @@ const DEFAULTS = {
   // is five minutes, which is shorter than a slow device needs to read a large prompt — so it abandons runs that were
   // working. This is the timeout to raise first, before shortening a review to fit under it.
   providerTimeoutMs: 300000,
-  thinking: "low", // off | minimal | low | medium | high
+  // off | minimal | low | medium | high | xhigh. Which of these a model honours is the model's: Qwen4 documents
+  // xhigh / high / low / off and defaults to high, so `minimal` and `medium` fall through to its default. The wire format
+  // is modelSettings.thinkingFormat, and "openai" sends reasoning_effort, which is the documented control for Qwen4.
+  thinking: "low",
   model: null, // null = the action input decides
   // Everything the model call needs that is a property of the model rather than of the repository's policy. These are
   // the numbers that change when the model changes, so they belong where they can be edited without a release.
@@ -200,8 +203,8 @@ function validate(raw, path) {
   if (!["low", "medium", "high", "critical"].includes(config.severityFloor)) {
     throw new Error(`${CONFIG_FILE}: severityFloor must be low, medium, high or critical`);
   }
-  if (!["off", "minimal", "low", "medium", "high"].includes(config.thinking)) {
-    throw new Error(`${CONFIG_FILE}: thinking must be off, minimal, low, medium or high`);
+  if (!["off", "minimal", "low", "medium", "high", "xhigh"].includes(config.thinking)) {
+    throw new Error(`${CONFIG_FILE}: thinking must be off, minimal, low, medium, high or xhigh`);
   }
   if (!Number.isInteger(config.maxTurns) || config.maxTurns < 1) {
     throw new Error(`${CONFIG_FILE}: maxTurns must be a positive integer`);

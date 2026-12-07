@@ -40,7 +40,17 @@ export function writeAgentDir({ model, baseUrl, apiKeyEnv, settings }) {
       : {}),
     supportsMidConvoSystemMessages: true,
   };
-  const levels = { minimal: "minimal", low: "low", medium: "medium", high: "high" };
+  // Our vocabulary, mapped onto the client's. A level the map does not name is a level the run cannot ask for, so every
+  // one config accepts has to be here: Qwen4 documents xhigh/high/low/off, and `off` is what `enable_thinking: false`
+  // means. Identity today, but the table is where a model family that spells them differently gets translated.
+  const levels = {
+    off: "off",
+    minimal: "minimal",
+    low: "low",
+    medium: "medium",
+    high: "high",
+    xhigh: "xhigh",
+  };
 
   writeFileSync(
     join(dir, "models.json"),

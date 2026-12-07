@@ -13,7 +13,8 @@ import { buildReview, existingMarkers, loadFindings, wasReported, summarise } fr
 
 
 async function api(path, init = {}) {
-  const res = await fetch(`https://api.github.com${path}`, {
+  // GITHUB_API_URL is what GitHub Actions sets, and what a stand-in server needs to be reachable.
+  const res = await fetch(`${process.env.GITHUB_API_URL || "https://api.github.com"}${path}`, {
     ...init,
     headers: {
       authorization: `Bearer ${process.env.GITHUB_TOKEN}`,

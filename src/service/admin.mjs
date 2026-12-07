@@ -4,8 +4,9 @@
 // smallest thing that avoids that: liveness, what the ledger thinks, and a way to force one review so the whole path can
 // be exercised without waiting for somebody to open a pull request.
 //
-// Bearer token from settings whenever a port is configured. Loopback-only would be useless in a container, so a token is
-// the thing that makes an open port safe rather than a bind address.
+// No authentication here, on purpose. Whoever can reach this port can already read the App key from the volume, so a
+// token would be decoration on the wrong layer: the deployment puts this behind a proxy or a private network, and the
+// port is never published.
 
 import { createServer } from "node:http";
 
@@ -15,11 +16,9 @@ const reply = (res, status, body) => {
 };
 
 export function admin({ settings, ledger, force, log = console.error }) {
-  const { port, token } = settings.admin;
+  const { port } = settings.admin;
 
   const server = createServer((req, res) => {
-    const auth = req.headers.authorization || "";
-    if (token && auth !== `Bearer ${token}`) return reply(res, 401, { error: "missing or wrong bearer token" });
 
     if (req.method === "GET" && req.url === "/health") {
       const rows = Object.values(ledger.all());
@@ -66,6 +65,6 @@ export function admin({ settings, ledger, force, log = console.error }) {
     return reply(res, 404, { error: "GET /health, GET /state, POST /review" });
   });
 
-  server.listen(port, "0.0.0.0", () => log(`[admin] listening on :${port}${token ? " (bearer token required)" : ""}`));
+  server.listen(port, "0.0.0.0", () => log(`[admin] listening on :${port}`));
   return server;
 }

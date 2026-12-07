@@ -108,15 +108,16 @@ test("settings refuse a config that cannot work", () => {
   assert.throws(() => loadSettings(dir), /app\.id is required/);
 });
 
-test("the admin port refuses to exist without a token, because a container has no useful loopback", () => {
+test("the admin port takes no token: authentication is the deployment's, not the service's", () => {
   const dir = mkdtempSync(join(tmpdir(), "svc-admin-"));
   const write = (s) => writeFileSync(join(dir, "service.json"), JSON.stringify(s));
-  write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 8080 } });
-  assert.throws(() => loadSettings(dir), /admin\.port needs admin\.token/);
-  write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 99999, token: "x" } });
+  write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 99999 } });
   assert.throws(() => loadSettings(dir), /admin\.port must be null or a TCP port/);
-  write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 8080, token: "x" } });
+  write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 8080 } });
   assert.equal(loadSettings(dir).admin.port, 8080);
+  // But a token in an old file must not silently do nothing either: it is simply not part of the settings any more.
+  write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 8080, token: "old" } });
+  assert.equal(loadSettings(dir).admin.token, "old", "passed through, never checked");
 });
 
 test("the review container is built for the host it runs on", async () => {
@@ -124,12 +125,13 @@ test("the review container is built for the host it runs on", async () => {
   const staged = { work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main" };
   const item = { repo: "geek/repo", pr: 7 };
 
-  const plain = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null }, staged, item, token: "t" }).join(" ");
+  const resolved = { model: "qwen4", env: { AI_REVIEW_BASE_URL: "http://box/v1", AI_REVIEW_API_KEY: "k", AI_REVIEW_LOADER: "llama-swap" } };
+  const plain = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null }, staged, item, token: "t", resolved }).join(" ");
   assert.match(plain, /--cap-add SYS_ADMIN/, "a plain container gets the caps bubblewrap needs");
   assert.ok(!plain.includes("AI_REVIEW_BOUNDARY"), "and no boundary claim, because bwrap is the boundary");
   assert.ok(plain.includes("-v /data/runs/x/work:/work"), "the poller mounts its own path when they are the same");
 
-  const gvisor = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: "runsc" }, staged, item, token: "t" }).join(" ");
+  const gvisor = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: "runsc" }, staged, item, token: "t", resolved }).join(" ");
   assert.match(gvisor, /--runtime runsc/);
   assert.match(gvisor, /AI_REVIEW_BOUNDARY=container/, "the caller declares the runtime is the boundary");
   assert.ok(!gvisor.includes("--cap-add"), "gVisor needs no caps");
@@ -140,6 +142,7 @@ test("the review container is built for the host it runs on", async () => {
     staged,
     item,
     token: "t",
+    resolved,
   }).join(" ");
   assert.ok(mapped.includes("-v /srv/ai-review/runs/x/work:/work"), "sibling mounts use the host path");
 });
@@ -214,11 +217,11 @@ test("a dry run reviews but does not post, and does not count as reviewed", asyn
   const staged = { work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main" };
   const item = { repo: "geek/repo", pr: 7 };
 
-  const dry = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null, dryRun: true }, staged, item, token: "t" }).join(" ");
+  const dry = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null, dryRun: true }, staged, item, token: "t", resolved: { model: "m", env: {} } }).join(" ");
   assert.ok(dry.includes("node /action/src/review.mjs"), "the review runs");
   assert.ok(!dry.includes("post.mjs"), "and nothing is posted");
 
-  const live = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null }, staged, item, token: "t" }).join(" ");
+  const live = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null }, staged, item, token: "t", resolved: { model: "m", env: {} } }).join(" ");
   assert.ok(live.includes("post.mjs"), "a normal run posts");
 
   const l = freshLedger();
@@ -230,8 +233,59 @@ test("a review can be bounded by wall clock, because a turn count is not a time 
   const { reviewArgv } = await import("../src/service/worker.mjs");
   const staged = { work: "/w", io: "/i", base: "origin/main" };
   const item = { repo: "geek/repo", pr: 1 };
-  const withBudget = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null, timeBudgetMinutes: 20 }, staged, item, token: "t" }).join(" ");
+  const withBudget = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null, timeBudgetMinutes: 20 }, staged, item, token: "t", resolved: { model: "m", env: {} } }).join(" ");
   assert.ok(withBudget.includes("AI_REVIEW_TIME_BUDGET_MIN=20"), "the budget reaches the review");
-  const without = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null, timeBudgetMinutes: 0 }, staged, item, token: "t" }).join(" ");
+  const without = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null, timeBudgetMinutes: 0 }, staged, item, token: "t", resolved: { model: "m", env: {} } }).join(" ");
   assert.ok(!without.includes("TIME_BUDGET"), "off stays off");
+});
+
+// The model names a backend; the backend owns the address and the key. A repository never states a place.
+test("a model name picks its backend, and a bare name means the default one", async () => {
+  const { resolveModel } = await import("../src/service/backends.mjs");
+  const settings = {
+    backends: {
+      swap: { type: "llama-swap", baseUrl: "https://swap/v1", key: "k1" },
+      tiiny: { type: "tiiny", baseUrl: "http://box:8080/v1" },
+    },
+    model: "swap/default-model",
+    defaultBackend: "swap",
+  };
+
+  const named = resolveModel({ settings, model: "tiiny/Qwen3-VL-8B" });
+  assert.equal(named.ok, true);
+  assert.equal(named.model, "Qwen3-VL-8B", "the backend is asked for the model, not the path");
+  assert.equal(named.env.AI_REVIEW_BASE_URL, "http://box:8080/v1");
+  assert.equal(named.env.AI_REVIEW_LOADER, "tiiny");
+  assert.equal(named.env.AI_REVIEW_API_KEY, "", "a backend with no key sends none");
+
+  const bare = resolveModel({ settings, model: "smalltide-qwen4" });
+  assert.equal(bare.ok, true, "no prefix resolves against the default backend");
+  assert.equal(bare.model, "smalltide-qwen4");
+  assert.equal(bare.env.AI_REVIEW_BASE_URL, "https://swap/v1", "the address comes from the backend, never the name");
+
+  const none = resolveModel({ settings, model: "" });
+  assert.equal(none.ok, false, "nothing resolves nothing");
+  assert.match(none.reason, /no model/);
+});
+
+test("a model naming a backend that is not configured fails to resolve, and says which", async () => {
+  const { resolveModel } = await import("../src/service/backends.mjs");
+  const settings = { backends: { swap: { type: "llama-swap", baseUrl: "https://swap/v1" } }, defaultBackend: null };
+  const bad = resolveModel({ settings, model: "typo/qwen4" });
+  assert.equal(bad.ok, false);
+  assert.match(bad.reason, /names backend "typo", which is not configured/);
+  const noDefault = resolveModel({ settings, model: "qwen4" });
+  assert.equal(noDefault.ok, false, "a bare name with no default backend cannot resolve");
+});
+
+test("settings refuse a default model whose backend is missing, at startup", async () => {
+  const { loadSettings } = await import("../src/service/settings.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "svc-backends-"));
+  const write = (s) => writeFileSync(join(dir, "service.json"), JSON.stringify({ repos: ["geek/repo"], app: { id: 1 }, ...s }));
+  write({ model: "typo/qwen4", backends: { swap: { type: "llama-swap", baseUrl: "x" } } });
+  assert.throws(() => loadSettings(dir), /names backend "typo"/);
+  write({ defaultBackend: "nope", backends: { swap: { type: "llama-swap", baseUrl: "x" } } });
+  assert.throws(() => loadSettings(dir), /defaultBackend "nope" is not in backends/);
+  write({ backends: { swap: { type: "made-up", baseUrl: "x" } } });
+  assert.throws(() => loadSettings(dir), /type must be one of llama-swap, tiiny, none/);
 });

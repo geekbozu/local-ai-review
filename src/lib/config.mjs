@@ -71,6 +71,12 @@ const DEFAULTS = {
   sandbox: "bwrap", // bwrap | container
 };
 
+// A repository with no config: the action treats that as "not opted in", but the service was told which repositories to
+// watch, so the absence of a file means defaults rather than nothing to do.
+export function defaultConfig() {
+  return { ...DEFAULTS, modelSettings: { ...DEFAULTS.modelSettings } };
+}
+
 export function loadConfig(dir = process.cwd()) {
   const path = `${dir}/${CONFIG_FILE}`;
   if (!existsSync(path)) return null;

@@ -32,6 +32,12 @@ export async function main({ log = console.error, once = false } = {}) {
     log(`[review] ${item.repo}#${item.pr} at ${item.sha ? item.sha.slice(0, 8) : "?"} — ${item.title || "forced"}`);
     ledger.start(item.repo, item.pr, item.sha || "");
     const result = await run.review(item);
+    if (result.blocked) {
+      // The pull request never learns about this one: it is the service's own configuration that is wrong.
+      ledger.block(item.repo, item.pr, item.sha, result.blocked, configKey());
+      log(`[review] ${item.repo}#${item.pr} not attempted: ${result.blocked}`);
+      return { ok: false, outcome: "blocked", reason: result.blocked };
+    }
     if (result.ok && result.dry) {
       ledger.dry(item.repo, item.pr, item.sha);
       log(`[review] ${item.repo}#${item.pr} reviewed but not posted (dry run)`);
@@ -68,6 +74,10 @@ export async function main({ log = console.error, once = false } = {}) {
     });
   };
 
+  // What a block was decided under. Unchanged config, unchanged answer: a blocked row is skipped rather than cloned again
+  // every poll, and fixing the setting is what retries it.
+  const configKey = () => JSON.stringify([settings.backends, settings.model, settings.defaultBackend]);
+
   // A listening server keeps the process alive; --once is one tick and an exit, so no API in that mode.
   if (settings.admin.port && !once) admin({ settings, ledger, force, log });
 
@@ -93,7 +103,14 @@ export async function main({ log = console.error, once = false } = {}) {
         maxAgeMinutes: settings.maxAgeMinutes,
       });
       for (const s of skipped) log(`[poll] skipping ${repo}#${s.number}: ${s.reason}`);
-      for (const item of queue) await reviewNow(item);
+      for (const item of queue) {
+        const blocked = ledger.blocked(repo, item.pr);
+        if (blocked && blocked.key === configKey()) {
+          log(`[poll] skipping ${repo}#${item.pr}: blocked on the same configuration (${blocked.reason})`);
+          continue;
+        }
+        await reviewNow(item);
+      }
     }
   };
 

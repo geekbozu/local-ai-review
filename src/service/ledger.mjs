@@ -42,6 +42,16 @@ export function ledger(file) {
       rows[key(repo, pr)] = { sha, state: "running", at: new Date().toISOString() };
       save();
     },
+    // Nothing was attempted: the service could not resolve a model for this repository. The row remembers the model it
+    // was blocked on, so the poll after it is quiet until the configuration actually changes.
+    block(repo, pr, sha, reason, key) {
+      rows[key(repo, pr)] = { sha, state: "blocked", reason, key, at: new Date().toISOString() };
+      save();
+    },
+    blocked(repo, pr) {
+      const row = rows[key(repo, pr)];
+      return row && row.state === "blocked" ? row : null;
+    },
     // Reviewed without posting: the commit is still unreviewed, so a later real run picks it up.
     dry(repo, pr, sha) {
       rows[key(repo, pr)] = { sha, state: "dry", at: new Date().toISOString() };

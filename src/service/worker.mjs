@@ -11,6 +11,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { resolveModel } from "./backends.mjs";
 
 const git = (args, opts = {}) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
 
@@ -20,12 +21,16 @@ const GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "protocol.ext=never", 
 
 // What the review container is asked to do. Pulled out so the two host-dependent facts — the runtime and the host path
 // a sibling container must be given — are asserted in a test rather than discovered on a box.
-export function reviewArgv({ settings, staged, item, token, source = process.env.AI_REVIEW_SOURCE || "/app" }) {
+export function reviewArgv({ settings, staged, item, token, resolved, source = process.env.AI_REVIEW_SOURCE || "/app" }) {
   const hostPath = settings.dataHostPath || settings.workdir;
   const asHost = (p) => p.split(settings.workdir).join(hostPath);
   const env = [
-    `AI_REVIEW_BASE_URL=${settings.baseUrl || process.env.AI_REVIEW_BASE_URL || ""}`,
-    `AI_REVIEW_API_KEY=${process.env.AI_REVIEW_API_KEY || ""}`,
+    // Resolved by the service from its own backends, so nothing here has to be configured twice. The review asks for
+    // `AI_REVIEW_MODEL_RESOLVED` first: the repository's config may name a namespaced model, and a prefix would address a
+    // place the backend does not know.
+    ...Object.entries(resolved.env).map(([k, v]) => `${k}=${v}`),
+    `AI_REVIEW_MODEL_RESOLVED=${resolved.model}`,
+    "AI_REVIEW_ALLOW_DEFAULTS=1",
     `GITHUB_TOKEN=${token}`,
     `GITHUB_REPOSITORY=${item.repo}`,
     `PR_NUMBER=${item.pr}`,
@@ -40,7 +45,6 @@ export function reviewArgv({ settings, staged, item, token, source = process.env
     "TRANSCRIPT_FILE=/io/transcript.md",
     "FROZEN_DIR=/io/frozen",
     "PI_CODING_AGENT_DIR=/io/pi-cache",
-    ...(settings.model ? [`AI_REVIEW_MODEL=${settings.model}`] : []),
     ...(settings.timeBudgetMinutes ? [`AI_REVIEW_TIME_BUDGET_MIN=${settings.timeBudgetMinutes}`] : []),
     ...(settings.runtime === "runsc" ? ["AI_REVIEW_BOUNDARY=container"] : []),
   ];
@@ -103,15 +107,32 @@ export function worker({ settings, tokenFor, log = console.error, runContainer =
     return { root, work: join(root, "work"), io: join(root, "io"), base: `origin/${base}`, head };
   };
 
+  // The repository's own settings, read from the base commit: a pull request that changes its own review policy is
+  // exactly the thing this must not follow.
+  const configAtBase = (staged) => {
+    try {
+      return JSON.parse(git(["-C", staged.work, ...GIT_SAFE, "show", `${staged.base}:.ai-review.json`]));
+    } catch {
+      return null; // no config, or not JSON: the review itself decides what that means
+    }
+  };
+
   return {
     async review(item, { base = "main" } = {}) {
       const staged = await stage({ ...item, base });
+      // Resolved before anything is fetched for review: a model that names a backend the deployment does not have is a
+      // service-side mistake, and the pull request must not see a review that never happened.
+      const resolved = resolveModel({ settings, model: configAtBase(staged)?.model ?? settings.model });
+      if (!resolved.ok) {
+        rmSync(staged.root, { recursive: true, force: true });
+        return { ok: false, blocked: resolved.reason, root: staged.root, sha: staged.head };
+      }
       const token = await tokenFor(item.repo);
       // The policy the poster must not read from the working tree is frozen by review.mjs against the base ref; these
       // two paths are where it writes them.
       mkdirSync(join(staged.io, "frozen"), { recursive: true });
 
-      const argv = reviewArgv({ settings, staged, item, token });
+      const argv = reviewArgv({ settings, staged, item, token, resolved });
 
       const keep = (text) => {
         try {

@@ -131,14 +131,26 @@ Then, on the App's page:
   "app": { "id": 1234567, "keyFile": "/data/app.pem" },
   "owners": ["your-login", "your-org"],
   "trust": { "sameRepo": true, "authors": [] },
+  "backends": {
+    "swap":  { "type": "llama-swap", "baseUrl": "https://swap.internal.example/v1", "key": "..." },
+    "tiiny": { "type": "tiiny", "baseUrl": "http://192.168.1.50:8080/v1" }
+  },
+  "defaultBackend": "swap",
+  "model": "swap/smalltide-qwen4",
   "image": "ai-review-eval:latest",
   "runtime": null,
   "dryRun": false,
   "timeBudgetMinutes": 20,
-  "admin": { "port": 8080, "token": "a long random string" }
+  "admin": { "port": 8080 }
 }
 ```
 
+- `backends`: where models live. A backend owns its address and its key, so neither the repository nor the deployment
+  repeats them; `type` is the loader this deployment runs — `llama-swap`, `tiiny` or `none`.
+- `defaultBackend` and `model`: the model to review with, as `backend/model` or a bare name that means the default
+  backend. A repository can name its own model in `.ai-review.json`, and there is no address to go with it.
+- `admin.port`: the management API and page. **No token, by design**: whoever can reach the port can already read the
+  App key from `/data`, so authentication is the network's job. Do not publish it.
 - `owners` is the installations this service will serve. GitHub has no per-App install allowlist, so an App that can be
   installed anywhere will be installed by strangers; with `owners` set, a repository outside it is refused before a token
   is minted. Empty means any installation.

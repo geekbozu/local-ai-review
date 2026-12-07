@@ -12,8 +12,12 @@ const DEFAULTS = {
   // Cards and boxes go quiet at their own pace; a PR older than this is dropped rather than reviewed late.
   maxAgeMinutes: 720,
   // The container the review runs in, and the runtime that holds it. "runsc" is gVisor; omit for the default runtime.
-  // The model this deployment reviews with. Passed as AI_REVIEW_MODEL, which is the action input a workflow would
-  // otherwise supply; a repository can still override it in .ai-review.json.
+  // Where models live. A backend owns its address and its key, so neither a repository nor the deployment has to repeat
+  // them: a model name carries the backend in front of it (`swap/qwen4`), and `defaultBackend` answers for a bare one.
+  // type is the discrete kind the loader knows: llama-swap | tiiny | none.
+  backends: {},
+  defaultBackend: null,
+  // The model this deployment reviews with, namespaced or bare. A repository can still name its own in .ai-review.json.
   model: null,
   // Review, but do not post. The findings land in /data/logs with the transcript, and the ledger records "dry" so the
   // same commit is still reviewed for real later.
@@ -29,9 +33,10 @@ const DEFAULTS = {
   // daemon, so anything it mounts for a sibling has to be named by its host path. Mount /data at the same path in both
   // and this can stay as it is.
   dataHostPath: "/data",
-  // Admin API: liveness, the ledger, and a way to force one review. A token is required with a port, because a container
-  // has no useful loopback.
-  admin: { port: null, token: null },
+  // Admin API: liveness, the configuration, and a way to force one review. There is no authentication here on purpose:
+  // whoever can reach this port can already read the App key from the volume, so a token would be decoration. Put it
+  // behind whatever the network provides — a proxy, a private network — and do not publish the port.
+  admin: { port: null },
   app: { id: null, keyFile: "/data/app.pem" },
   // Accounts whose installation this service will serve: your user and your orgs. Empty means any installation, which is
   // what GitHub offers by default and what most deployments should narrow.
@@ -59,6 +64,27 @@ export function loadSettings(dir = process.env.AI_REVIEW_DATA || "/data") {
   return settings;
 }
 
+function validateBackends(s, file) {
+  const kinds = ["llama-swap", "tiiny", "none"];
+  if (typeof s.backends !== "object" || s.backends === null) throw new Error(`${file}: backends must be an object`);
+  for (const [name, backend] of Object.entries(s.backends)) {
+    if (!/^[\w.-]+$/.test(name)) throw new Error(`${file}: backend name ${JSON.stringify(name)} must be letters, digits, dot or dash`);
+    if (!kinds.includes(backend.type)) {
+      throw new Error(`${file}: backends.${name}.type must be one of ${kinds.join(", ")}`);
+    }
+    if (backend.type !== "none" && !backend.baseUrl) throw new Error(`${file}: backends.${name}.baseUrl is required`);
+  }
+  if (s.defaultBackend !== null && !s.backends[s.defaultBackend]) {
+    throw new Error(`${file}: defaultBackend ${JSON.stringify(s.defaultBackend)} is not in backends`);
+  }
+  // A namespaced model whose backend is missing fails the review it names, not the startup: the repository may be the one
+  // naming it, and one repository's typo should not stop the poller.
+  if (typeof s.model === "string" && s.model.includes("/")) {
+    const [prefix] = s.model.split("/");
+    if (!s.backends[prefix]) throw new Error(`${file}: model ${JSON.stringify(s.model)} names backend ${JSON.stringify(prefix)}, which is not configured`);
+  }
+}
+
 function validate(s, file) {
   if (!Array.isArray(s.repos) || !s.repos.length) throw new Error(`${file}: repos must be a non-empty array of owner/name`);
   for (const repo of s.repos) {
@@ -78,9 +104,8 @@ function validate(s, file) {
   if (s.admin.port !== null && (!Number.isInteger(s.admin.port) || s.admin.port < 1 || s.admin.port > 65535)) {
     throw new Error(`${file}: admin.port must be null or a TCP port`);
   }
-  if (s.admin.port !== null && !s.admin.token) {
-    throw new Error(`${file}: admin.port needs admin.token; the port is reachable from the network`);
-  }
+  if (s.model !== null && typeof s.model !== "string") throw new Error(`${file}: model must be a string like "swap/qwen4"`);
+  validateBackends(s, file);
   // A runtime the daemon does not have fails at `docker run`, one container per PR, which is the worst way to find out.
   s.runtime = s.runtime || null;
 }

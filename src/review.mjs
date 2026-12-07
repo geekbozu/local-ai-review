@@ -7,7 +7,7 @@ import { writeFileSync, readFileSync, existsSync, rmSync, lstatSync, mkdirSync, 
 import { tmpdir } from "node:os";
 import { join, dirname, delimiter } from "node:path";
 import { pathToFileURL } from "node:url";
-import { loadConfig, loadConfigFromRef } from "./lib/config.mjs";
+import { defaultConfig, loadConfig, loadConfigFromRef } from "./lib/config.mjs";
 import { normaliseBaseUrl } from "./lib/url.mjs";
 import { openedFiles } from "./lib/coverage.mjs";
 import { reviewOutcome } from "./lib/outcome.mjs";
@@ -50,7 +50,9 @@ export async function run(options = {}) {
   const env = process.env;
   const sandbox = options.sandbox !== false;
 
-  const config = loadConfig();
+  // AI_REVIEW_ALLOW_DEFAULTS is the service saying it chose this repository: a repository that never opted in is still
+  // reviewed, with defaults. The action keeps the opt-in, because any repository can add a workflow.
+  const config = loadConfig() || (env.AI_REVIEW_ALLOW_DEFAULTS ? defaultConfig() : null);
   if (!config) {
     console.log(`No .ai-review.json at the repo root: this repository has not opted in. Nothing to do.`);
     return { skipped: "not opted in" };
@@ -60,7 +62,9 @@ export async function run(options = {}) {
   // The repo's config wins: a workflow input is a deployment default for every repo that runs the action, while
   // `model` in .ai-review.json is one repository saying "this one". The old order made the config unreachable,
   // because the workflow always supplies its default and an env var that is always set is not a fallback.
-  const model = config.model || env.AI_REVIEW_MODEL;
+  // A model the service resolved is final: it already turned `swap/qwen4` into a model on a named backend, and the
+  // repository's namespaced name would address a place the backend does not know.
+  const model = env.AI_REVIEW_MODEL_RESOLVED || config.model || env.AI_REVIEW_MODEL;
   const baseUrl = normaliseBaseUrl(env.AI_REVIEW_BASE_URL);
   const apiKeyEnv = env.AI_REVIEW_API_KEY_ENV || "AI_REVIEW_API_KEY";
   if (!model) throw new Error("no model: set AI_REVIEW_MODEL or .ai-review.json's model");
@@ -108,7 +112,8 @@ export async function run(options = {}) {
   let loadMs = 0;
   let loaderNote = "none";
   if (!options.dry) {
-    const backend = makeLoader({ kind: config.loader?.kind, baseUrl, key: env[apiKeyEnv] });
+    // The service states its own hardware; a repository cannot name a loader the deployment does not run.
+    const backend = makeLoader({ kind: env.AI_REVIEW_LOADER || config.loader?.kind, baseUrl, key: env[apiKeyEnv] });
     loaderNote = backend.describe();
     const loadStarted = Date.now();
     try {

@@ -71,7 +71,9 @@ export function writeAgentDir({ model, baseUrl, apiKeyEnv, settings }) {
                 // hardware this was built against, meaning the context). maxTokens here is the client's output budget,
                 // and below the size of the model's thinking it truncates a turn mid-thought and returns no tool call.
                 contextWindow: settings.contextWindow,
-                maxTokens: settings.maxTokens,
+                // Zero means "the window": an output budget below the model's thinking truncates a turn mid-thought and
+                // returns no tool call, which reads as a stalled review.
+                maxTokens: settings.maxTokens > 0 ? settings.maxTokens : settings.contextWindow,
                 cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
                 compat,
                 samplingParams: {

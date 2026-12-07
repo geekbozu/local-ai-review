@@ -36,14 +36,18 @@ const DEFAULTS = {
   // off | minimal | low | medium | high | xhigh. Which of these a model honours is the model's: Qwen4 documents
   // xhigh / high / low / off and defaults to high, so `minimal` and `medium` fall through to its default. The wire format
   // is modelSettings.thinkingFormat, and "openai" sends reasoning_effort, which is the documented control for Qwen4.
-  thinking: "low",
+  thinking: "high",
   model: null, // null = the action input decides
   // Everything the model call needs that is a property of the model rather than of the repository's policy. These are
   // the numbers that change when the model changes, so they belong where they can be edited without a release.
   modelSettings: {
-    contextWindow: 262144,
-    maxTokens: 65536, // the client's output budget: a ceiling against a runaway turn, not a review budget
-    temperature: 0.6, // the serving card's recommendation for general tasks; too cold repeats an angle
+    contextWindow: 262144, // 256k: the equipment's limit, not the model's (Qwen4 is native 1M)
+    // The output budget is the window: a turn truncated mid-thought returns no tool call at all, and the model card asks
+    // for 262,144 tokens of reasoning content on agentic tasks. 0 means "whatever the window is", so raising one raises
+    // the other. Qwen4-35B-A3B's card, thinking mode: temperature 1.0, top_p 0.95, top_k 20, min_p 0, presence 0,
+    // repetition 1.0 — every one of these except temperature was already right.
+    maxTokens: 0,
+    temperature: 1.0,
     topP: 0.95,
     topK: 20,
     minP: 0,
@@ -57,7 +61,9 @@ const DEFAULTS = {
     // Fields handed to the server's chat template verbatim, e.g. { "enable_thinking": false }. `thinking` cannot express
     // this: some templates reason by default and take no effort parameter, so "off" has to be said in the template's own
     // vocabulary. Empty means send nothing.
-    chatTemplateKwargs: {},
+    // Qwen4's template takes preserve_thinking, and it is on by default: carrying the reasoning of every past turn into
+    // the next one is context we pay for repeatedly in a hundred-turn review and never read. Off.
+    chatTemplateKwargs: { preserve_thinking: false },
     reasoning: true, // does the template accept a thinking/reasoning parameter at all
     thinkingFormat: "openai", // how it is spelled: openai | qwen-chat-template | chat-template | none
   },

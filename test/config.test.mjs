@@ -230,7 +230,7 @@ test("model settings can be tuned per repo, and the rest of the defaults survive
   assert.equal(config.modelSettings.reasoning, false);
   assert.equal(config.modelSettings.thinkingFormat, "none");
   assert.equal(config.modelSettings.topK, 20, "an unset field keeps its default");
-  assert.equal(config.modelSettings.maxTokens, 65536);
+  assert.equal(config.modelSettings.maxTokens, 0, "0 means the window; a repo that sets one keeps it");
   assert.equal(config.resultChars, 20000);
   assert.equal(config.timeBudgetMinutes, 15);
 });

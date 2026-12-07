@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseDiff, resolveQuote, touchedPaths } from "../src/lib/diff.mjs";
-import { buildReview, existingMarkers, similar, summarise, wasReported } from "../src/lib/posting.mjs";
+import { anchorBody, anchorEntries, buildReview, existingMarkers, similar, summarise, wasReported } from "../src/lib/posting.mjs";
 
 const DIFF = `diff --git a/src/services/scores.ts b/src/services/scores.ts
 index 1111111..2222222 100644
@@ -517,4 +517,37 @@ test("a diff that ends with a newline does not invent a line past the file", () 
   const f = parseDiff(tiny).get("x.ts");
   assert.deepEqual(f.added.map((l) => l.line), [2]);
   assert.deepEqual(f.context.map((l) => l.line), [1, 3], "three lines in the file, three in the map");
+});
+
+// The anchor is the only PR-level state that can be edited: reviews cannot be. It is keyed by commit, so the same
+// commit reviewed twice says one thing.
+test("the anchor is one comment, keyed by commit, newest first, capped", () => {
+  const entries = [
+    { sha: "c93865e", result: "clean" },
+    { sha: "9c7c3a1", result: "6 inline comments" },
+    { sha: "840d1dc", result: "2 inline comments, 1 outside" },
+  ];
+  const text = anchorBody({ entries });
+  assert.match(text, /<!-- ai-review:ai-review-anchor -->/, "the marker is how the next run finds it");
+  assert.match(text, /3 reviews, last at `c93865e`/);
+  assert.match(text, /^\| `c93865e` \| clean \|$/m);
+  assert.match(text, /^\| `840d1dc` \| 2 inline comments, 1 outside \|$/m);
+  assert.match(text, /advisory only — this never blocks a merge/);
+});
+
+test("a re-review of one commit replaces its row instead of adding a second", () => {
+  const before = anchorBody({ entries: [{ sha: "9c7c3a1", result: "6 inline comments" }, { sha: "840d1dc", result: "clean" }] });
+  const earlier = anchorEntries(before);
+  assert.deepEqual(earlier.map((e) => e.sha), ["9c7c3a1", "840d1dc"], "the table reads back");
+  const entries = [{ sha: "9c7c3a1", result: "clean" }, ...earlier.filter((e) => e.sha !== "9c7c3a1")];
+  const after = anchorBody({ entries });
+  assert.equal(anchorEntries(after).filter((e) => e.sha === "9c7c3a1").length, 1, "one row for one commit");
+  assert.match(after, /^\| `9c7c3a1` \| clean \|$/m, "the newer result wins");
+});
+
+test("the anchor stays readable however long the pull request lives", () => {
+  const entries = Array.from({ length: 13 }, (_, i) => ({ sha: `aaaaaa${i}`, result: "clean" }));
+  const text = anchorBody({ entries });
+  assert.equal(anchorEntries(text).length, 10, "ten rows");
+  assert.match(text, /3 earlier reviews not shown/);
 });

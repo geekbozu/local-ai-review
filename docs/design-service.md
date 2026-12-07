@@ -132,6 +132,16 @@ reach it, so the poller is the only thing that gets it, and it runs no model cod
 Set `admin.port` and `admin.token` in `service.json`. The token is required with a port: a container has no useful
 loopback, so the token is what makes the port safe rather than the bind address.
 
+## The anchor comment
+
+A review body cannot be edited — GitHub has no PATCH for one — so every push that posted a summary left another one
+behind. Instead the bot keeps **one** comment per pull request and edits it: a table of reviewed commits, newest first,
+`clean` or the count it posted. A commit appears once; a later review of the same commit replaces its row.
+
+Inline comments are unaffected: they hang off the commit they describe, with their own dedupe markers. A clean review
+creates no review object at all — the anchor is where it says so — and editing a comment sends no notification, which
+is the point.
+
 ## When something goes wrong
 
 | what happened | what the service does |

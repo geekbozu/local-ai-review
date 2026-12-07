@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { parseDiff } from "./lib/diff.mjs";
 import { openedFiles } from "./lib/coverage.mjs";
 import { loadConfig, loadConfigFromRef } from "./lib/config.mjs";
-import { buildReview, existingMarkers, loadFindings, wasReported, summarise } from "./lib/posting.mjs";
+import { ANCHOR, anchorBody, anchorEntries, buildReview, existingMarkers, loadFindings, wasReported, summarise } from "./lib/posting.mjs";
 
 
 async function api(path, init = {}) {
@@ -151,11 +151,45 @@ async function main() {
     body: text,
   }));
 
-  if (comments.length || body) {
+  // A clean review creates no review object: the anchor says it was clean, and a review saying "0 inline comments" on
+  // every push is the noise the anchor exists to remove. Outside-the-change findings live in the review body, so they
+  // still earn one.
+  if (comments.length || outside.length) {
     await api(`/repos/${repo}/pulls/${pr}/reviews`, {
       method: "POST",
       body: JSON.stringify({ event: "COMMENT", body, comments }),
     });
+  }
+
+  // One comment per pull request, keyed by commit. `GITHUB_SHA` is set by the action; the service sets it too, and a
+  // local run falls back to the checkout.
+  const sha = process.env.GITHUB_SHA || execFileSync("git", ["-C", ws, "rev-parse", "--short=7", "HEAD"], { encoding: "utf8" }).trim();
+  const result = fresh.length
+    ? `${fresh.length} inline comment${fresh.length === 1 ? "" : "s"}${outside.length ? `, ${outside.length} outside` : ""}`
+    : outside.length
+    ? `${outside.length} outside`
+    : "clean";
+  const issueComments = [];
+  for (let page = 1; page <= 5; page += 1) {
+    const batch = await api(`/repos/${repo}/issues/${pr}/comments?per_page=100&page=${page}`);
+    if (!Array.isArray(batch) || !batch.length) break;
+    issueComments.push(...batch);
+    if (batch.length < 100) break;
+  }
+  const anchorNow = issueComments.find(
+    (c) => String(c.body || "").includes(`ai-review:${ANCHOR}`) && (!me || c.user?.login === me),
+  );
+  const earlier = anchorEntries(anchorNow?.body);
+  // A commit appears once: a re-review of the same commit replaces its row, because a commit is what was reviewed and
+  // two rows for it would say the same thing twice.
+  const entries = [{ sha, result }, ...earlier.filter((e) => e.sha !== sha)];
+  const anchorText = anchorBody({ entries });
+  if (anchorNow) {
+    if (anchorNow.body !== anchorText) {
+      await api(`/repos/${repo}/issues/comments/${anchorNow.id}`, { method: "PATCH", body: JSON.stringify({ body: anchorText }) });
+    }
+  } else {
+    await api(`/repos/${repo}/issues/${pr}/comments`, { method: "POST", body: JSON.stringify({ body: anchorText }) });
   }
 
   const report = {
@@ -166,6 +200,8 @@ async function main() {
     clamped,
     dropped: dropped.length,
     turns,
+    anchor: anchorNow ? "updated" : "created",
+    reviewed: sha,
   };
   if (process.env.AI_REVIEW_NOTES && outside.length) {
     appendFileSync(

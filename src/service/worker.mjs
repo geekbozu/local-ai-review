@@ -29,6 +29,7 @@ export function reviewArgv({ settings, staged, item, token, source = process.env
     `GITHUB_TOKEN=${token}`,
     `GITHUB_REPOSITORY=${item.repo}`,
     `PR_NUMBER=${item.pr}`,
+    `GITHUB_SHA=${staged.head}`,
     `BASE_REF=${staged.base}`,
     "GITHUB_WORKSPACE=/work",
     "RUNNER_TEMP=/io",

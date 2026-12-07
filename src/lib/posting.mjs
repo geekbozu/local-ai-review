@@ -285,3 +285,35 @@ export function summarise({ posted, unplaced = [], dropped, turns, clamped = 0 }
   if (turns) lines.push("", `<sub>${turns} turns, advisory only — this never blocks a merge.</sub>`);
   return lines.join("\n");
 }
+
+// The anchor: one comment per pull request, edited by every review.
+//
+// A review body cannot be edited — GitHub has no PATCH for a review — so a *current* state can only live in an issue
+// comment. Without it every push leaves another "AI review: 0 inline comments" and the pull request turns into a wall of
+// the bot talking to itself. The anchor is that comment, and it is keyed by commit: a commit appears once, and a later
+// review of the same commit replaces its row rather than adding a second one.
+export const ANCHOR = "ai-review-anchor";
+
+export function anchorBody({ entries, cap = 10 }) {
+  const recent = entries.slice(0, cap);
+  const lines = [
+    // The marker is how the next run finds this comment again. The login check is separate: the marker alone would let
+    // a pull request author point the bot at a comment of their own.
+    `<!-- ai-review:${ANCHOR} -->`,
+    `**AI review** — ${entries.length} review${entries.length === 1 ? "" : "s"}, last at \`${recent[0]?.sha || "?"}\``,
+    "",
+    "| commit | result |",
+    "|---|---|",
+    ...recent.map((e) => `| \`${inline(e.sha, 40)}\` | ${e.result} |`),
+  ];
+  if (entries.length > cap) {
+    lines.push("", `<sub>${entries.length - cap} earlier review${entries.length - cap === 1 ? "" : "s"} not shown.</sub>`);
+  }
+  lines.push("", "<sub>advisory only — this never blocks a merge</sub>");
+  return lines.join("\n");
+}
+
+// Read the table back out. The anchor is the state: the service keeps no second copy of the history.
+export function anchorEntries(body) {
+  return [...String(body || "").matchAll(/^\| `([0-9a-f]{7,40})` \| (.+?) \|$/gm)].map((m) => ({ sha: m[1], result: m[2] }));
+}

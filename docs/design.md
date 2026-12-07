@@ -72,18 +72,18 @@ Model measurements and the sampler rows that came from them: [`model-testing.md`
 ```
 action.yml                opt-in → configured → sandbox → review → render → post → artifacts
 src/review.mjs            the review workflow: gates, diff, frozen policy, steps below, report
-src/post.mjs              the posting workflow: frozen policy, findings, identity, one review
+src/post.mjs              the posting workflow: frozen policy, findings, identity, one review, the anchor
 src/steps/sandbox.mjs     bwrap availability and argv
 src/steps/proxy.mjs       the loopback proxy holding the endpoint key
 src/steps/loader.mjs      make the configured backend ready: none | tiiny | llama-swap
 src/steps/agent-dir.mjs   the per-job client directory
 src/steps/agent-run.mjs   spawn, the event watcher, signal handling
-src/lib/posting.mjs       what is postable: floors, anchoring, sanitising, markers
+src/lib/posting.mjs       what is postable: floors, anchoring, sanitising, markers, the anchor body
 src/lib/config.mjs        .ai-review.json: defaults, validation, globs
 src/lib/prompt.mjs        prompt assembly — the facts and the policy
 src/lib/rules.mjs         rule files, restored from the base ref
 src/lib/diff.mjs          diff → per-file line maps; quote → line
-src/lib/coverage.mjs      tool stream → which files were opened
+src/lib/coverage.mjs      tool stream → the turn count
 src/lib/outcome.mjs       event stream + findings → reported / clean / stalled
 src/lib/triage.mjs        risk hints: which changed files deserve attention first
 src/lib/trace.mjs         event stream → the run's trace, written as it arrives

@@ -208,6 +208,14 @@ export async function run(options = {}) {
   // The sandbox hides `_work/_actions`, which is where these extensions live, so they are copied to the one directory
   // the child can read and write. The alternative â€” leaving the action's own checkout visible â€” hands the agent the
   // reviewer's source to read.
+  // Forcing scripts is a settings decision, not a tool-selection one: with codemode.mode "only", codemode lists every tool
+  // scripts can call and the declared tools are hidden, so the model still has a description telling it what it can reach.
+  // Hiding tools from --tools instead removes them from that description too, and a review with no data tools is a review
+  // written from the diff.
+  if (process.env.AI_REVIEW_CODEMODE === "only") {
+    writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ codemode: { mode: "only" } }, null, 2));
+  }
+
   const extDir = join(agentDir, "extensions");
   mkdirSync(extDir, { recursive: true });
   for (const file of readdirSync(join(import.meta.dirname, "extensions"))) {

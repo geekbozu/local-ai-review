@@ -91,6 +91,12 @@ export async function run(options = {}) {
   // template's reasoning off are not a pull request's business, and a deployment that cannot set them cannot run the model.
   if (deployment?.sampling && typeof deployment.sampling === "object") {
     config.modelSettings = { ...config.modelSettings, ...deployment.sampling };
+    // `thinking` is a top-level setting, not one of modelSettings, but it is still the deployment's word about the model
+    // it serves — and the repository cannot change it, because the repository's config comes from the base commit. The
+    // panel offers it as a sampling key, so it has to land somewhere that is read.
+    if (["off", "minimal", "low", "medium", "high", "xhigh"].includes(deployment.sampling.thinking)) {
+      config.thinking = deployment.sampling.thinking;
+    }
   }
   const declared = ["none", "bwrap", "container"].includes(deployment?.sandbox) ? deployment.sandbox : null;
   const boundary = declared || config.sandbox;

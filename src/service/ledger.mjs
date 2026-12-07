@@ -66,9 +66,33 @@ export function ledger(file) {
       save();
     },
     // Busy or unreachable: keep the SHA un-reviewed so the next poll tries again.
+    // A failure waits longer every time and eventually stops. Without this, one reliably failing pull request is retried
+    // every poll for the whole of maxAgeMinutes, holding the single worker between attempts.
     retry(repo, pr, sha, reason) {
-      rows[key(repo, pr)] = { sha, state: "retry", reason, at: new Date().toISOString() };
+      const previous = rows[key(repo, pr)] || {};
+      const attempts = Number(previous.sha === sha ? previous.attempts || 0 : 0) + 1;
+      // 2, 5, 15, 60, 240 minutes, then repeat at 240: long enough that a wedged pull request costs a handful of attempts a
+      // day instead of one every poll, short enough that a model box back from an outage is picked up the same morning.
+      const minutes = [2, 5, 15, 60, 240][Math.min(attempts - 1, 4)];
+      const state = attempts >= 8 ? "failed" : "retry";
+      rows[key(repo, pr)] = {
+        sha,
+        state,
+        reason,
+        attempts,
+        at: new Date().toISOString(),
+        nextAt: state === "failed" ? null : new Date(Date.now() + minutes * 60000).toISOString(),
+      };
       save();
+    },
+
+    // A row that is waiting out its backoff, or has given up, is not work to do this tick.
+    due(repo, pr) {
+      const row = rows[key(repo, pr)];
+      if (!row) return true;
+      if (row.state === "failed") return false;
+      if (row.state === "retry" && row.nextAt && Date.parse(row.nextAt) > Date.now()) return false;
+      return true;
     },
     all() {
       return rows;

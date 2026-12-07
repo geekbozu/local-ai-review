@@ -20,7 +20,6 @@ import { startKeyProxy } from "./steps/proxy.mjs";
 import { loader as makeLoader } from "./steps/loader.mjs";
 import { seedAgentDir, writeAgentDir } from "./steps/agent-dir.mjs";
 import { runAgent } from "./steps/agent-run.mjs";
-import { restoreRulesFromBase } from "./lib/rules.mjs";
 
 // Pinned by commit: pi fetches it once, and a checkout of that commit is never refetched on later runs.
 const PI_RULES = process.env.PI_RULES || "git:github.com/code-yeongyu/pi-rules@96b65ff340de262e4fd7c09b191b97b5f3e67a19";
@@ -185,7 +184,11 @@ export async function run(options = {}) {
     }),
   );
 
-  const rules = restoreRulesFromBase(workspace, baseRef, config);
+  // Rules are not pinned to the base. The restore only rewrote files in a checkout the agent can write, and pi-rules
+  // re-reads them after every tool result: a pull request could put its own rule text back and be judged by it. A measure
+  // that holds only until the model runs a command is worse than none, because it reads like a guarantee. What the review
+  // follows is the repository as it is, and the PR's rule changes are in the diff like any other change. Open issue: rules
+  // want to be dynamic *and* outside the agent's reach, which pi-rules cannot express today - see docs/deferred.md.
   // Risk hints order the agent's attention; they do not scale its effort. Thoroughness is uniform, the budget is
   // one number, and what is bounded is the work rather than how much any particular line deserves.
   const hints = riskHints(touched, config.riskHints || []);
@@ -204,7 +207,7 @@ export async function run(options = {}) {
   console.error(
     `[ai-review] model ${model} (from ${config.model ? "config" : "the action input"}) Â· ` +
       `${touched.length} file(s), ${hints.highRisk.length} in a high-risk area â€” budget ${config.maxTurns} turns â€” ` +
-      `rules from base: ${rules.restored.length} restored, ${rules.removed.length} removed`,
+      "rules: read from the working tree, not pinned",
   );
 
   // A per-job copy of the shared cache, never the cache itself: a writable shared directory is how the next run ends up
@@ -474,7 +477,7 @@ export async function run(options = {}) {
         "| Outcome | " + result.outcome + (ending.prose ? ` (${ending.prose} turn(s) wrote a call as prose)` : "") +
           (ending.truncated ? ` (${ending.truncated} turn(s) at the output ceiling)` : "") + " |",
         "| Files changed | " + touched.length + " |",
-        "| Rules | " + (config.rules.length ? rules.restored.length + " from the base ref" : "none declared") + " |",
+        "| Rules | " + (config.rules.length ? "from the working tree" : "none declared") + " |",
         "| Trace | `ai-review-run` artefact: `transcript.md` to read, `events.jsonl` for the evidence, `prompt.txt` for what it was told |",
         "",
         "",

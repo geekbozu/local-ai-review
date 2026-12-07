@@ -28,6 +28,7 @@ export default function (pi) {
   const notes = process.env.AI_REVIEW_NOTES;
   const startedAt = Date.now();
   let steered = false;
+  let nudges = 0;
   // Counted here, not read from event.turnIndex: that index is the harness's per-run counter, and it is not the number of
   // turns this review has spent. Measured: a cap of 60 steered at what the run itself called turn 104, so the "six turns
   // then stop" grace never had a chance and a 60-turn budget permitted 106 turns.
@@ -38,11 +39,9 @@ export default function (pi) {
     if (notes) appendFileSync(notes, line + "\n");
   };
 
-  // The nudge is advice, and a model can decline it: one measured run took the wrap-up at turn 60 and kept going to turn
-  // 120, reporting and withdrawing the same finding. A budget that is only a message is not a budget, so after a short
-  // grace the child is stopped — the findings file is already on disk, so what it confirmed still gets posted.
-  let grace = 0;
-  const GRACE_TURNS = 6;
+  // Two nudges, both advice. There is deliberately no stop: exiting the client mid-run produced a review with findings on
+  // disk and no finish, which the harness records as a stall - and a stalled row retries, so the "bound" guaranteed another
+  // full run every poll. The hard bound is the caller's wall clock (AI_REVIEW_TIME_BUDGET_MIN / reviewTimeoutMinutes).
 
   const usage = (message) => {
     const u = message && message.usage;
@@ -52,21 +51,14 @@ export default function (pi) {
 
   pi.on("turn_end", async (event) => {
     turns += 1;
-    if (steered) {
-      grace += 1;
-      if (grace > GRACE_TURNS) {
-        note(`still running ${grace} turns after the wrap-up; stopping the run`);
-        process.exit(0);
-      }
-      return;
-    }
-
     const turn = turns;
     const minutes = (Date.now() - startedAt) / 60000;
-    const overTurns = turn >= cap;
     const overContext = contextLimit > 0 && usage(event && event.message) >= contextLimit;
     const overTime = budgetMinutes > 0 && minutes >= budgetMinutes;
+    // The first nudge is the suggestion; the second, at twice the cap, says plainly that the pass is being wasted.
+    const overTurns = turn >= cap * (nudges + 1);
     if (!overTurns && !overTime) return;
+    nudges += 1;
 
     steered = true;
     note(
@@ -78,9 +70,12 @@ export default function (pi) {
     );
 
     pi.sendUserMessage(
-      `You are out of budget after ${turn} turns and ${Math.round(minutes)} minutes. Stop exploring now. ` +
-        `Call report_finding for anything you have already confirmed and have not yet reported, then call finish_review ` +
-        `with clean: true if you have nothing to file. Then reply with a one-paragraph summary of what you checked.`,
+      nudges > 1
+        ? `Second reminder: ${turn} turns and ${Math.round(minutes)} minutes. Nothing you find now is worth another pass ` +
+            `over the same files. File what is confirmed, call finish_review, and answer with a summary of what you checked.`
+        : `You have spent ${turn} turns and ${Math.round(minutes)} minutes. Wrap up: call report_finding for anything you ` +
+            `have already confirmed and have not yet reported, then finish_review with clean: true if you have nothing to ` +
+            `file, and reply with a one-paragraph summary of what you checked.`,
       { deliverAs: "steer" },
     );
   });

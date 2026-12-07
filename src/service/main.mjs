@@ -167,7 +167,11 @@ export async function main({ log = console.error, once = false } = {}) {
     return asked;
   };
 
+  // Incremented per tick; the queue is walked from a different point each time.
+  let tick = 0;
+
   const once$ = async () => {
+    tick += 1;
     try {
       reload();
     } catch (err) {
@@ -209,7 +213,15 @@ export async function main({ log = console.error, once = false } = {}) {
         dryRun: settings.dryRun,
       });
       for (const s of skipped) log(`[poll] skipping ${repo}#${s.number}: ${s.reason}`);
-      for (const item of queue) {
+      // Round robin over what is pending: the queue's own order is the listing's, so a permanently failing pull request at
+      // the front used to be retried first on every tick while the ones behind it waited.
+      const rotation = queue.length ? tick % queue.length : 0;
+      const ordered = [...queue.slice(rotation), ...queue.slice(0, rotation)];
+      for (const item of ordered) {
+        if (!ledger.due(repo, item.pr)) {
+          log(`[poll] ${repo}#${item.pr}: waiting out a retry backoff`);
+          continue;
+        }
         const blocked = ledger.blocked(repo, item.pr);
         if (blocked && blocked.key === configKey()) {
           log(`[poll] skipping ${repo}#${item.pr}: blocked on the same configuration (${blocked.reason})`);

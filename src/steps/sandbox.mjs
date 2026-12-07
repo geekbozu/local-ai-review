@@ -45,9 +45,12 @@ export function sandboxArgv({ argv, workspace, writable = [], envForChild = {}, 
   // posted to GitHub by the sanitiser that does not redact. So the run is bound what it needs and the paths named in `hide`
   // are masked first: masking before the workspace bind keeps the workspace itself visible even when it lives under a
   // hidden parent.
+  // Order matters: bwrap applies each mount in sequence, so the root bind has to come first and the masks after it, or the
+  // mask is buried under the filesystem it was meant to hide. The workspace bind comes last of the three, so a checkout
+  // that lives under a masked parent is still visible.
   const args = [
-    ...hide.flatMap((path) => ["--tmpfs", path]),
     "--ro-bind", "/", "/",
+    ...hide.flatMap((path) => ["--tmpfs", path]),
     "--bind", workspace, workspace,
     "--tmpfs", "/root",
     // The whole runtime tree: hiding /run covers every socket in it — containerd, podman and cri-o, not just docker — and

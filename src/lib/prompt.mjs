@@ -125,8 +125,8 @@ If the sentence does not tell a maintainer what to do next, it costs them time t
 
 ## Working
 
-- You have tools: this repository is on disk and you can read files, search it and run commands in it. Use them —
-  never answer that you cannot access the code, and never wait to be given the diff.
+- The repository is on disk at the working directory, and the change is in it. Never answer that you cannot reach the
+  code, and never wait to be given the diff.
 - Read narrowly first: search for the name beside the change, then read the lines around it.
 
 - Repository rules arrive as you open files: the ones covering a file are added to your context when you touch it.
@@ -152,9 +152,9 @@ Report once, at the end of the pass, by filing each defect with report_finding. 
 - name: a short stable label you choose, e.g. missing-await. Filing the same name again replaces that finding, so a
   wrong line, a corrected severity, or two entries that turn out to be one defect are all one call.
 - path: the file, as it appears in the change
-- line: the line the defect is on, in the file as it is after the change, and the only anchor there is. Take it from a
-  tool: grep prints file:line:, and a read shows the numbers beside the text. Do not count by hand, and do not give the
-  first line of the file or of a function — the comment lands where you point it.
+- line: the line the defect is on, in the file as it is after the change, and the only anchor there is. It must come
+  from the file itself, not from counting, and not be the first line of the file or of a function: the comment lands
+  where you point it.
 - to: optional, the last line, when the defect spans several.
 - severity: critical | high | medium | low; nothing below ${severityFloor} is posted, so do not pad
 - confidence: 0-10, how sure you are that this is a real defect. 9-10 you traced it in the code in front of you and can

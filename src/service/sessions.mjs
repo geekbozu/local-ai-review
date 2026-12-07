@@ -158,7 +158,6 @@ export function parseTrace(text) {
     if (tool) {
       // A tool block's text is its name, not lines to join: the name is one token and joining it produced `["bash"]`.
       current.blocks.push({ kind: "tool", text: tool[1], args: tool[2] || "" });
-      inThinking = false;
       continue;
     }
     const result = /^\[result( ERROR)?\] (.*)$/.exec(line);
@@ -166,11 +165,14 @@ export function parseTrace(text) {
       const b = block(current, "result");
       b.error = Boolean(result[1]);
       b.text.push(result[2]);
-      inThinking = false;
       continue;
     }
+    // A blank line is part of the block that is open. Ending the block here pushed every paragraph after the first into a
+    // visible text block, so a reader saw raw reasoning as if it were the model talking to them. A block ends at the next
+    // marker: a turn header, a [tool], a [result], or the closing ===.
     if (!line.trim()) {
-      inThinking = false;
+      const last = current.blocks[current.blocks.length - 1];
+      if (last?.kind === "thinking" || last?.kind === "text") last.text.push("");
       continue;
     }
     const last = current.blocks[current.blocks.length - 1];

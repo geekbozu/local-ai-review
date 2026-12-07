@@ -20,6 +20,9 @@
     }
   }
   * { box-sizing: border-box; }
+  /* `display: flex` on a card outranks the user-agent rule for [hidden], so a panel meant to be absent was always drawn —
+     an empty trace column sitting there from page load. */
+  [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
   main { max-width: 88rem; margin: 0 auto; padding: 1.5rem 1.25rem 5rem; }
   .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
@@ -710,7 +713,7 @@ function renderTrace(session) {
       } else {
         const ok = run.items.filter((i) => !i.failed).length;
         parts.push(
-          `<details class="tool-run"><summary><span class="chev">▾</span>${run.items.length} tool calls${ok < run.items.length ? ` · ${run.items.length - ok} failed` : ""}</summary>` +
+          `<details class="tool-run"><summary><span class="chev">▾</span>${run.items.length} tool calls · ${esc([...new Set(run.items.map((i) => i.name))].join(" "))}${ok < run.items.length ? ` · ${run.items.length - ok} failed` : ""}</summary>` +
             run.items
               .map(
                 (i) =>
@@ -832,8 +835,13 @@ async function openViewer(id) {
   };
 
   await draw();
-  if (currentSession?.live) viewerTimer = setInterval(draw, 2000);
-  traceBody.scrollTop = traceBody.scrollHeight;
+  if (currentSession?.live) {
+    viewerTimer = setInterval(draw, 2000);
+    // Only a live trace opens at the end: a finished one should open where it started, which is the beginning of the review.
+    traceBody.scrollTop = traceBody.scrollHeight;
+  } else {
+    traceBody.scrollTop = 0;
+  }
 }
 
 function closeViewer() {

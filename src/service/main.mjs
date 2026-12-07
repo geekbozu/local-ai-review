@@ -3,6 +3,7 @@
 // One worker, because one model box serves one request at a time. That is a property of the hardware, not a preference:
 // two reviews at once do not halve the wall time, they corrupt both.
 
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { loadSettings, configFingerprint } from "./settings.mjs";
@@ -141,6 +142,22 @@ export async function main({ log = console.error, once = false } = {}) {
             `Recreate it: docker network rm ${settings.network} && docker network create -o ` +
             `com.docker.network.bridge.enable_icc=false ${settings.network}`,
         );
+      }
+    }
+
+    // Put this container on that network too, rather than asking the operator to. The property only holds when the poller
+    // and the review share a bridge with ICC off, and a deployment should not have to know that: `docker network connect`
+    // does it from inside, using the container id the runtime already sets as the hostname.
+    const self = process.env.HOSTNAME || "";
+    if (self) {
+      try {
+        execFileSync("docker", ["network", "connect", settings.network, self], { stdio: "ignore" });
+        log(`[start] joined ${settings.network}, so reviews on it cannot reach this port`);
+      } catch (err) {
+        // Already attached is the normal case on a restart; anything else is worth saying out loud.
+        if (!/already exists in network|already connected/i.test(String(err.stderr || err.message))) {
+          log(`[start] could not join ${settings.network}: ${String(err.stderr || err.message).trim().slice(0, 160)}`);
+        }
       }
     }
   } catch (err) {

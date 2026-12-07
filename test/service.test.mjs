@@ -212,21 +212,32 @@ test("an installation from an account that is not listed is refused before a tok
   }
 });
 
-test("a dry run reviews but does not post, and does not count as reviewed", async () => {
-  const { reviewArgv } = await import("../src/service/worker.mjs");
+test("the review container holds no posting credential, and the poster is its own container", async () => {
+  const { reviewArgv, postArgv } = await import("../src/service/worker.mjs");
   const staged = { work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main" };
   const item = { repo: "geek/repo", pr: 7 };
+  const settings = { workdir: "/data", image: "img", runtime: null };
+  const resolved = { model: "m", env: { AI_REVIEW_API_KEY: "endpoint-key" } };
 
-  const dry = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null, dryRun: true }, staged, item, token: "t", resolved: { model: "m", env: {} } }).join(" ");
-  assert.ok(dry.includes("node /action/src/review.mjs"), "the review runs");
-  assert.ok(!dry.includes("post.mjs"), "and nothing is posted");
+  const review = reviewArgv({ settings, staged, item, resolved }).join(" ");
+  assert.ok(review.includes("node /action/src/review.mjs"), "the review runs");
+  assert.ok(!review.includes("GITHUB_TOKEN="), "and it cannot post: a skip must not be able to reach the poster");
+  assert.ok(!review.includes("post.mjs"), "the poster is not the review's job");
+  assert.match(review, /AI_REVIEW_OUTCOME=\/io\/outcome\.json/, "it says what happened in a file");
+  assert.match(review, /AI_REVIEW_CONFIG_REF=origin\/main/, "and reads the repository's settings from the base commit");
 
-  const live = reviewArgv({ settings: { workdir: "/data", image: "img", runtime: null }, staged, item, token: "t", resolved: { model: "m", env: {} } }).join(" ");
-  assert.ok(live.includes("post.mjs"), "a normal run posts");
+  const post = postArgv({ settings, staged, item, token: "ghs_token" }).join(" ");
+  assert.ok(post.includes("node /action/src/post.mjs"));
+  assert.ok(post.includes("GITHUB_TOKEN=ghs_token"), "the token exists only here");
+  assert.ok(post.includes("-v /data/runs/x/work:/work:ro"), "the poster does not write the checkout");
+});
 
+test("a dry run is recorded as dry, not as reviewed", async () => {
+  const { dryAt } = await import("../src/service/ledger.mjs");
   const l = freshLedger();
   l.dry("geek/repo", 7, "f".repeat(40));
   assert.equal(l.done("geek/repo", 7, "f".repeat(40)), false, "a dry run leaves the commit to be reviewed for real");
+  assert.equal(l.dryAt("geek/repo", 7, "f".repeat(40)), true, "and is remembered as dry");
 });
 
 test("a review can be bounded by wall clock, because a turn count is not a time bound", async () => {
@@ -288,4 +299,76 @@ test("settings refuse a default model whose backend is missing, at startup", asy
   assert.throws(() => loadSettings(dir), /defaultBackend "nope" is not in backends/);
   write({ backends: { swap: { type: "made-up", baseUrl: "x" } } });
   assert.throws(() => loadSettings(dir), /type must be one of llama-swap, tiiny, none/);
+});
+
+// The bug both adversarial reviewers found: a model outage made review.mjs exit 0 as a skip, and `review.mjs && post.mjs`
+// ran the poster on it — an empty findings file, a `clean` anchor row, and a commit recorded as reviewed.
+test("a skipped review never reaches the poster", async () => {
+  const { reviewResult } = await import("../src/service/worker.mjs");
+  const settings = { dryRun: false };
+
+  const skipped = reviewResult({ settings, outcome: { skipped: "the box is busy" } });
+  assert.equal(skipped.skip, "the box is busy");
+  assert.ok(!skipped.post, "nothing is posted");
+
+  assert.equal(reviewResult({ settings, outcome: { ok: true } }).post, true, "a real review posts");
+  assert.equal(reviewResult({ settings: { dryRun: true }, outcome: { ok: true } }).dry, true, "a dry run does not");
+  assert.match(reviewResult({ settings, outcome: null }).failure, /no outcome/, "and silence is not a clean review");
+});
+
+test("the configuration fingerprint does not carry the backend keys the ledger would keep", async () => {
+  const { configFingerprint } = await import("../src/service/settings.mjs");
+  const settings = {
+    backends: { swap: { type: "llama-swap", baseUrl: "https://swap.example.internal/v1", key: "sk-secret-value" } },
+    model: "swap/qwen4",
+    defaultBackend: "swap",
+  };
+  const one = configFingerprint(settings);
+  assert.match(one, /^[0-9a-f]{16}$/, "opaque");
+  assert.ok(!one.includes("sk-secret"), "and it does not contain the key");
+  assert.notEqual(configFingerprint({ ...settings, model: "swap/other" }), one, "but a change still changes it");
+});
+
+test("a fork whose repository was deleted still fails closed", async () => {
+  const { decide } = await import("../src/service/poll.mjs");
+  const pull = {
+    number: 5,
+    state: "open",
+    draft: false,
+    head: { sha: "a".repeat(40), repo: null }, // GitHub's answer for a fork whose repository is gone
+    base: { ref: "main" },
+    user: { login: "someone" },
+    created_at: new Date().toISOString(),
+  };
+  const { queue, skipped } = decide({
+    repo: "geek/repo",
+    pulls: [pull],
+    ledger: { done: () => false, dryAt: () => false },
+    trust: { sameRepo: true, authors: [] },
+    maxAgeMinutes: 60,
+  });
+  assert.equal(queue.length, 0, "not reviewed");
+  assert.match(skipped[0].reason, /from a fork/);
+});
+
+test("a dry row stops being re-reviewed only while the deployment is still dry", async () => {
+  const { decide } = await import("../src/service/poll.mjs");
+  const sha = "b".repeat(40);
+  const pull = {
+    number: 6,
+    state: "open",
+    draft: false,
+    head: { sha, repo: { full_name: "geek/repo" } },
+    base: { ref: "trunk" },
+    user: { login: "geek" },
+    created_at: new Date().toISOString(),
+  };
+  const ledger = { done: () => false, dryAt: (repo, pr, at) => at === sha };
+
+  const dry = decide({ repo: "geek/repo", pulls: [pull], ledger, trust: { sameRepo: true, authors: [] }, maxAgeMinutes: 60, dryRun: true });
+  assert.equal(dry.queue.length, 0, "a dry run is terminal while dryRun is on");
+
+  const live = decide({ repo: "geek/repo", pulls: [pull], ledger, trust: { sameRepo: true, authors: [] }, maxAgeMinutes: 60, dryRun: false });
+  assert.equal(live.queue.length, 1, "and eligible again once it is off");
+  assert.equal(live.queue[0].base, "trunk", "the base branch comes from the pull request, not a constant");
 });

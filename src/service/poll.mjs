@@ -6,7 +6,7 @@
 
 const ageMinutes = (iso) => (Date.now() - Date.parse(iso)) / 60000;
 
-export function decide({ repo, pulls, ledger, trust, maxAgeMinutes }) {
+export function decide({ repo, pulls, ledger, trust, maxAgeMinutes, dryRun = false }) {
   const queue = [];
   const skipped = [];
   for (const pull of pulls) {
@@ -25,7 +25,9 @@ export function decide({ repo, pulls, ledger, trust, maxAgeMinutes }) {
       continue;
     }
     // A fork is somebody else's code. The allowlist is the other half of the same idea: review people you trust.
-    if (trust.sameRepo && pull.head.repo?.full_name && pull.head.repo.full_name.toLowerCase() !== repo.toLowerCase()) {
+    // Fails closed: GitHub answers head.repo: null for a fork whose repository was deleted, and the old test skipped
+    // only when a name was present, which let exactly that case through.
+    if (trust.sameRepo && (pull.head.repo?.full_name || "").toLowerCase() !== repo.toLowerCase()) {
       skip("from a fork");
       continue;
     }
@@ -37,11 +39,26 @@ export function decide({ repo, pulls, ledger, trust, maxAgeMinutes }) {
       skip("already reviewed at this commit");
       continue;
     }
+    // A dry run reviewed this commit without posting. It stays reviewed while the deployment is still dry; turning
+    // dryRun off makes it eligible again, which is why it is recorded separately from done.
+    if (dryRun && ledger.dryAt(repo, pull.number, sha)) {
+      skip("reviewed in a dry run");
+      continue;
+    }
     if (ageMinutes(pull.created_at) > maxAgeMinutes) {
       skip(`older than ${maxAgeMinutes} minutes`);
       continue;
     }
-    queue.push({ repo, pr: pull.number, sha, title: pull.title || "", author: pull.user?.login || "" });
+    queue.push({
+      repo,
+      pr: pull.number,
+      sha,
+      title: pull.title || "",
+      author: pull.user?.login || "",
+      // The default branch is a property of the repository, not a constant: fetching refs/heads/main on a repository
+      // that uses another name fails the fetch, and that failure aborted the whole poll for every repository.
+      base: pull.base?.ref || "main",
+    });
   }
   return { queue, skipped };
 }

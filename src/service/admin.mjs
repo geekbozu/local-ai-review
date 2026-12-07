@@ -53,7 +53,7 @@ export function admin({ settings, ledger, force, log = console.error }) {
         if (!settings.repos.includes(`${owner}/${name}`)) return reply(res, 400, { error: `${owner}/${name} is not a watched repository` });
         try {
           const outcome = await force({ repo: `${owner}/${name}`, pr });
-          return reply(res, 200, outcome);
+          return reply(res, outcome.outcome === "busy" ? 409 : 200, outcome);
         } catch (err) {
           log(`[admin] forced review failed: ${err.message}`);
           return reply(res, 500, { error: err.message });

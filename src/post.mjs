@@ -167,8 +167,11 @@ async function main() {
   // Seven characters, because the table is read by people. Both sides are shortened before they are compared, or a
   // full sha and its own short form would be two rows for one commit.
   const sha = String(full).slice(0, 7);
-  const result = fresh.length
-    ? `${fresh.length} inline comment${fresh.length === 1 ? "" : "s"}${outside.length ? `, ${outside.length} outside` : ""}`
+  // `skipped` is the count the dedupe suppressed, and it was found: the line-level comment for it exists on an earlier
+  // commit, so calling this commit clean would be a claim about the code that the reviewer did not make.
+  const found = fresh.length + skipped;
+  const result = found
+    ? `${found} inline comment${found === 1 ? "" : "s"}${fresh.length ? "" : " (already posted)"}${outside.length ? `, ${outside.length} outside` : ""}`
     : outside.length
     ? `${outside.length} outside`
     : "clean";

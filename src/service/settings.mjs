@@ -3,6 +3,7 @@
 // Deliberately not `.ai-review.json`: that file is written by the pull request under review, and this decides *whether*
 // a pull request is reviewed at all. A PR that could widen its own allowlist would be reviewing itself in.
 
+import { createHash } from "node:crypto";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -22,6 +23,9 @@ const DEFAULTS = {
   // Review, but do not post. The findings land in /data/logs with the transcript, and the ledger records "dry" so the
   // same commit is still reviewed for real later.
   dryRun: false,
+  // A container that never exits blocks the only worker there is, and a PR controls maxTurns and its own time budget.
+  // The bound is the poller's: 0 means no bound, which is only sane when a person is watching.
+  reviewTimeoutMinutes: 120,
   // A review is not allowed to hold the queue forever. SmallTide spends 60-90 s per turn on this repository and the turn
   // cap alone permits ninety minutes; measured: a two-file review was still reading at 13 turns and 11 minutes when it
   // was stopped by hand. 0 leaves it to the action's own default.
@@ -100,6 +104,9 @@ function validate(s, file) {
     throw new Error(`${file}: trust.authors must be an array of logins`);
   }
   if (typeof s.dryRun !== "boolean") throw new Error(`${file}: dryRun must be true or false`);
+  if (!Number.isFinite(s.reviewTimeoutMinutes) || s.reviewTimeoutMinutes < 0) {
+    throw new Error(`${file}: reviewTimeoutMinutes must be a number of minutes, 0 for none`);
+  }
   if (!Number.isFinite(s.timeBudgetMinutes) || s.timeBudgetMinutes < 0) throw new Error(`${file}: timeBudgetMinutes must be a number of minutes`);
   if (s.admin.port !== null && (!Number.isInteger(s.admin.port) || s.admin.port < 1 || s.admin.port > 65535)) {
     throw new Error(`${file}: admin.port must be null or a TCP port`);
@@ -108,4 +115,11 @@ function validate(s, file) {
   validateBackends(s, file);
   // A runtime the daemon does not have fails at `docker run`, one container per PR, which is the worst way to find out.
   s.runtime = s.runtime || null;
+}
+
+// What the ledger records about a blocked row, so the poll after it can stay quiet. A hash, because the ledger is
+// served by the admin API and the backends in it carry their keys: what matters is that a change happened, not what it
+// was.
+export function configFingerprint(s) {
+  return createHash("sha256").update(JSON.stringify([s.backends, s.model, s.defaultBackend])).digest("hex").slice(0, 16);
 }

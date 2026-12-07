@@ -52,9 +52,13 @@ export async function run(options = {}) {
 
   // AI_REVIEW_ALLOW_DEFAULTS is the service saying it chose this repository: a repository that never opted in is still
   // reviewed, with defaults. The action keeps the opt-in, because any repository can add a workflow.
-  const config = loadConfig() || (env.AI_REVIEW_ALLOW_DEFAULTS ? defaultConfig() : null);
+  // The service names the base commit, so the repository's settings are the ones on the base branch: a pull request that
+  // changes the rules, the instructions or the budget must not be reviewed under its own version.
+  const fromRef = env.AI_REVIEW_CONFIG_REF ? loadConfigFromRef(env.AI_REVIEW_CONFIG_REF, workspace) : null;
+  const config = fromRef || loadConfig() || (env.AI_REVIEW_ALLOW_DEFAULTS ? defaultConfig() : null);
   if (!config) {
     console.log(`No .ai-review.json at the repo root: this repository has not opted in. Nothing to do.`);
+    writeOutcome({ skipped: "not opted in" });
     return { skipped: "not opted in" };
   }
 
@@ -104,6 +108,7 @@ export async function run(options = {}) {
   const touched = touchedPaths(files);
   if (!touched.length) {
     console.log("The change is empty; nothing to review.");
+    writeOutcome({ skipped: "empty diff" });
     return { skipped: "empty diff" };
   }
 
@@ -294,7 +299,10 @@ export async function run(options = {}) {
   // The agent: the step owns the child's lifetime and returns the raw stream.
   const events = await runAgent({
     argv: childArgv,
-    childEnv: sandbox ? null : childEnv,
+    // Under bwrap the child's environment is set by the sandbox argv (--clearenv and --setenv), so handing it an env here
+    // would be pointless. Under the container boundary there is no bwrap: without this the child got PATH and nothing
+    // else — no model configuration, no findings path — so every review on a gVisor host failed as environmental.
+    childEnv: boundary === "bwrap" && sandbox ? null : childEnv,
     eventsFile,
     transcriptFile,
     pathEnv: env.PATH,
@@ -436,6 +444,7 @@ export async function run(options = {}) {
     rmSync(agentDir, { recursive: true, force: true });
   } catch {}
 
+  writeOutcome({ ok: true, outcome: result?.outcome ?? "reported" });
   console.log(JSON.stringify({ ...result, config: undefined }));
 
   // Errors that the agent recovered from are reported and not fatal: a review that lost one request and finished is a
@@ -461,6 +470,15 @@ export const environmental = (message) => ENVIRONMENTAL.some((re) => re.test(Str
 
 // A loader knows whether the box was down (skip) or refused (fail), and that knowledge beats a regex over the message.
 // Without it the failure this step exists for — a box that never comes up — turned a green PR red.
+// One file, one meaning: the poller reads it to decide whether there is anything to post. Absent or unreadable means
+// "no usable result", which is safer than guessing from a log.
+function writeOutcome(value) {
+  if (!process.env.AI_REVIEW_OUTCOME) return;
+  try {
+    writeFileSync(process.env.AI_REVIEW_OUTCOME, JSON.stringify(value) + "\n");
+  } catch {}
+}
+
 export const skippable = (err) => (typeof err?.environmental === "boolean" ? err.environmental : environmental(err?.message || err));
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -473,6 +491,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 skip-reason=${reason}
 `);
       console.error(`::notice::AI review skipped, outside the action's control: ${reason}`);
+      // A skip is not a review. The action keeps exit 0 so CI stays green with a stated notice; the service needs to know,
+      // because a container whose model was down must not go on to run the poster.
+      try {
+        writeFileSync(process.env.AI_REVIEW_OUTCOME, JSON.stringify({ skipped: reason }) + "\n");
+      } catch {}
       process.exit(0);
     }
     console.error(err);

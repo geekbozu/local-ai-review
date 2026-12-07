@@ -52,6 +52,10 @@ export function ledger(file) {
       const row = rows[key(repo, pr)];
       return row && row.state === "blocked" ? row : null;
     },
+    dryAt(repo, pr, sha) {
+      const row = rows[key(repo, pr)];
+      return Boolean(row && row.state === "dry" && row.sha === sha);
+    },
     // Reviewed without posting: the commit is still unreviewed, so a later real run picks it up.
     dry(repo, pr, sha) {
       rows[key(repo, pr)] = { sha, state: "dry", at: new Date().toISOString() };

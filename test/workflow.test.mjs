@@ -108,7 +108,8 @@ test("every tool the findings extension registers is offered to the client", () 
   assert.ok(registered.length >= 3, `expected the finding tools, parsed ${JSON.stringify(registered)}`);
 
   const workflow = readFileSync(join(root, "src", "review.mjs"), "utf8");
-  const offered = workflow.match(/"--tools",\s*"([^"]+)"/)[1].split(",");
+  // The set may be overridden for a sweep, so read the fallback - the value a review runs with by default.
+  const offered = workflow.match(/"--tools",\s*(?:process\.env\.AI_REVIEW_TOOLS\s*\|\|\s*)?"([^"]+)"/)[1].split(",");
   for (const name of registered) assert.ok(offered.includes(name), `${name} is registered but not offered to the client`);
 
   // The other direction, which is the same defect with the opposite sign: a name left in --tools after its tool was

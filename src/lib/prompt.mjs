@@ -181,10 +181,10 @@ The review has two endings and silence is not one of them:
   confirmed and did not file is lost; nothing after finish_review is posted.
 - **you found nothing** — call finish_review with clean: true. A clean review is a conclusion reached, not a turn saved.
 
-When the changed hunks have been checked against the classes above and the paths that reach them have been followed,
-finish. A budget running out is not a conclusion, and neither is a count of findings — but neither is one more look: if
-another read would not change what you file, say so and call finish_review. A turn that ends in thought, or in prose
-describing a call you meant to make, is not an ending: the harness records it as a review that stalled.`;
+The review is complete when every changed hunk has been checked against the classes above and the paths that reach them
+have been followed — not when a budget runs out, and not when you have found a certain number of things. A turn that ends
+in thought, or in prose describing a call you meant to make, is not an ending: the harness records it as a review that
+stalled.`;
 
 export function buildPrompt({ touched, baseRef, stats, contextWindow = 262144, severityFloor = "low", hints, instructions = [] }) {
   const counts = new Map((stats?.perFile ?? []).map((f) => [f.path, f]));

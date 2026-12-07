@@ -32,7 +32,13 @@ export default function (pi) {
     const command = String(event?.args?.command ?? event?.arguments?.command ?? "");
     if (!command) return;
 
-    const paths = new Set((command.match(PATHS) || []).filter((p) => !p.includes("node_modules")));
+    // One file has several spellings: `./src/x.mjs` and `src/x.mjs` are the same file, and counting them apart let a run
+    // read the same file seven times without ever reaching the limit. Measured: 5 + 2 for one test file.
+    const paths = new Set(
+      (command.match(PATHS) || [])
+        .filter((p) => !p.includes("node_modules"))
+        .map((p) => p.replace(/^\.\//, "").replace(/\/{2,}/g, "/")),
+    );
     let worst = null;
     for (const path of paths) {
       const times = (touched.get(path) || 0) + 1;

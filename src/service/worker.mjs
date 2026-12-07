@@ -99,9 +99,11 @@ export function reviewResult({ settings, outcome }) {
   return { post: true };
 }
 
+// The child's output goes to this process's output as it arrives, as well as into the run's log file. A review takes
+// minutes and says what it is doing while it does it: capturing it until the end turns a working review into silence.
 const runChild = (file, argv, options) =>
   new Promise((resolve, reject) => {
-    execFile(file, argv, options, (err, stdout, stderr) => {
+    const child = execFile(file, argv, { ...options, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
         err.stdout = stdout;
         err.stderr = stderr;
@@ -109,6 +111,8 @@ const runChild = (file, argv, options) =>
       }
       resolve(stdout);
     });
+    child.stdout?.on("data", (chunk) => process.stdout.write(chunk));
+    child.stderr?.on("data", (chunk) => process.stderr.write(chunk));
   });
 
 export function worker({ settings, tokenFor, log = console.error, spawn = runChild }) {

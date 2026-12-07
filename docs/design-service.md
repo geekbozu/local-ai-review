@@ -98,6 +98,23 @@ A host with gVisor sets `runtime: "runsc"` in `service.json` and `sandbox: "cont
 `.ai-review.json`; bwrap is then redundant. Where gVisor is not available the default `bwrap` stays, and the Docker
 container is the outer boundary.
 
+## Deployment check
+
+The service has run on a Windows box with Docker and bwrap inside it, and nowhere else. Before it is trusted with
+anybody's repository, these are the things that have never been exercised. Each one fails loudly if it is wrong, which
+is why they can be checked in an afternoon:
+
+1. **gVisor actually runs.** `docker info | grep -i runc` shows `runsc` registered; `service.json` says
+   `"runtime": "runsc"`; the repository's `.ai-review.json` says `"sandbox": "container"`. Force a review and confirm the
+   container was `runsc`, not the default runtime — `docker inspect` while it runs, and `docker run --runtime runsc` fails
+   outright on a host without it, so a completed review is not nothing.
+2. **The key is unreachable from a review.** Inside the review container, `/data` does not exist and `ls /` shows only
+   `/work`, `/io`, `/action`. This is the claim the doc makes twice and nothing tests.
+3. **Cleanup after a kill.** Start a review, kill the poller, start it again: the log says how many run folders it removed,
+   `runs/` is empty, and `docker ps --filter label=ai-review-worker` shows nothing.
+4. **A clean review leaves one comment that updates**, not a comment per push. `dryRun: true` first, so nothing lands on
+   somebody's pull request while checking.
+
 ## Running it
 
 ```bash

@@ -3,7 +3,7 @@
 // One worker, because one model box serves one request at a time. That is a property of the hardware, not a preference:
 // two reviews at once do not halve the wall time, they corrupt both.
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { loadSettings } from "./settings.mjs";
 import { github } from "./github.mjs";
@@ -16,8 +16,19 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function main({ log = console.error, once = false } = {}) {
   const settings = loadSettings();
-  mkdirSync(join(settings.workdir, "runs"), { recursive: true });
+  const runs = join(settings.workdir, "runs");
+  mkdirSync(runs, { recursive: true });
   mkdirSync(join(settings.workdir, "mirrors"), { recursive: true });
+
+  // There is one worker, so at start nothing is in flight: anything left in runs/ is a folder a killed poller never got
+  // to clean up, and the review container that was using it is gone too. Swept before the first poll rather than by age,
+  // because a clock is not evidence about who is using a directory.
+  let swept = 0;
+  for (const entry of readdirSync(runs)) {
+    rmSync(join(runs, entry), { recursive: true, force: true });
+    swept += 1;
+  }
+  if (swept) log(`[start] removed ${swept} run folder${swept === 1 ? "" : "s"} left by an earlier process`);
 
   const gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, log });
   const ledger = openLedger(join(settings.workdir, "ledger.json"));

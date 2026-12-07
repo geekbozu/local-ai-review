@@ -22,7 +22,6 @@ export async function main({ log = console.error, once = false } = {}) {
   const runs = join(settings.workdir, "runs");
   mkdirSync(runs, { recursive: true });
 
-
   const ledger = openLedger(join(settings.workdir, "ledger.json"));
   let gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, log });
   const tokenFor = (repo) => gh.tokenFor(repo);
@@ -126,15 +125,6 @@ export async function main({ log = console.error, once = false } = {}) {
   // What a block was decided under. Unchanged config, unchanged answer: a blocked row is skipped rather than cloned again
   // every poll, and fixing the setting is what retries it.
   const configKey = () => configFingerprint(settings);
-
-  // There is one worker, so at start nothing is in flight: anything left in runs/ is a folder a killed poller never got to
-  // clean up, and the review container that was using it is gone too.
-  let swept = 0;
-  for (const entry of readdirSync(runs)) {
-    rmSync(join(runs, entry), { recursive: true, force: true });
-    swept += 1;
-  }
-  if (swept) log(`[start] removed ${swept} run folder${swept === 1 ? "" : "s"} left by an earlier process`);
 
   // A listening server keeps the process alive; --once is one tick and an exit, so no API in that mode.
   if (settings.admin.port && !once) admin({ getSettings: () => settings, dir: settings.workdir, reload, ledger, force, log });

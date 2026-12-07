@@ -100,14 +100,86 @@ export function listSessions({ workdir, runs = {} }) {
   return [...live, ...stored].sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
 }
 
+// The transcript is a plain-text format this repository produces (see lib/transcript.mjs): a `--- turn n · meta` header,
+// then the model's own words, [thinking] blocks, [tool] calls and [result]s, closed by `===` and a summary line. Parsing
+// it here keeps the format in one place — the writer — and lets the page show turns, tools and results as such.
+export function parseTrace(text) {
+  const turns = [];
+  const lines = String(text || "").split(String.fromCharCode(10));
+  let current = null;
+  let summary = null;
+  let inThinking = false;
+
+  const block = (current, kind) => {
+    const b = { kind, text: [] };
+    current.blocks.push(b);
+    return b;
+  };
+
+  for (const line of lines) {
+    const turn = /^--- turn (\d+) · (.*)$/.exec(line);
+    if (turn) {
+      current = { n: Number(turn[1]), meta: turn[2].split(" · ").filter(Boolean), blocks: [] };
+      turns.push(current);
+      inThinking = false;
+      continue;
+    }
+    if (line.trim() === "===") {
+      current = null;
+      continue;
+    }
+    if (!current) {
+      if (line.trim() && !summary) summary = line.trim();
+      continue;
+    }
+    if (line.trim() === "[thinking]") {
+      block(current, "thinking");
+      inThinking = true;
+      continue;
+    }
+    const tool = /^\[tool\] (\S+)\s*(.*)$/.exec(line);
+    if (tool) {
+      block(current, "tool").text.push(`${tool[1]}`);
+      current.blocks[current.blocks.length - 1].args = tool[2] || "";
+      inThinking = false;
+      continue;
+    }
+    const result = /^\[result( ERROR)?\] (.*)$/.exec(line);
+    if (result) {
+      const b = block(current, "result");
+      b.error = Boolean(result[1]);
+      b.text.push(result[2]);
+      inThinking = false;
+      continue;
+    }
+    if (!line.trim()) {
+      inThinking = false;
+      continue;
+    }
+    const last = current.blocks[current.blocks.length - 1];
+    if (inThinking && last?.kind === "thinking") last.text.push(line);
+    else if (last?.kind === "text") last.text.push(line);
+    else block(current, "text").text.push(line);
+  }
+
+  for (const t of turns) {
+    for (const b of t.blocks) if (!b.args) b.text = b.text.join("\n").trim();
+  }
+  return { summary, turns };
+}
+
 export function readSession({ workdir, id }) {
   const live = String(id).startsWith("live:");
   const dir = live ? join(workdir, "runs", String(id).slice(5), "io") : join(workdir, DIR, String(id));
   const meta = live ? {} : readMeta(dir);
   if (!existsSync(dir)) throw new Error(`no session ${id}`);
   const transcript = join(dir, "transcript.md");
-  if (existsSync(transcript)) return { ...meta, live, markdown: readFileSync(transcript, "utf8") };
-  const events = join(dir, "events.jsonl");
-  if (!existsSync(events)) throw new Error(`session ${id} has no trace yet`);
-  return { ...meta, live, markdown: renderTranscript(readFileSync(events, "utf8").split(String.fromCharCode(10))) };
+  const text = existsSync(transcript)
+    ? readFileSync(transcript, "utf8")
+    : existsSync(join(dir, "events.jsonl"))
+    ? renderTranscript(readFileSync(join(dir, "events.jsonl"), "utf8").split(String.fromCharCode(10)))
+    : null;
+  if (text === null) throw new Error(`session ${id} has no trace yet`);
+  const parsed = parseTrace(text);
+  return { ...meta, live, summary: parsed.summary, turns: parsed.turns, markdown: text };
 }

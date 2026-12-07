@@ -101,7 +101,23 @@
   #viewer[hidden] { display: none; }
   .viewer-panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); display: flex; flex-direction: column; max-width: 60rem; width: 100%; max-height: 100%; }
   .viewer-panel .head { padding: .7rem 1rem; border-bottom: 1px solid var(--line); }
-  #viewer-body { margin: 0; padding: 1rem; overflow: auto; font: .82rem/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #viewer-body { margin: 0; padding: 0 1rem 1rem; overflow: auto; }
+  .turn { border-bottom: 1px solid var(--line); padding: .8rem 0; }
+  .turn:last-child { border-bottom: 0; }
+  .turn-head { display: flex; gap: .6rem; align-items: baseline; cursor: pointer; }
+  .turn-head b { font-size: .85rem; }
+  .turn-meta { color: var(--muted); font-size: .76rem; display: flex; gap: .4rem; flex-wrap: wrap; }
+  .turn-meta span { background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 0 .45rem; }
+  .turn-body { margin-top: .5rem; display: flex; flex-direction: column; gap: .5rem; }
+  .turn.collapsed .turn-body { display: none; }
+  .blk-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .blk-think { color: var(--muted); font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 2px solid var(--line); padding-left: .6rem; }
+  .blk-tool { display: flex; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
+  .blk-tool .name { font-weight: 600; font-size: .82rem; background: var(--info-bg); color: var(--accent); border-radius: .3rem; padding: 0 .4rem; }
+  .blk-tool .args { font: .78rem ui-monospace, monospace; color: var(--muted); overflow-wrap: anywhere; }
+  .blk-result { font: .76rem ui-monospace, monospace; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: .35rem; padding: .35rem .5rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
+  .blk-result.error { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
+  #viewer-summary { padding: .5rem 1rem; border-bottom: 1px solid var(--line); color: var(--muted); font-size: .82rem; }
 </style>
 
 <main>
@@ -266,7 +282,8 @@
       <h2 id="viewer-h">trace</h2>
       <div class="row"><span class="small muted" id="viewer-note"></span><button class="ghost" data-action="close-viewer">close</button></div>
     </div>
-    <pre id="viewer-body"></pre>
+    <div id="viewer-summary"></div>
+    <div id="viewer-body"></div>
   </div>
 </div>
 
@@ -471,6 +488,13 @@ document.addEventListener("click", async (event) => {
     if (action === "reload") return await load();
     if (action === "close-viewer") return closeViewer();
     if (action === "view-session") return await openViewer(target.dataset.id);
+    if (action === "toggle-turn") {
+      const n = Number(target.dataset.n);
+      if (collapsed.has(n)) collapsed.delete(n);
+      else collapsed.add(n);
+      target.parentElement.classList.toggle("collapsed");
+      return undefined;
+    }
     if (action === "unwatch") {
       if (!confirm(`Stop watching ${target.dataset.repo}? Its ledger rows are kept.`)) return;
       state.config = await api("/repos", { method: "PUT", body: JSON.stringify({ repos: state.config.repos.filter((r) => r !== target.dataset.repo) }) });
@@ -552,9 +576,40 @@ document.addEventListener("submit", async (event) => {
   }
 });
 
+// The trace, as turns. Each turn is collapsed/expanded by clicking its header; the newest turn starts open and older ones
+// stay as the reader left them.
+let collapsed = new Set();
+
+function renderTrace(session) {
+  const body = $("#viewer-body");
+  $("#viewer-summary").textContent = session.summary || (session.live ? "waiting for the first turn…" : "");
+  const turns = session.turns || [];
+  if (!turns.length) {
+    body.innerHTML = `<p class="muted small">${session.live ? "The review has started; its first turn is still running." : "No turns were recorded."}</p>`;
+    return;
+  }
+  body.innerHTML = turns.map((t) => {
+    const isCollapsed = collapsed.has(t.n);
+    const meta = (t.meta || []).map((m) => `<span>${esc(m)}</span>`).join("");
+    const blocks = (t.blocks || []).map((b) => {
+      if (b.kind === "thinking") return `<div class="blk-think">${esc(b.text)}</div>`;
+      if (b.kind === "tool") return `<div class="blk-tool"><span class="name">${esc(b.text)}</span><span class="args">${esc(b.args || "")}</span></div>`;
+      if (b.kind === "result") return `<div class="blk-result${b.error ? " error" : ""}">${esc(b.text)}</div>`;
+      return `<div class="blk-text">${esc(b.text)}</div>`;
+    }).join("");
+    return `<div class="turn${isCollapsed ? " collapsed" : ""}" data-turn="${t.n}">
+      <div class="turn-head" data-action="toggle-turn" data-n="${t.n}">
+        <b>turn ${t.n}</b><div class="turn-meta">${meta}</div>
+      </div>
+      <div class="turn-body">${blocks}</div>
+    </div>`;
+  }).join("");
+}
+
 // The viewer is the agent's trace: turns, tool calls, what came back. Live sessions re-read every few seconds, because a
 // review takes minutes and the interesting part is the step it is on.
 let viewerTimer = null;
+let lastTrace = null;
 
 async function openViewer(id) {
   const viewer = $("#viewer");
@@ -565,10 +620,13 @@ async function openViewer(id) {
     try {
       const session = await api(`/sessions/${encodeURIComponent(id)}`);
       $("#viewer-h").textContent = `${session.repo || ""} #${session.pr ?? ""} ${String(session.sha || "").slice(0, 7)}`;
-      $("#viewer-note").textContent = session.live ? "live — refreshing" : `${session.turns ?? "?"} turns · ${session.outcome || ""}`;
-      const atBottom = $("#viewer-body").scrollTop + $("#viewer-body").clientHeight >= $("#viewer-body").scrollHeight - 40;
-      $("#viewer-body").textContent = session.markdown || "(empty trace)";
-      if (atBottom) $("#viewer-body").scrollTop = $("#viewer-body").scrollHeight;
+      $("#viewer-note").textContent = session.live ? "live — refreshing" : `${(session.turns || []).length} turns · ${session.outcome || ""}`;
+      // Only rebuild when something actually changed: a live trace that re-renders every two seconds steals text selection.
+      const fingerprint = JSON.stringify([session.summary, (session.turns || []).map((t) => [t.n, t.meta, t.blocks.length])]);
+      if (fingerprint !== lastTrace) {
+        lastTrace = fingerprint;
+        renderTrace(session);
+      }
       if (!session.live) {
         clearInterval(viewerTimer);
         viewerTimer = null;
@@ -578,8 +636,9 @@ async function openViewer(id) {
     }
   };
   clearInterval(viewerTimer);
+  lastTrace = null;
   await draw();
-  if (!viewerTimer) viewerTimer = setInterval(draw, 4000);
+  if (!viewerTimer) viewerTimer = setInterval(draw, 2000);
 }
 
 function closeViewer() {

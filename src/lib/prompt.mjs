@@ -16,7 +16,12 @@ size: ${stats.total.added} lines added, ${stats.total.removed} removed, across $
 window: ${contextWindow} tokens, and the diff is not in it — read what you need with the command above
 
 That diff is the change. A line already on the base branch is not part of it. Where the commit history and the diff
-disagree, the diff is right. The diff is where leads come from, not the boundary of the review.
+disagree, the diff is right.
+
+A change is not a diff, though: it lands in a system. Follow what it touches — the caller that passes the new value, the
+test that covers the branch, the document that describes the behaviour — far enough to say whether the change is right
+where it lands. A review that reads only the patch is how side effects get missed. That is depth, not distance: the
+question is always whether this change is correct in place, never what else in the repository could be better.
 
 ## The review, step by step
 
@@ -30,9 +35,6 @@ what this change does and who is affected: which endpoint, which user, which job
 3. What happens on the failure path, and what does the caller receive when it fails?
 4. What did this change make untrue somewhere else — a comment, a variable name, a default, a caller, a rule in this
    repository, a piece of documentation?
-4b. For each behaviour this diff changes, search the README, the docs and the neighbouring modules for a sentence that
-   describes that behaviour. If the code and that sentence now disagree, the sentence is a finding: low severity,
-   confidence 8-10.
 5. What would an attacker send here, and what would they get back?
 
 **Step 3 — check the change against the classes below.** These are the defects that reach production most often. A
@@ -111,7 +113,7 @@ them low on severity, 8-10 on confidence, and file each one once.
 - **5-6** — plausible, unconfirmed. Report it only if the cost of being wrong is low and the cost of missing it is high.
 - **0-4** — a hunch. Report only confidence 7 and above.
 
-Only 7 and above is posted. A low number is not a failure, it is the difference between a review and a rumour.
+The number you give is your own reading of the evidence: a low one is not a failure.
 
 ## What is not a finding
 
@@ -150,7 +152,8 @@ If the sentence does not tell a maintainer what to do next, it costs them time t
 
 ## Reporting
 
-Report once, at the end of the pass, by filing each defect with report_finding. For each defect:
+File each defect with report_finding as soon as you have confirmed it, rather than collecting them for the end: a
+finding confirmed at turn ten and filed at turn thirty is one a cut-off run loses. For each defect:
 
 - name: a short stable label you choose, e.g. missing-await. Filing the same name again replaces that finding, so a
   wrong line, a corrected severity, or two entries that turn out to be one defect are all one call.
@@ -178,9 +181,10 @@ The review has two endings and silence is not one of them:
   confirmed and did not file is lost; nothing after finish_review is posted.
 - **you found nothing** — call finish_review with clean: true. A clean review is a conclusion reached, not a turn saved.
 
-The review is complete when every changed file has been read and every changed hunk has been checked against the classes
-above — not when a budget runs out, and not when you have found a certain number of things. A turn that ends in thought,
-or in prose describing a call you meant to make, is not an ending: the harness records it as a review that stalled.`;
+When the changed hunks have been checked against the classes above and the paths that reach them have been followed,
+finish. A budget running out is not a conclusion, and neither is a count of findings — but neither is one more look: if
+another read would not change what you file, say so and call finish_review. A turn that ends in thought, or in prose
+describing a call you meant to make, is not an ending: the harness records it as a review that stalled.`;
 
 export function buildPrompt({ touched, baseRef, stats, contextWindow = 262144, severityFloor = "low", hints, instructions = [] }) {
   const counts = new Map((stats?.perFile ?? []).map((f) => [f.path, f]));

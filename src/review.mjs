@@ -246,7 +246,11 @@ export async function run(options = {}) {
     // codemode lets the agent do several lookups in one turn â€” grep a name across four files, filter the result,
     // then read the two lines that mattered â€” instead of a round trip each. On a device that serves one request at a
     // time, turns are the expensive unit.
-    "--tools", "read,bash,edit,write,grep,find,ls,codemode,report_finding,list_findings,finish_review",
+    // Only the reporting contract is declared. Every data tool - read, bash, grep, find, ls - is reachable from a
+    // codemode script, and a script is one turn. Enabling codemode was not enough: a model with bash in front of it uses
+    // bash, and a run of twenty-six one-liners re-prefilled the whole conversation each time. Declaring the script tool
+    // and nothing else is what makes several lookups share a turn.
+    "--tools", "codemode,report_finding,list_findings,finish_review",
     // Standing instructions belong in the system prompt, where they are weighted more heavily than a user message.
     // The user message is then only the kickoff, and the change's facts are in the system prompt too.
     "--append-system-prompt", systemPromptFile,

@@ -57,6 +57,12 @@ export function loadSettings(dir = process.env.AI_REVIEW_DATA || "/data") {
   } catch (err) {
     throw new Error(`${file} is not valid JSON: ${err.message}`);
   }
+  return validateSettings(raw, file);
+}
+
+// Defaults, then the file, then the nested objects merged field by field. Exported because the admin API validates an
+// edit before it writes it: the same rules decide whether a file is loadable and whether a write is allowed.
+export function validateSettings(raw, label = "service.json") {
   const settings = {
     ...DEFAULTS,
     ...raw,
@@ -64,7 +70,7 @@ export function loadSettings(dir = process.env.AI_REVIEW_DATA || "/data") {
     trust: { ...DEFAULTS.trust, ...(raw.trust || {}) },
     admin: { ...DEFAULTS.admin, ...(raw.admin || {}) },
   };
-  validate(settings, file);
+  validate(settings, label);
   return settings;
 }
 

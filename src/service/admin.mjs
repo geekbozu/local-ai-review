@@ -1,68 +1,125 @@
-// The admin API.
+// The admin API and the page that drives it.
 //
-// A service in a container with no way in is a service you debug through `docker logs` and restart by hand. This is the
-// smallest thing that avoids that: liveness, what the ledger thinks, and a way to force one review so the whole path can
-// be exercised without waiting for somebody to open a pull request.
+// A service in a container with no way in is a service you debug through `docker logs` and restart by hand. This is what
+// avoids that: status, the configuration, and a way to force one review so the whole path can be exercised without
+// waiting for somebody to open a pull request.
 //
-// No authentication here, on purpose. Whoever can reach this port can already read the App key from the volume, so a
-// token would be decoration on the wrong layer: the deployment puts this behind a proxy or a private network, and the
-// port is never published.
+// No authentication, on purpose. Whoever can reach this port can already read the App key from the volume, so a token
+// here would be decoration on the wrong layer: the deployment puts this behind a proxy or a private network, and the port
+// is never published.
 
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { mergeBackends, redact, updateService } from "./config.mjs";
 
 const reply = (res, status, body) => {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body, null, 2));
 };
 
-export function admin({ settings, ledger, force, log = console.error }) {
-  const { port } = settings.admin;
+// A request body that never ends is a stuck connection; nothing here needs more than a repository list.
+const body = (req) =>
+  new Promise((resolve, reject) => {
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+      if (raw.length > 1024 * 1024) {
+        req.destroy();
+        reject(new Error("body too large"));
+      }
+    });
+    req.on("end", () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new Error('body must be JSON: {"repo":"owner/name","pr":12}'));
+      }
+    });
+    req.on("error", reject);
+  });
+
+// Everything the page may change, and nothing else. `app` and `image` are the deployment's, not the operator's: an
+// App id is created in GitHub's UI and an image is pinned by whoever built it.
+const EDITABLE = ["repos", "model", "defaultBackend", "dryRun", "pollSeconds", "maxAgeMinutes", "timeBudgetMinutes", "reviewTimeoutMinutes", "trust", "owners", "backends"];
+
+export function admin({ getSettings, dir, reload, ledger, force, log = console.error }) {
+  const { port } = getSettings().admin;
+  const page = readFileSync(new URL("./ui.html", import.meta.url), "utf8");
+
+  const patch = (patchBody) => {
+    const unknown = Object.keys(patchBody).filter((k) => !EDITABLE.includes(k));
+    if (unknown.length) throw new Error(`${unknown.join(", ")} cannot be changed here`);
+    // Validated by updateService, which writes nothing when the result would not load.
+    const next = updateService(dir, (raw) => {
+      const merged = { ...raw, ...patchBody };
+      if (patchBody.backends) merged.backends = mergeBackends(raw, patchBody.backends);
+      return merged;
+    });
+    reload?.();
+    return redact(next);
+  };
 
   const server = createServer((req, res) => {
+    const url = req.url.split("?")[0];
 
-    if (req.method === "GET" && req.url === "/health") {
+    if (req.method === "GET" && (url === "/" || url === "/index.html")) {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      return res.end(page);
+    }
+
+    if (req.method === "GET" && url === "/health") {
       const rows = Object.values(ledger.all());
       return reply(res, 200, {
         ok: true,
-        repos: settings.repos.length,
+        repos: getSettings().repos.length,
         reviews: rows.filter((r) => r.state === "done").length,
         running: rows.filter((r) => r.state === "running").length,
         retrying: rows.filter((r) => r.state === "retry").length,
+        blocked: rows.filter((r) => r.state === "blocked").length,
+        dry: rows.filter((r) => r.state === "dry").length,
       });
     }
 
-    if (req.method === "GET" && req.url === "/state") return reply(res, 200, ledger.all());
+    if (req.method === "GET" && url === "/state") return reply(res, 200, ledger.all());
 
-    if (req.method === "POST" && req.url === "/review") {
-      let body = "";
-      req.on("data", (chunk) => {
-        body += chunk;
-        // A request body that never ends is a stuck connection; nothing here needs more than a PR reference.
-        if (body.length > 4096) req.destroy();
-      });
-      req.on("end", async () => {
-        let asked;
-        try {
-          asked = JSON.parse(body || "{}");
-        } catch {
-          return reply(res, 400, { error: "body must be JSON: {\"repo\":\"owner/name\",\"pr\":12}" });
-        }
-        const [owner, name] = String(asked.repo || "").split("/");
-        const pr = Number(asked.pr);
-        if (!owner || !name || !Number.isInteger(pr)) return reply(res, 400, { error: "repo (owner/name) and pr (integer) are required" });
-        if (!settings.repos.includes(`${owner}/${name}`)) return reply(res, 400, { error: `${owner}/${name} is not a watched repository` });
-        try {
-          const outcome = await force({ repo: `${owner}/${name}`, pr });
-          return reply(res, outcome.outcome === "busy" ? 409 : 200, outcome);
-        } catch (err) {
-          log(`[admin] forced review failed: ${err.message}`);
-          return reply(res, 500, { error: err.message });
-        }
-      });
-      return undefined;
+    if (req.method === "GET" && url === "/config") return reply(res, 200, redact(getSettings()));
+
+    if (req.method === "PUT" && url === "/repos") {
+      return body(req)
+        .then((asked) => {
+          if (!Array.isArray(asked.repos) || asked.repos.some((r) => typeof r !== "string")) {
+            return reply(res, 400, { error: 'body must be {"repos":["owner/name", …]}' });
+          }
+          return reply(res, 200, patch({ repos: asked.repos }));
+        })
+        .catch((err) => reply(res, 400, { error: err.message }));
     }
 
-    return reply(res, 404, { error: "GET /health, GET /state, POST /review" });
+    if (req.method === "PATCH" && url === "/config") {
+      return body(req)
+        .then((asked) => reply(res, 200, patch(asked)))
+        .catch((err) => reply(res, 400, { error: err.message }));
+    }
+
+    if (req.method === "POST" && url === "/review") {
+      return body(req)
+        .then(async (asked) => {
+          const [owner, name] = String(asked.repo || "").split("/");
+          const pr = Number(asked.pr);
+          if (!owner || !name || !Number.isInteger(pr)) return reply(res, 400, { error: "repo (owner/name) and pr (integer) are required" });
+          if (!getSettings().repos.includes(`${owner}/${name}`)) return reply(res, 400, { error: `${owner}/${name} is not a watched repository` });
+          try {
+            const outcome = await force({ repo: `${owner}/${name}`, pr });
+            return reply(res, outcome.outcome === "busy" ? 409 : 200, outcome);
+          } catch (err) {
+            log(`[admin] forced review failed: ${err.message}`);
+            return reply(res, 500, { error: err.message });
+          }
+        })
+        .catch((err) => reply(res, 400, { error: err.message }));
+    }
+
+    return reply(res, 404, { error: "GET /, /health, /state, /config · PUT /repos · PATCH /config · POST /review" });
   });
 
   server.listen(port, "0.0.0.0", () => log(`[admin] listening on :${port}`));

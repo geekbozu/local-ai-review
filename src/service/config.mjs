@@ -1,0 +1,68 @@
+// The service's own configuration file: read it, change one part of it, write it back.
+//
+// The management page and the API are the only writers, and they are not the poller: the poller re-reads the file each
+// tick. A write is validated before it lands and then renamed into place, so a half-written or invalid file is never the
+// one the poller reads — a bad edit has to leave the service running with the last good configuration.
+
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { validateSettings } from "./settings.mjs";
+
+export const FILE = "service.json";
+
+export function readService(dir) {
+  return JSON.parse(readFileSync(join(dir, FILE), "utf8"));
+}
+
+// mutate gets the raw file (not the merged defaults) and returns the file to write. Validation happens on the result, so
+// a rejected edit changes nothing.
+export function updateService(dir, mutate) {
+  const raw = readService(dir);
+  const next = mutate({ ...raw }) ?? raw;
+  validateSettings(next, FILE);
+  const path = join(dir, FILE);
+  writeFileSync(`${path}.tmp`, JSON.stringify(next, null, 2) + "\n");
+  renameSync(`${path}.tmp`, path);
+  return validateSettings(next, FILE);
+}
+
+// Backends merge by name, and an empty key means "keep the one already there": the page never receives a key, so it sends
+// an empty string when the field is left alone. null removes a backend.
+export function mergeBackends(raw, patch) {
+  const backends = { ...(raw.backends || {}) };
+  for (const [name, backend] of Object.entries(patch)) {
+    if (backend === null) {
+      delete backends[name];
+      continue;
+    }
+    backends[name] = { ...(backends[name] || {}), ...backend };
+    if (backends[name].key === "") backends[name].key = raw.backends?.[name]?.key;
+  }
+  return backends;
+}
+
+// What the page is allowed to see. The key is never returned: the page says whether one is set, which is enough to know
+// whether a backend works, and a field that round-trips a secret through a browser is a secret in a browser's history.
+export function redact(settings) {
+  const backends = {};
+  for (const [name, backend] of Object.entries(settings.backends || {})) {
+    backends[name] = { type: backend.type, baseUrl: backend.baseUrl || "", hasKey: Boolean(backend.key) };
+  }
+  return {
+    repos: settings.repos,
+    model: settings.model,
+    defaultBackend: settings.defaultBackend,
+    backends,
+    owners: settings.owners,
+    trust: settings.trust,
+    dryRun: settings.dryRun,
+    pollSeconds: settings.pollSeconds,
+    maxAgeMinutes: settings.maxAgeMinutes,
+    timeBudgetMinutes: settings.timeBudgetMinutes,
+    reviewTimeoutMinutes: settings.reviewTimeoutMinutes,
+    image: settings.image,
+    runtime: settings.runtime,
+    admin: { port: settings.admin.port },
+    app: { id: settings.app.id, keyFile: settings.app.keyFile },
+  };
+}

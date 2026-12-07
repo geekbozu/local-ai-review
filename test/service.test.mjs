@@ -372,3 +372,85 @@ test("a dry row stops being re-reviewed only while the deployment is still dry",
   assert.equal(live.queue.length, 1, "and eligible again once it is off");
   assert.equal(live.queue[0].base, "trunk", "the base branch comes from the pull request, not a constant");
 });
+
+// The page and the API are the only writers of service.json, and they are not the poller. A bad edit must leave the
+// service running on the last good file, which means validating before writing rather than after.
+test("the config file is written only when it would load, and a backend key survives an edit that does not know it", async () => {
+  const { mergeBackends, updateService, readService, redact } = await import("../src/service/config.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "svc-config-"));
+  const base = {
+    repos: ["geek/repo"],
+    app: { id: 1 },
+    backends: { swap: { type: "llama-swap", baseUrl: "https://swap.example.internal/v1", key: "sk-live" } },
+    model: "swap/qwen4",
+    defaultBackend: "swap",
+  };
+  writeFileSync(join(dir, "service.json"), JSON.stringify(base));
+
+  const merged = mergeBackends(readService(dir), { swap: { ...readService(dir).backends.swap, key: "" } });
+  assert.equal(merged.swap.key, "sk-live", "an empty key keeps the stored one");
+  assert.equal(mergeBackends(readService(dir), { swap: null }).swap, undefined, "null removes it");
+  const after = updateService(dir, (raw) => ({ ...raw, backends: merged }));
+  assert.equal(after.backends.swap.key, "sk-live");
+
+  const before = JSON.stringify(readService(dir));
+  assert.throws(() => updateService(dir, (raw) => ({ ...raw, pollSeconds: 1 })), /pollSeconds/);
+  assert.equal(JSON.stringify(readService(dir)), before, "a rejected edit changed nothing");
+
+  const shown = redact(after);
+  assert.equal(shown.backends.swap.hasKey, true, "the page learns that a key exists");
+  assert.ok(!JSON.stringify(shown).includes("sk-live"), "and never receives it");
+});
+
+test("the admin API serves the page, the configuration, and refuses an edit it cannot load", async () => {
+  const { admin } = await import("../src/service/admin.mjs");
+  const { readService } = await import("../src/service/config.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "svc-admin-"));
+  writeFileSync(
+    join(dir, "service.json"),
+    JSON.stringify({ repos: ["geek/repo"], app: { id: 1 }, backends: { swap: { type: "llama-swap", baseUrl: "https://swap.example.internal/v1" } }, model: "swap/qwen4", defaultBackend: "swap" }),
+  );
+  const { loadSettings } = await import("../src/service/settings.mjs");
+  let settings = loadSettings(dir);
+  const server = admin({ // eslint-disable-line
+    getSettings: () => settings,
+    dir,
+    reload: () => {
+      settings = loadSettings(dir);
+    },
+    ledger: freshLedger(),
+    force: async () => ({ ok: true, outcome: "reviewed" }),
+    log: () => {},
+  });
+  await new Promise((r) => server.once("listening", r));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const page = await fetch(`${url}/`);
+    assert.match(await page.text(), /AI review service/);
+
+    const health = await (await fetch(`${url}/health`)).json();
+    assert.equal(health.ok, true);
+    assert.equal(health.repos, 1);
+
+    const config = await (await fetch(`${url}/config`)).json();
+    assert.equal(config.model, "swap/qwen4");
+    assert.equal(config.backends.swap.hasKey, false);
+
+    const added = await (await fetch(`${url}/repos`, { method: "PUT", body: JSON.stringify({ repos: ["geek/repo", "geek/other"] }) })).json();
+    assert.deepEqual(added.repos, ["geek/repo", "geek/other"]);
+    assert.deepEqual(readService(dir).repos, ["geek/repo", "geek/other"], "and it is on disk");
+
+    const snapshot = JSON.stringify(readService(dir));
+    const bad = await fetch(`${url}/config`, { method: "PATCH", body: JSON.stringify({ pollSeconds: 1 }) });
+    assert.equal(bad.status, 400);
+    assert.equal(JSON.stringify(readService(dir)), snapshot, "nothing was written");
+
+    const unknown = await fetch(`${url}/config`, { method: "PATCH", body: JSON.stringify({ image: "evil:latest" }) });
+    assert.equal(unknown.status, 400, "the image is the deployment's, not the page's");
+  } finally {
+    await new Promise((r) => {
+      server.closeAllConnections?.();
+      server.close(r);
+    });
+  }
+});

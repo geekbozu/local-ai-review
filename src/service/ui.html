@@ -1,0 +1,294 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI review service</title>
+<style>
+  :root { color-scheme: light dark; --fg:#1c1c1e; --muted:#6b7280; --line:#d4d4d8; --bg:#fff; --card:#fafafa; --accent:#2563eb; --bad:#b91c1c; --good:#15803d; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e5e7eb; --muted:#9ca3af; --line:#3f3f46; --bg:#18181b; --card:#212124; --accent:#60a5fa; --bad:#f87171; --good:#4ade80; } }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:2rem 1.25rem 4rem; font:15px/1.5 ui-sans-serif, system-ui, sans-serif; color:var(--fg); background:var(--bg); }
+  main { max-width: 60rem; margin: 0 auto; }
+  h1 { font-size:1.35rem; margin:0 0 .25rem; }
+  h2 { font-size:1rem; margin:2rem 0 .5rem; }
+  p.sub { color:var(--muted); margin:0 0 1.5rem; }
+  section { border:1px solid var(--line); border-radius:.6rem; padding:1rem 1.1rem; background:var(--card); margin-bottom:1rem; }
+  table { width:100%; border-collapse:collapse; font-size:.92rem; }
+  th,td { text-align:left; padding:.35rem .4rem; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; font-size:.8rem; text-transform:uppercase; letter-spacing:.03em; }
+  code { font:.85em ui-monospace, monospace; }
+  input,select,button { font:inherit; color:inherit; background:var(--bg); border:1px solid var(--line); border-radius:.35rem; padding:.3rem .45rem; }
+  button { cursor:pointer; background:var(--accent); color:#fff; border-color:transparent; }
+  button.ghost { background:transparent; color:var(--fg); border-color:var(--line); }
+  button.danger { background:transparent; color:var(--bad); border-color:var(--line); }
+  .row { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
+  .muted { color:var(--muted); }
+  .good { color:var(--good); }
+  .bad { color:var(--bad); }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap:.6rem 1rem; }
+  label { display:flex; flex-direction:column; gap:.2rem; font-size:.85rem; color:var(--muted); }
+  label.inline { flex-direction:row; align-items:center; gap:.4rem; }
+  #note { position:sticky; top:0; }
+  #note:empty { display:none; }
+  #note div { padding:.5rem .75rem; border-radius:.4rem; margin-bottom:.75rem; background:var(--card); border:1px solid var(--line); }
+</style>
+
+<main>
+  <h1>AI review service</h1>
+  <p class="sub">Polling GitHub, reviewing one pull request at a time. No authentication here — put this behind your network.</p>
+  <div id="note"></div>
+
+  <section>
+    <div class="row" style="justify-content:space-between">
+      <strong>Status</strong>
+      <button class="ghost" onclick="load()">refresh</button>
+    </div>
+    <div id="health" class="grid" style="margin-top:.6rem"></div>
+  </section>
+
+  <section>
+    <strong>Watched repositories</strong>
+    <table style="margin-top:.5rem">
+      <thead><tr><th>repository</th><th>last review</th><th>state</th><th></th></tr></thead>
+      <tbody id="repos"></tbody>
+    </table>
+    <form class="row" style="margin-top:.75rem" onsubmit="addRepo(event)">
+      <input id="newRepo" placeholder="owner/name" required pattern="[^/\s]+/[^/\s]+" style="flex:1">
+      <button type="submit">add</button>
+    </form>
+  </section>
+
+  <section>
+    <strong>Defaults</strong>
+    <form id="defaults" onsubmit="saveDefaults(event)">
+      <div class="grid" style="margin-top:.6rem">
+        <label>model<input name="model" placeholder="swap/smalltide-qwen4"></label>
+        <label>default backend<select name="defaultBackend" id="backendSelect"></select></label>
+        <label>poll seconds<input name="pollSeconds" type="number" min="10" step="1"></label>
+        <label>max PR age (minutes)<input name="maxAgeMinutes" type="number" min="1" step="1"></label>
+        <label>review clock budget (minutes, 0 = none)<input name="timeBudgetMinutes" type="number" min="0" step="1"></label>
+        <label>container timeout (minutes, 0 = none)<input name="reviewTimeoutMinutes" type="number" min="0" step="1"></label>
+        <label>trusted authors (comma separated)<input name="authors" placeholder="geek, teammate"></label>
+        <label class="inline" style="align-self:end"><input name="sameRepo" type="checkbox"> only review branches in this repository</label>
+        <label class="inline" style="align-self:end"><input name="dryRun" type="checkbox"> dry run: review, never post</label>
+      </div>
+      <div class="row" style="margin-top:.75rem"><button type="submit">save defaults</button></div>
+    </form>
+  </section>
+
+  <section>
+    <strong>Backends</strong>
+    <p class="muted" style="margin:.25rem 0 .5rem; font-size:.85rem">A model name carries its backend: <code>swap/qwen4</code>. An empty key keeps the one already stored.</p>
+    <table>
+      <thead><tr><th>name</th><th>type</th><th>base URL</th><th>key</th><th></th></tr></thead>
+      <tbody id="backends"></tbody>
+    </table>
+    <form class="row" style="margin-top:.75rem" onsubmit="addBackend(event)">
+      <input name="name" placeholder="swap" required style="width:7rem">
+      <select name="type"><option>llama-swap</option><option>tiiny</option><option>none</option></select>
+      <input name="baseUrl" placeholder="https://swap.example.internal/v1" style="flex:1">
+      <input name="key" placeholder="key (optional)" type="password">
+      <button type="submit">upsert</button>
+    </form>
+  </section>
+
+  <section>
+    <strong>Review now</strong>
+    <p class="muted" style="margin:.25rem 0 .5rem; font-size:.85rem">Forces one review through the same path a poll uses. Draft, fork, author and age still apply.</p>
+    <form class="row" onsubmit="forceReview(event)">
+      <input name="repo" placeholder="owner/name" required style="flex:1">
+      <input name="pr" placeholder="PR number" type="number" min="1" required style="width:8rem">
+      <button type="submit">review</button>
+    </form>
+  </section>
+
+  <section>
+    <strong>Ledger</strong>
+    <p class="muted" style="margin:.25rem 0 .5rem; font-size:.85rem">One row per pull request; the commit is what was reviewed.</p>
+    <table>
+      <thead><tr><th>pull request</th><th>commit</th><th>state</th><th>when</th><th>reason</th></tr></thead>
+      <tbody id="ledger"></tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function note(text, bad) {
+  const el = document.createElement("div");
+  el.className = bad ? "bad" : "good";
+  el.innerHTML = esc(text);
+  $("#note").replaceChildren(el);
+  setTimeout(() => el.remove(), 6000);
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, { headers: { "content-type": "application/json" }, ...options });
+  const text = await res.text();
+  let payload = null;
+  try { payload = text ? JSON.parse(text) : null; } catch { payload = { error: text }; }
+  if (!res.ok) throw new Error(payload?.error || `${res.status} ${res.statusText}`);
+  return payload;
+}
+
+const ago = (iso) => {
+  if (!iso) return "";
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 90) return `${Math.round(s)}s ago`;
+  if (s < 5400) return `${Math.round(s / 60)}m ago`;
+  if (s < 129600) return `${Math.round(s / 3600)}h ago`;
+  return `${Math.round(s / 86400)}d ago`;
+};
+
+let config = null;
+
+async function load() {
+  try {
+    const [health, state, cfg] = await Promise.all([api("/health"), api("/state"), api("/config")]);
+    config = cfg;
+
+    $("#health").innerHTML = [
+      ["watched", health.repos],
+      ["reviewed", health.reviews],
+      ["running", health.running],
+      ["retrying", health.retrying],
+      ["blocked", health.blocked],
+      ["dry", health.dry],
+    ].map(([k, v]) => `<div><div class="muted" style="font-size:.8rem">${k}</div><div>${esc(v)}</div></div>`).join("");
+
+    const rows = Object.entries(state).map(([key, row]) => ({ key, ...row }));
+    const byRepo = new Map();
+    for (const row of rows) {
+      const repo = row.key.split("#")[0];
+      const current = byRepo.get(repo);
+      if (!current || String(row.at || "") > String(current.at || "")) byRepo.set(repo, { ...row, pr: row.key.split("#")[1] });
+    }
+    $("#repos").innerHTML = cfg.repos.map((repo) => {
+      const last = byRepo.get(repo);
+      const state = last ? `<span class="${last.state === "done" ? "good" : last.state === "retry" || last.state === "blocked" ? "bad" : "muted"}">${esc(last.state)}</span> <code>#${esc(last.pr)}</code>` : `<span class="muted">never</span>`;
+      return `<tr>
+        <td><code>${esc(repo)}</code></td>
+        <td>${last ? `${ago(last.at)} <span class="muted">(${esc(String(last.sha || "").slice(0, 7))})</span>` : "—"}</td>
+        <td>${state}</td>
+        <td><button class="danger" onclick="removeRepo('${esc(repo)}')">remove</button></td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="4" class="muted">none yet</td></tr>`;
+
+    const form = $("#defaults");
+    form.model.value = cfg.model || "";
+    form.pollSeconds.value = cfg.pollSeconds;
+    form.maxAgeMinutes.value = cfg.maxAgeMinutes;
+    form.timeBudgetMinutes.value = cfg.timeBudgetMinutes;
+    form.reviewTimeoutMinutes.value = cfg.reviewTimeoutMinutes;
+    form.authors.value = (cfg.trust.authors || []).join(", ");
+    form.sameRepo.checked = Boolean(cfg.trust.sameRepo);
+    form.dryRun.checked = Boolean(cfg.dryRun);
+
+    const names = Object.keys(cfg.backends || {});
+    $("#backendSelect").innerHTML = [`<option value="">—</option>`, ...names.map((n) => `<option${n === cfg.defaultBackend ? " selected" : ""}>${esc(n)}</option>`)].join("");
+
+    $("#backends").innerHTML = names.map((name) => {
+      const b = cfg.backends[name];
+      return `<tr>
+        <td><code>${esc(name)}</code></td><td>${esc(b.type)}</td><td><code>${esc(b.baseUrl)}</code></td>
+        <td>${b.hasKey ? "set" : `<span class="muted">none</span>`}</td>
+        <td><button class="danger" onclick="removeBackend('${esc(name)}')">remove</button></td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="5" class="muted">no backend configured</td></tr>`;
+
+    $("#ledger").innerHTML = rows
+      .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")))
+      .slice(0, 40)
+      .map((row) => `<tr>
+        <td><code>${esc(row.key)}</code></td>
+        <td><code>${esc(String(row.sha || "").slice(0, 7))}</code></td>
+        <td>${esc(row.state)}${row.outcome ? ` <span class="muted">${esc(row.outcome)}</span>` : ""}</td>
+        <td class="muted">${esc(ago(row.at))}</td>
+        <td class="muted" style="max-width:22rem; overflow-wrap:anywhere">${esc(row.reason || "")}</td>
+      </tr>`).join("") || `<tr><td colspan="5" class="muted">nothing reviewed yet</td></tr>`;
+  } catch (err) {
+    $("#note").replaceChildren(Object.assign(document.createElement("div"), { className: "bad", textContent: err.message }));
+  }
+}
+
+async function addRepo(e) {
+  e.preventDefault();
+  const repo = $("#newRepo").value.trim();
+  try {
+    config = await api("/repos", { method: "PUT", body: JSON.stringify({ repos: [...config.repos, repo] }) });
+    $("#newRepo").value = "";
+    note(`watching ${repo}`);
+    load();
+  } catch (err) { note(err.message, true); }
+}
+
+async function removeRepo(repo) {
+  try {
+    config = await api("/repos", { method: "PUT", body: JSON.stringify({ repos: config.repos.filter((r) => r !== repo) }) });
+    note(`stopped watching ${repo}`);
+    load();
+  } catch (err) { note(err.message, true); }
+}
+
+async function saveDefaults(e) {
+  e.preventDefault();
+  const form = e.target;
+  const patch = {
+    model: form.model.value.trim() || null,
+    defaultBackend: $("#backendSelect").value || null,
+    pollSeconds: Number(form.pollSeconds.value),
+    maxAgeMinutes: Number(form.maxAgeMinutes.value),
+    timeBudgetMinutes: Number(form.timeBudgetMinutes.value),
+    reviewTimeoutMinutes: Number(form.reviewTimeoutMinutes.value),
+    dryRun: form.dryRun.checked,
+    trust: {
+      sameRepo: form.sameRepo.checked,
+      authors: form.authors.value.split(",").map((a) => a.trim()).filter(Boolean),
+    },
+  };
+  try {
+    config = await api("/config", { method: "PATCH", body: JSON.stringify(patch) });
+    note("defaults saved; the next poll uses them");
+    load();
+  } catch (err) { note(err.message, true); }
+}
+
+async function addBackend(e) {
+  e.preventDefault();
+  const f = e.target;
+  const name = f.name.value.trim();
+  if (!name) return;
+  const backend = { type: f.type.value, baseUrl: f.baseUrl.value.trim(), key: f.key.value };
+  try {
+    config = await api("/config", { method: "PATCH", body: JSON.stringify({ backends: { [name]: backend } }) });
+    f.reset();
+    note(`backend ${name} saved`);
+    load();
+  } catch (err) { note(err.message, true); }
+}
+
+async function removeBackend(name) {
+  try {
+    config = await api("/config", { method: "PATCH", body: JSON.stringify({ backends: { [name]: null } }) });
+    note(`backend ${name} removed`);
+    load();
+  } catch (err) { note(err.message, true); }
+}
+
+async function forceReview(e) {
+  e.preventDefault();
+  const f = e.target;
+  const repo = f.repo.value.trim();
+  const pr = Number(f.pr.value);
+  note(`reviewing ${repo}#${pr}… this takes as long as a review takes`, false);
+  try {
+    const outcome = await api("/review", { method: "POST", body: JSON.stringify({ repo, pr }) });
+    note(`${repo}#${pr}: ${outcome.outcome || outcome.ok || "done"}${outcome.reason ? ` — ${outcome.reason}` : ""}`, !outcome.ok);
+    load();
+  } catch (err) { note(err.message, true); }
+}
+
+load();
+setInterval(load, 15000);
+</script>

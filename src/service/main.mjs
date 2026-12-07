@@ -16,7 +16,9 @@ import { admin } from "./admin.mjs";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function main({ log = console.error, once = false } = {}) {
-  const settings = loadSettings();
+  // Read once to fail early on a bad file, then kept current: the admin API edits the file and the loop picks it up on the
+  // next tick, so adding a repository does not mean restarting the service.
+  let settings = loadSettings();
   const runs = join(settings.workdir, "runs");
   mkdirSync(runs, { recursive: true });
   mkdirSync(join(settings.workdir, "mirrors"), { recursive: true });
@@ -31,9 +33,19 @@ export async function main({ log = console.error, once = false } = {}) {
   }
   if (swept) log(`[start] removed ${swept} run folder${swept === 1 ? "" : "s"} left by an earlier process`);
 
-  const gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, log });
   const ledger = openLedger(join(settings.workdir, "ledger.json"));
-  const run = worker({ settings, tokenFor: (repo) => gh.tokenFor(repo), log });
+  let gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, log });
+  const tokenFor = (repo) => gh.tokenFor(repo);
+  let run = worker({ settings, tokenFor, log });
+
+  // What a change to service.json takes effect on. Anything holding the old settings is rebuilt; the ledger is not,
+  // because the work it records is not a setting.
+  const reload = () => {
+    settings = loadSettings();
+    gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, log });
+    run = worker({ settings, tokenFor, log });
+    return settings;
+  };
 
   // One review at a time, whichever way it was asked for: a poll, or the admin API. Two reviews on one model box do not
   // halve the wall time, they corrupt both, and they write the same ledger row.
@@ -126,9 +138,14 @@ export async function main({ log = console.error, once = false } = {}) {
   const configKey = () => configFingerprint(settings);
 
   // A listening server keeps the process alive; --once is one tick and an exit, so no API in that mode.
-  if (settings.admin.port && !once) admin({ settings, ledger, force, log });
+  if (settings.admin.port && !once) admin({ getSettings: () => settings, dir: settings.workdir, reload, ledger, force, log });
 
   const once$ = async () => {
+    try {
+      reload();
+    } catch (err) {
+      log(`[config] ${err.message}; keeping the last good configuration`);
+    }
     for (const repo of settings.repos) {
       let listed;
       try {

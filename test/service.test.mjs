@@ -108,16 +108,23 @@ test("settings refuse a config that cannot work", () => {
   assert.throws(() => loadSettings(dir), /app\.id is required/);
 });
 
-test("the admin port takes no token: authentication is the deployment's, not the service's", () => {
+test("the admin port needs a token from the environment, and refuses to start without one", () => {
   const dir = mkdtempSync(join(tmpdir(), "svc-admin-"));
   const write = (s) => writeFileSync(join(dir, "service.json"), JSON.stringify(s));
-  write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 99999 } });
-  assert.throws(() => loadSettings(dir), /admin\.port must be null or a TCP port/);
-  write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 8080 } });
-  assert.equal(loadSettings(dir).admin.port, 8080);
-  // But a token in an old file must not silently do nothing either: it is simply not part of the settings any more.
-  write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 8080, token: "old" } });
-  assert.equal(loadSettings(dir).admin.token, "old", "passed through, never checked");
+  const previous = process.env.AI_REVIEW_ADMIN_TOKEN;
+  delete process.env.AI_REVIEW_ADMIN_TOKEN;
+  try {
+    write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 99999 } });
+    assert.throws(() => loadSettings(dir), /AI_REVIEW_ADMIN_TOKEN/, "a port without a token is not a port");
+    process.env.AI_REVIEW_ADMIN_TOKEN = "from-the-environment";
+    write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 99999 } });
+    assert.throws(() => loadSettings(dir), /admin\.port must be null or a TCP port/);
+    write({ repos: ["geek/repo"], app: { id: 1 }, admin: { port: 8080 } });
+    assert.equal(loadSettings(dir).admin.token, "from-the-environment");
+  } finally {
+    if (previous === undefined) delete process.env.AI_REVIEW_ADMIN_TOKEN;
+    else process.env.AI_REVIEW_ADMIN_TOKEN = previous;
+  }
 });
 
 test("a repository in another org gets its own installation token", async () => {
@@ -400,43 +407,17 @@ test("the admin API serves the page, the configuration, and refuses an edit it c
 
 // The review meets a pull request's code, so what it can see is the boundary that matters. It gets the checkout and the
 // run's own io, in a container with its own network namespace, and none of the service's /data.
-test("the review container is given the checkout, not the service's data", async () => {
-  const { reviewContainerArgv } = await import("../src/service/worker.mjs");
-  const staged = { root: "/data/runs/x", work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main", head: "a".repeat(40) };
-  const item = { repo: "geek/repo", pr: 7 };
-  const settings = { workdir: "/data", dataHostPath: "/srv/ai-review", image: "review:1", runtime: null, source: "/srv/action", sandbox: "bwrap" };
-  const argv = reviewContainerArgv({ settings, staged, item, resolved: { model: "m", env: { AI_REVIEW_BASE_URL: "http://box/v1" } } }).join(" ");
 
-  assert.ok(argv.includes("-v /srv/ai-review/runs/x/work:/work"), "sibling mounts are named by the host path");
-  assert.ok(argv.includes("-v /srv/ai-review/runs/x/io:/io"));
-  assert.ok(!/-v [^ ]*\/data:\/data/.test(argv), "the poller's /data is not a mount");
-  assert.ok(!argv.includes("GITHUB_TOKEN"), "the poster's credential stays out of the container");
-  assert.ok(argv.includes("/srv/action:/action:ro"), "the review code is read-only");
-  assert.ok(!argv.includes("docker.sock"), "and the container cannot start containers");
-  assert.ok(argv.includes("--cap-add SYS_ADMIN"), "bubblewrap inside a container needs its caps");
-});
+// The agent never runs as root under the container boundary: that uid is what keeps it out of /proc/1 and the key material
+// on the volume, which is also the fix for the model key sitting in this process's environment.
+test("the review is started as a non-root uid under gVisor, and told which boundary it got", async () => {
+  const { reviewCommand, deploymentFile } = await import("../src/service/worker.mjs");
+  const staged = { root: "/data/runs/x", work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main", head: "d".repeat(40) };
+  const settings = { workdir: "/data", boundary: "container", agentUid: 1000, timeBudgetMinutes: 0 };
+  const command = reviewCommand({ settings, staged, item: { repo: "r/r", pr: 1 }, resolved: { model: "m", env: {} }, aiUid: 1000 });
 
-test("gVisor is the boundary when the deployment says so, and then bubblewrap is not asked for", async () => {
-  const { reviewContainerArgv, deploymentFile } = await import("../src/service/worker.mjs");
-  const staged = { root: "/data/runs/x", work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main", head: "b".repeat(40) };
-  const settings = { workdir: "/data", image: "review:1", runtime: "runsc", source: "/srv/action", sandbox: "bwrap" };
-  const argv = reviewContainerArgv({ settings, staged, item: { repo: "r/r", pr: 1 }, resolved: { model: "m", env: {} } }).join(" ");
-
-  assert.ok(argv.includes("--runtime runsc"));
-  assert.ok(!argv.includes("--cap-add"), "gVisor needs no capabilities");
-  assert.match(deploymentFile({ settings, resolved: { model: "m" } }), /"sandbox":"container"/, "the review is told the runtime is the fence");
-});
-
-// The default bridge is not a boundary: a sibling container on it reached the poller's admin port by IP, measured. The
-// review therefore gets its own network, and that is asserted here rather than trusted to a comment.
-test("the review container is put on its own network, not the poller's", async () => {
-  const { reviewContainerArgv } = await import("../src/service/worker.mjs");
-  const staged = { root: "/data/runs/x", work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main", head: "c".repeat(40) };
-  const settings = { workdir: "/data", image: "review:1", runtime: null, source: "/srv/action", sandbox: "bwrap", network: "ai-review-net" };
-  const argv = reviewContainerArgv({ settings, staged, item: { repo: "r/r", pr: 1 }, resolved: { model: "m", env: {} } }).join(" ");
-
-  assert.ok(argv.includes("--network ai-review-net"), "a network of its own");
-  assert.ok(!argv.includes("--network host"), "never the host's");
-  assert.ok(argv.includes("--pids-limit 512"), "and it can be exhausted without taking the host with it");
-  assert.ok(argv.includes("--memory 6g"));
+  assert.equal(command.aiUid, 1000, "spawned as the agent uid, not as this process");
+  assert.equal(command.env.AI_REVIEW_ADMIN_TOKEN, undefined, "and never given the admin token");
+  assert.equal(command.env.GITHUB_TOKEN, undefined, "nor the posting credential");
+  assert.match(deploymentFile({ settings, resolved: { model: "m" } }), /"sandbox":"container"/, "the review knows gVisor is the fence");
 });

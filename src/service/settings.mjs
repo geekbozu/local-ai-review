@@ -37,24 +37,21 @@ const DEFAULTS = {
   //   container  this container itself runs under gVisor (`docker run --runtime=runsc`), so nothing inner is needed
   sandbox: "bwrap",
 
-  // The review runs in its own container, so the service never holds the checkout and the agent never shares the
-  // service's filesystem or its network. `image` is that container: pi, bubblewrap, ripgrep. `runtime: "runsc"` makes
-  // gVisor the boundary instead of the container's default runtime.
-  image: "ai-review-eval:latest",
-  runtime: null,
-  // The host path of /data, for the sibling container's mounts, and the host path mounted at /action:ro.
-  dataHostPath: null,
-  source: null,
-  // The review container's network. It must NOT be the poller's: containers on the default bridge reach each other by IP,
-  // and the admin port is bound on every interface inside the poller, so a sibling could drive /config, /state and
-  // /sessions from pull-request-controlled instructions. Measured, not assumed: a fresh container on the default bridge got
-  // {"ok":true,...} from the poller's container IP on :8080. The service creates this network at start if it is missing.
-  network: "ai-review-net",
-  workdir: "/data",
+  // The boundary between the review and this process. One container, and the isolation is chosen by the deployment:
+  //   container  this container runs under gVisor (`docker run --runtime=runsc`), which is unprivileged on the host and
+  //              needs no capabilities - the default, and the only mode that works under rootless Docker.
+  //   bwrap      bubblewrap around the agent inside a plain container. Needs SYS_ADMIN and unconfined seccomp, which
+  //              rootless Docker cannot give; the fallback for a host without runsc.
+  //   none       a trusted development machine. Says so once at start.
+  boundary: "container",
+  // The agent never runs as root: under gVisor there is no inner fence, so its uid is what keeps it out of /proc/1 and
+  // the key material on the volume. The run's own outputs are chowned to it.
+  agentUid: 1000,
+
   // Admin API: liveness, the configuration, and a way to force one review. There is no authentication here on purpose:
   // whoever can reach this port can already read the App key from the volume, so a token would be decoration. Put it
   // behind whatever the network provides — a proxy, a private network — and do not publish the port.
-  admin: { port: null },
+  admin: { port: null, token: null },
   app: { id: null, keyFile: "/data/app.pem" },
   // Accounts whose installation this service will serve: your user and your orgs. Empty means any installation, which is
   // what GitHub offers by default and what most deployments should narrow.
@@ -135,13 +132,15 @@ function validate(s, file) {
   if (!["none", "bwrap", "container"].includes(s.sandbox)) {
     throw new Error(`${file}: sandbox must be none, bwrap or container`);
   }
-  if (typeof s.image !== "string" || !s.image.trim()) throw new Error(`${file}: image is required (the review container's image)`);
-  if (s.runtime !== null && !["runsc", "runc"].includes(s.runtime)) throw new Error(`${file}: runtime must be null, "runc" or "runsc"`);
-  if (s.source !== null && (typeof s.source !== "string" || !s.source)) throw new Error(`${file}: source must be a host path or null`);
-  if (s.dataHostPath !== null && (typeof s.dataHostPath !== "string" || !s.dataHostPath)) {
-    throw new Error(`${file}: dataHostPath must be a host path or null`);
+  if (!["none", "bwrap", "container"].includes(s.boundary)) {
+    throw new Error(`${file}: boundary must be none, bwrap or container`);
   }
-  if (typeof s.network !== "string" || !s.network.trim()) throw new Error(`${file}: network is required`);
+  if (!Number.isInteger(s.agentUid) || s.agentUid < 1) throw new Error(`${file}: agentUid must be a non-root uid`);
+  // The token is the environment's, and a port without one is not a port: startup fails rather than serving open.
+  s.admin.token = process.env.AI_REVIEW_ADMIN_TOKEN || null;
+  if (s.admin.port !== null && !s.admin.token) {
+    throw new Error(`${file}: admin.port needs a token; set AI_REVIEW_ADMIN_TOKEN in the environment`);
+  }
   if (!Number.isFinite(s.timeBudgetMinutes) || s.timeBudgetMinutes < 0) throw new Error(`${file}: timeBudgetMinutes must be a number of minutes`);
   if (s.admin.port !== null && (!Number.isInteger(s.admin.port) || s.admin.port < 1 || s.admin.port > 65535)) {
     throw new Error(`${file}: admin.port must be null or a TCP port`);

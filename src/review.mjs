@@ -103,6 +103,8 @@ export async function run(options = {}) {
       config.thinking = deployment.sampling.thinking;
     }
   }
+  // The deployment states the boundary it provided: "container" when this process already runs under gVisor, "bwrap" when
+  // bubblewrap is the fence, "none" on a development machine.
   const declared = ["none", "bwrap", "container"].includes(deployment?.sandbox) ? deployment.sandbox : null;
   const boundary = declared || config.sandbox;
   if (config.sandbox === "container" && declared !== "container") {

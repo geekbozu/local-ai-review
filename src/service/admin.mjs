@@ -4,9 +4,9 @@
 // avoids that: status, the configuration, and a way to force one review so the whole path can be exercised without
 // waiting for somebody to open a pull request.
 //
-// No authentication, on purpose. Whoever can reach this port can already read the App key from the volume, so a token
-// here would be decoration on the wrong layer: the deployment puts this behind a proxy or a private network, and the port
-// is never published.
+// A bearer token, required whenever a port is set. "The network in front of this is the auth" holds for a peer on the
+// network and fails for a process inside this container - which is what the agent is, sharing loopback with this server.
+// The token comes from AI_REVIEW_ADMIN_TOKEN, is never passed to the review child, and a missing one is a startup error.
 
 import { createServer } from "node:http";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -54,7 +54,7 @@ const readMetaFile = (ioDir) => {
 const EDITABLE = ["repos", "model", "defaultBackend", "dryRun", "pollSeconds", "maxAgeMinutes", "timeBudgetMinutes", "reviewTimeoutMinutes", "trust", "owners", "backends"];
 
 export function admin({ getSettings, dir, reload, ledger, force, log = console.error }) {
-  const { port } = getSettings().admin;
+  const { port, token } = getSettings().admin;
   const page = readFileSync(new URL("./ui.html", import.meta.url), "utf8");
 
   const patch = (patchBody) => {
@@ -72,6 +72,11 @@ export function admin({ getSettings, dir, reload, ledger, force, log = console.e
 
   const server = createServer((req, res) => {
     const url = req.url.split("?")[0];
+
+    // Before any route: a caller without the token learns nothing about what exists. Settings refuse a port without a
+    // token, so `token` is only absent in a test that starts this server directly.
+    const sent = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    if (token && sent !== token) return reply(res, 401, { error: "missing or wrong bearer token" });
 
     if (req.method === "GET" && (url === "/" || url === "/index.html")) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });

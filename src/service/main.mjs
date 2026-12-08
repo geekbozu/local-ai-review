@@ -116,55 +116,34 @@ export async function main({ log = console.error, once = false } = {}) {
   // every poll, and fixing the setting is what retries it.
   const configKey = () => configFingerprint(settings);
 
-  // The review container's network has to exist before the first review, or `docker run --network` fails. Creating it here
-  // keeps the deployment to one container: the operator does not have to remember a second command.
-  try {
-    const exists = (() => {
-      try {
-        execFileSync("docker", ["network", "inspect", settings.network], { stdio: "ignore" });
-        return true;
-      } catch {
-        return false;
-      }
-    })();
-    if (!exists) {
-      // `enable_icc=false` is the lever that actually works: it denies container-to-container traffic at the bridge, so the
-      // review cannot reach the poller's admin port even when the platform routes freely between bridges (Docker Desktop
-      // does; a Linux daemon does not). The host is not a container, so the published UI port still works, and egress to the
-      // model still works - ICC blocks peers, not the gateway.
-      execFileSync("docker", ["network", "create", "-o", "com.docker.network.bridge.enable_icc=false", settings.network], { stdio: "ignore" });
-      log(`[start] created the review network ${settings.network} with inter-container traffic denied`);
-    } else {
-      const icc = execFileSync("docker", ["network", "inspect", settings.network, "--format", "{{index .Options \"com.docker.network.bridge.enable_icc\"}}"], { encoding: "utf8" }).trim();
-      if (icc !== "false") {
-        log(
-          `[start] ${settings.network} allows inter-container traffic, so a review can reach this admin port. ` +
-            `Recreate it: docker network rm ${settings.network} && docker network create -o ` +
-            `com.docker.network.bridge.enable_icc=false ${settings.network}`,
-        );
-      }
+  // The boundary is the deployment's promise, and it is checkable from here: this process can ask the daemon what runtime
+  // its own container got. A container boundary that is not gVisor would leave the agent unfenced on a plain kernel, which
+  // is the one thing this must not do quietly.
+  if (settings.boundary === "container") {
+    let runtime = "";
+    try {
+      runtime = execFileSync("docker", ["inspect", process.env.HOSTNAME || "self", "--format", "{{.HostConfig.Runtime}}"], {
+        encoding: "utf8",
+      }).trim();
+    } catch (err) {
+      log(`[start] cannot confirm the runtime (${String(err.message).split("\n")[0].slice(0, 100)}); refusing to run unfenced`);
+      throw err;
     }
-
-    // Put this container on that network too, rather than asking the operator to. The property only holds when the poller
-    // and the review share a bridge with ICC off, and a deployment should not have to know that: `docker network connect`
-    // does it from inside, using the container id the runtime already sets as the hostname.
-    const self = process.env.HOSTNAME || "";
-    if (self) {
-      try {
-        execFileSync("docker", ["network", "connect", settings.network, self], { stdio: "ignore" });
-        log(`[start] joined ${settings.network}, so reviews on it cannot reach this port`);
-      } catch (err) {
-        // Already attached is the normal case on a restart; anything else is worth saying out loud.
-        if (!/already exists in network|already connected/i.test(String(err.stderr || err.message))) {
-          log(`[start] could not join ${settings.network}: ${String(err.stderr || err.message).trim().slice(0, 160)}`);
-        }
-      }
+    if (runtime !== "runsc") {
+      throw new Error(
+        `boundary is "container", so this container must run under gVisor: start it with --runtime=runsc ` +
+          `(docker inspect reports ${JSON.stringify(runtime || "the default runtime")}). Set boundary to "bwrap" if this ` +
+          `host has no runsc.`,
+      );
     }
-  } catch (err) {
-    log(`[start] could not prepare the review network ${settings.network}: ${err.message}`);
+    log("[start] boundary: gVisor (runsc); the agent runs as a uid, not as root");
+  } else if (settings.boundary === "bwrap") {
+    log("[start] boundary: bubblewrap inside this container (needs SYS_ADMIN and unconfined seccomp)");
+  } else {
+    log("[start] boundary: none - the agent runs unfenced. Development only.");
   }
 
-  // A listening server keeps the process alive; --once is one tick and an exit, so no API in that mode.
+  // A listening server keeps the process alive;  // A listening server keeps the process alive; --once is one tick and an exit, so no API in that mode.
   if (settings.admin.port && !once) admin({ getSettings: () => settings, dir: settings.workdir, reload, ledger, force, log });
 
   // A comment that mentions the bot, from somebody the deployment trusts, is a request. Only comments newer than the last

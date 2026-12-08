@@ -205,24 +205,3 @@ test("the reporting contract names every field a finding is filed with", async (
 // Two mechanisms, because the hosts differ: a plain Docker runner has bwrap; a gVisor host cannot run it. Which one
 // applies is named by whatever started the process, in the deployment file beside the run — a review must never decide for
 // itself that the runtime it cannot see is a boundary.
-test("sandbox: container refuses to run unless the caller declares the runtime is the boundary", async () => {
-  const repo = tempRepo();
-  writeFileSync(join(repo, ".ai-review.json"), JSON.stringify({ rules: [], model: "test/model", sandbox: "container" }));
-  execFileSync("git", ["-C", repo, "commit", "-qam", "container"], { stdio: "ignore" });
-  await assert.rejects(
-    () => withRepo(repo, () => run({ sandbox: false, clientArgv: [process.execPath, join(import.meta.dirname, "fixtures", "fake-pi.mjs")] })),
-    /sandbox is "container", so the runner must provide it/,
-  );
-});
-
-test("sandbox: container runs with the caller's declaration, and records which boundary produced the review", async () => {
-  const repo = tempRepo();
-  writeFileSync(join(repo, ".ai-review.json"), JSON.stringify({ rules: [], model: "test/model", sandbox: "container" }));
-  execFileSync("git", ["-C", repo, "commit", "-qam", "container"], { stdio: "ignore" });
-  const result = await withRepo(repo, async () => {
-    // The deployment file is what the launcher writes beside the run.
-    writeFileSync(join(process.cwd(), "deployment.json"), JSON.stringify({ sandbox: "container" }));
-    return run({ sandbox: false, clientArgv: [process.execPath, join(import.meta.dirname, "fixtures", "fake-pi.mjs")] });
-  });
-  assert.equal(result.boundary, "container", "the run says what held the agent in");
-});

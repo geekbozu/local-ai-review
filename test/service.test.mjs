@@ -412,14 +412,15 @@ test("the admin API serves the page, the configuration, and refuses an edit it c
 // on the volume, which is also the fix for the model key sitting in this process's environment.
 // An unprivileged process cannot change uid - measured: spawn with a different uid throws EPERM - so bubblewrap's user
 // namespace is what puts the agent behind a different identity, in every boundary but "none".
-test("the agent is fenced by bubblewrap whatever the outer runtime, and never given a credential", async () => {
+test("the agent gets no credential, and the deployment names its fence", async () => {
   const { reviewCommand, deploymentFile } = await import("../src/service/worker.mjs");
   const staged = { root: "/data/runs/x", work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main", head: "d".repeat(40) };
   const command = reviewCommand({ settings: { workdir: "/data", boundary: "container" }, staged, item: { repo: "r/r", pr: 1 }, resolved: { model: "m", env: {} } });
 
   assert.equal(command.env.AI_REVIEW_ADMIN_TOKEN, undefined, "never the admin token");
   assert.equal(command.env.GITHUB_TOKEN, undefined, "nor the posting credential");
-  assert.match(deploymentFile({ settings: { boundary: "container" }, resolved: { model: "m" } }), /"sandbox":"bwrap"/, "bubblewrap inside gVisor");
+  assert.match(deploymentFile({ settings: { boundary: "bwrap" }, resolved: { model: "m" } }), /"sandbox":"bwrap"/, "bubblewrap");
+  assert.match(deploymentFile({ settings: { boundary: "gvisor" }, resolved: { model: "m" } }), /"sandbox":"gvisor"/, "or runsc around the agent");
   assert.match(deploymentFile({ settings: { boundary: "none" }, resolved: { model: "m" } }), /"sandbox":"none"/, "and only a trusted machine goes unfenced");
 });
 

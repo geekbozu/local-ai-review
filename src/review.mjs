@@ -16,6 +16,7 @@ import { parseDiff, touchedPaths, diffStats } from "./lib/diff.mjs";
 import { buildPrompt } from "./lib/prompt.mjs";
 import { renderTranscript } from "./lib/transcript.mjs";
 import { bwrapAvailable, resolveExecutable, sandboxArgv } from "./steps/sandbox.mjs";
+import { gvisorBundle, runscAvailable } from "./steps/fence.mjs";
 import { startKeyProxy } from "./steps/proxy.mjs";
 import { loader as makeLoader } from "./steps/loader.mjs";
 import { seedAgentDir, writeAgentDir } from "./steps/agent-dir.mjs";
@@ -107,18 +108,7 @@ export async function run(options = {}) {
   // bubblewrap is the fence, "none" on a development machine.
   const declared = ["none", "bwrap", "container"].includes(deployment?.sandbox) ? deployment.sandbox : null;
   const boundary = declared || config.sandbox;
-  if (config.sandbox === "container" && declared !== "container") {
-    throw new Error(
-      `sandbox is "container", so the runner must provide it: the runtime around this process is the boundary (gVisor), ` +
-        `and only the thing that started it can promise that.`,
-    );
-  }
-  if (boundary === "bwrap" && sandbox && !options.dry && !bwrapAvailable()) {
-    throw new Error(
-      "bubblewrap is not installed, so the review cannot be sandboxed. Install it once per runner " +
-        "(apt-get install bubblewrap); see docs/security.md.",
-    );
-  }
+  // The fence is checked where it is built, below: each one refuses when it cannot be established.
 
   // The child never sees the endpoint key: it sees a loopback proxy that holds it.
   const proxy = await startKeyProxy({ target: baseUrl, realKey: env[apiKeyEnv] });
@@ -338,16 +328,39 @@ export async function run(options = {}) {
   // material; in the action these do not exist and the list costs nothing.
   const hides = ["/data"].filter((path) => existsSync(path));
 
-  const sandboxArgs = sandboxArgv({
-    hide: hides,
-    argv: [piBin, ...args],
-    workspace,
-    // The two files, not the directory. A writable runner.temp let the agent delete or replace events.jsonl, which is
-    // what the posted coverage report is computed from â€” a review that names the files it never opened, forged.
-    writable: [agentDir, findingsFile, notesFile],
-    envForChild: childEnv,
-  });
-  const childArgv = boundary === "bwrap" && sandbox ? ["bwrap", ...sandboxArgs] : [...piArgv, ...args];
+  // One seam, two fences. gVisor (runsc) gives the agent its own kernel and a root that holds only the workspace and the
+  // run's io; bubblewrap gives it a mount namespace with /data masked. Either one refuses rather than running with less:
+  // an agent unfenced inside a container that holds the App key is not a review.
+  let child;
+  if (boundary === "gvisor" && sandbox) {
+    if (!runscAvailable()) {
+      throw new Error('boundary is "gvisor", so runsc must be installed: it is the runtime binary that provides the fence');
+    }
+    child = gvisorBundle({
+      argv: [...piArgv, ...args],
+      workspace,
+      io: env.RUNNER_TEMP || join(workspace, "..", "io"),
+      // The two files, not the directory: a writable io would let the agent replace the event stream.
+      writable: [findingsFile, notesFile, agentDir],
+      envForChild: childEnv,
+      bundleDir: join(agentDir, "gvisor-bundle"),
+    });
+  } else if (boundary === "bwrap" && sandbox) {
+    if (!bwrapAvailable()) {
+      throw new Error('boundary is "bwrap" and bubblewrap is not installed: the review will not run unfenced');
+    }
+    child = sandboxArgv({
+      hide: hides,
+      argv: [...piArgv, ...args],
+      workspace,
+      writable: [agentDir, findingsFile, notesFile],
+      envForChild: childEnv,
+    });
+  } else {
+    // boundary: none. A development machine, announced at start.
+    child = { file: piArgv[0], argv: piArgv.slice(1).concat(args) };
+  }
+  const childArgv = [child.file, ...child.argv];
 
   // The agent: the step owns the child's lifetime and returns the raw stream.
   const events = await runAgent({

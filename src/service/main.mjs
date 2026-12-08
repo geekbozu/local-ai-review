@@ -126,32 +126,11 @@ export async function main({ log = console.error, once = false } = {}) {
   // every poll, and fixing the setting is what retries it.
   const configKey = () => configFingerprint(settings);
 
-  // The boundary is the deployment's promise, and it is checkable from here: this process can ask the daemon what runtime
-  // its own container got. A container boundary that is not gVisor would leave the agent unfenced on a plain kernel, which
-  // is the one thing this must not do quietly.
-  if (settings.boundary === "container") {
-    let runtime = "";
-    try {
-      runtime = execFileSync("docker", ["inspect", process.env.HOSTNAME || "self", "--format", "{{.HostConfig.Runtime}}"], {
-        encoding: "utf8",
-      }).trim();
-    } catch (err) {
-      log(`[start] cannot confirm the runtime (${String(err.message).split("\n")[0].slice(0, 100)}); refusing to run unfenced`);
-      throw err;
-    }
-    if (runtime !== "runsc") {
-      throw new Error(
-        `boundary is "container", so this container must run under gVisor: start it with --runtime=runsc ` +
-          `(docker inspect reports ${JSON.stringify(runtime || "the default runtime")}). Set boundary to "bwrap" if this ` +
-          `host has no runsc.`,
-      );
-    }
-    log("[start] boundary: gVisor (runsc); the agent runs as a uid, not as root");
-  } else if (settings.boundary === "bwrap") {
-    log("[start] boundary: bubblewrap inside this container (needs SYS_ADMIN and unconfined seccomp)");
-  } else {
-    log("[start] boundary: none - the agent runs unfenced. Development only.");
-  }
+  // The boundary is the fence around the agent, and the fence reports whether it can be established: review.mjs refuses
+  // when it cannot. This only says which one was asked for.
+  if (settings.boundary === "gvisor") log("[start] boundary: gVisor (runsc) around the agent");
+  else if (settings.boundary === "bwrap") log("[start] boundary: bubblewrap inside this container");
+  else log("[start] boundary: none - the agent runs unfenced. Development only.");
 
   // A listening server keeps the process alive;  // A listening server keeps the process alive; --once is one tick and an exit, so no API in that mode.
   if (settings.admin.port && !once) admin({ getSettings: () => settings, dir: settings.workdir, reload, ledger, force, log });

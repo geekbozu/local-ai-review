@@ -31,13 +31,14 @@ const DEFAULTS = {
   // cap alone permits ninety minutes; measured: a two-file review was still reading at 13 turns and 11 minutes when it
   // was stopped by hand. 0 leaves it to the action's own default.
   timeBudgetMinutes: 0,
-  // The boundary between the review and this process. One container, and the isolation is chosen by the deployment:
-  //   container  this container runs under gVisor (`docker run --runtime=runsc`), which is unprivileged on the host and
-  //              needs no capabilities - the default, and the only mode that works under rootless Docker.
-  //   bwrap      bubblewrap around the agent inside a plain container. Needs SYS_ADMIN and unconfined seccomp, which
-  //              rootless Docker cannot give; the fallback for a host without runsc.
-  //   none       a trusted development machine. Says so once at start.
-  boundary: "container",
+  // The fence around the agent. gVisor is the technology; runsc is its runtime binary, and the service invokes it for the
+  // one process that runs a pull request's code.
+  //   gvisor  runsc gives the agent a user-space kernel and a bundle that mounts only the workspace and the run's io: no
+  //           /data in its world to mask, no capability to grant, its own network. Needs runsc on the host.
+  //   bwrap   bubblewrap inside this container. Needs SYS_ADMIN, SYS_PTRACE and unconfined seccomp; works everywhere
+  //           those are permitted, which is the common case for a service container.
+  //   none    a development machine. Says so once at start, and nothing fences the agent.
+  boundary: "bwrap",
   // Where the ledger, the mirrors' replacement (the run folders) and the logs live. A sibling container would have needed
   // the host path of the same directory; in one container it is simply where this process keeps its state.
   workdir: "/data",
@@ -122,8 +123,8 @@ function validate(s, file) {
   if (!Number.isFinite(s.reviewTimeoutMinutes) || s.reviewTimeoutMinutes < 0) {
     throw new Error(`${file}: reviewTimeoutMinutes must be a number of minutes, 0 for none`);
   }
-  if (!["none", "bwrap", "container"].includes(s.boundary)) {
-    throw new Error(`${file}: boundary must be none, bwrap or container`);
+  if (!["none", "bwrap", "gvisor"].includes(s.boundary)) {
+    throw new Error(`${file}: boundary must be none, bwrap or gvisor`);
   }
   // The token is the environment's, and a port without one is not a port: startup fails rather than serving open.
   s.admin.token = process.env.AI_REVIEW_ADMIN_TOKEN || null;

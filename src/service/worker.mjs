@@ -38,11 +38,7 @@ const authHeader = (token) => `http.extraHeader=AUTHORIZATION: basic ${Buffer.fr
 // The backend's sampling settings, for the model it serves. A deployment owns the hardware: temperature, top_p, and the
 // chat template keyword that turns Qwen's reasoning off are properties of the server, not of a pull request.
 export function deploymentFile({ settings, resolved }) {
-  // The agent is fenced by bubblewrap in every boundary but `none`. The container's runtime is the outer wall (gVisor by
-  // default), and it cannot also be the inner one: an unprivileged process cannot change uid, so bubblewrap's user
-  // namespace is the only thing that puts the agent behind a different identity and a mask over /data.
-  const sandbox = settings.boundary === "none" ? "none" : "bwrap";
-  return JSON.stringify({ sandbox, sampling: resolved?.backend?.sampling ?? null });
+  return JSON.stringify({ sandbox: settings.boundary, sampling: resolved?.backend?.sampling ?? null });
 }
 
 // The review, as a child of this process. What holds the agent in is the boundary the deployment started this container

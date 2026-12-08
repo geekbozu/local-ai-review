@@ -29,7 +29,7 @@ argued with can be argued around; a mount that is read-only cannot.
 ### 2 · Writes are confined
 
 `bwrap` binds four writable paths: the workspace, the per-job agent directory, and **two files** in the runner's temp —
-findings and notes. `/tmp` is a fresh tmpfs. The shared agent cache is never mounted; each job gets a copy.
+findings. `/tmp` is a fresh tmpfs. The shared agent cache is never mounted; each job gets a copy.
 
 Writes inside the checkout are **allowed on purpose**: a reviewer that suspects a quadratic loop should be able to write
 a benchmark and run it. Binding two files rather than their directory matters — the coverage report is computed from the
@@ -60,7 +60,7 @@ This action does not install it: a step that installs a sandbox runs outside the
 ```
 --ro-bind / /                                 readable, not writable
 --bind "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE"  the one writable tree
---bind findings, notes                        exactly two files, not their directory
+--bind findings                                exactly one file, not its directory
 --bind "<per-job agent dir>"                  the seeded cache copy and its scratch
 --tmpfs /tmp /run /root /_work/_actions       scratch, runtime sockets, the runner's home, the action's own source
 --dev /dev --proc /proc

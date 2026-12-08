@@ -267,7 +267,7 @@ The defaults are the reviewer's own bounds: turn count, severity floor, confiden
 
 ## What the artifact holds
 
-`ai-review-run`: findings, the prompt, the notes (what was dropped and why) and a readable transcript. `ai-review-events`,
+`ai-review-run`: findings, the prompt, and a readable transcript. `ai-review-events`,
 as a separate artifact, holds the raw event stream and is **off** unless `upload-events` is `true`: tool results are
 file contents, and artifacts are as visible as the repository.
 

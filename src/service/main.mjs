@@ -40,8 +40,16 @@ export async function main({ log = console.error, once = false } = {}) {
   // What a change to service.json takes effect on. Anything holding the old settings is rebuilt; the ledger is not,
   // because the work it records is not a setting.
   const reload = () => {
+    const previous = settings;
     settings = loadSettings();
-    gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, log });
+    // Rebuild the client only when what it holds changed. It caches one installation token per installation, and rebuilding
+    // it every tick minted a new token every tick - one needless API call per poll, per installation, forever.
+    const appChanged =
+      !gh ||
+      settings.app.id !== previous.app.id ||
+      settings.app.keyFile !== previous.app.keyFile ||
+      String(settings.owners) !== String(previous.owners);
+    if (appChanged) gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, log });
     run = worker({ settings, tokenFor, loginFor: () => gh.botLogin(), log });
     return settings;
   };
@@ -50,9 +58,11 @@ export async function main({ log = console.error, once = false } = {}) {
   // halve the wall time, they corrupt both, and they write the same ledger row.
   let busy = false;
 
-  // No ETag cache. It saved one conditional request per repository per poll, and cost two bugs: a 304 skipped decide()
-  // entirely, so a retry row could never be retried; and any row that was not "done" forced an uncached listing forever to
-  // compensate. A poll every couple of minutes against a handful of repositories is well inside the limit.
+  // The listing cache: the last pulls array per repository and the validator GitHub gave for it. A 304 means the listing has
+  // not changed, which says nothing about whether a review is owed - the ledger says that - so decide() runs either way,
+  // against the cached array. The two were once conflated, and a 304 skipped the work it had nothing to do with.
+  const etags = new Map();
+  const listings = new Map();
 
   // One review, whichever way it was asked for: a poll, or the admin API. Nothing about the work changes, so a forced
   // review is a real test of the path rather than a second implementation of it.
@@ -207,16 +217,30 @@ export async function main({ log = console.error, once = false } = {}) {
     for (const repo of settings.repos) {
       let listed;
       try {
-        listed = await gh.openPulls(repo, null);
+        listed = await gh.openPulls(repo, etags.get(repo) || null);
       } catch (err) {
         // A 401 is not transient: the App key or the clock is wrong, and every later poll would fail the same way.
         if (/\b401\b/.test(String(err.message))) throw err;
         log(`[poll] ${repo}: ${err.message}`);
         continue;
       }
-      if (listed.notModified) continue;
 
-      const asked = await requested({ repo, pulls: listed.pulls, listed });
+      let pulls;
+      if (listed.notModified) {
+        pulls = listings.get(repo);
+        if (!pulls) {
+          // An etag we have no body for: drop it and look properly next tick rather than skipping in the dark.
+          etags.delete(repo);
+          log(`[poll] ${repo}: unchanged, but no cached listing to work from`);
+          continue;
+        }
+      } else {
+        pulls = listed.pulls;
+        listings.set(repo, pulls);
+        etags.set(repo, listed.etag);
+      }
+
+      const asked = await requested({ repo, pulls, listed });
       for (const item of asked) {
         try {
           await reviewNow(item);
@@ -229,7 +253,7 @@ export async function main({ log = console.error, once = false } = {}) {
 
       const { queue, skipped } = decide({
         repo,
-        pulls: listed.pulls.filter((p) => !requestedPrs.has(p.number)),
+        pulls: pulls.filter((p) => !requestedPrs.has(p.number)),
         ledger,
         trust: settings.trust,
         maxAgeMinutes: settings.maxAgeMinutes,

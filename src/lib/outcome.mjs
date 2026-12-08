@@ -33,6 +33,11 @@ export function reviewOutcome(events, findings = 0) {
   const ended = { finish: Boolean(finish), calls: calls.length, prose, truncated };
   if (findings > 0) return { outcome: "reported", findings, ...ended };
   // A finish that contradicts the empty list is a hallucinated argument; finish_review refuses it, so treat it as stalled.
-  if (finish && finish.args?.clean === true) return { outcome: "clean", findings, ...ended };
+  // "Clean" means the change was read and nothing was found in it. A run that made no tool call at all read nothing, so
+  // claiming clean is a claim about code it never opened - and the service records that commit as reviewed, so it is never
+  // reviewed again. Silence is not evidence; that is the whole reason this function exists.
+  if (finish && finish.args?.clean === true) {
+    return calls.length > 0 ? { outcome: "clean", findings, ...ended } : { outcome: "stalled", findings, ...ended };
+  }
   return { outcome: "stalled", findings, ...ended };
 }

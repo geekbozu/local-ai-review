@@ -81,6 +81,11 @@ export function gvisorBundle({ argv, workspace, io, writable = [], envForChild =
     root: { path: "/", readOnly: true },
     mounts: [
       { destination: "/proc", type: "proc", source: "proc" },
+      // The root is the host's filesystem, so the mask is explicit - the same one bubblewrap applies. Without this the
+      // agent could read the App key, every backend key and the ledger straight out of /data inside the fence.
+      { destination: "/data", type: "tmpfs", source: "tmpfs", options: ["nosuid", "nodev", "mode=755"] },
+      { destination: "/root", type: "tmpfs", source: "tmpfs", options: ["nosuid", "nodev", "mode=755"] },
+      { destination: "/run", type: "tmpfs", source: "tmpfs", options: ["nosuid", "nodev", "mode=755"] },
       { destination: "/dev", type: "tmpfs", source: "tmpfs", options: ["nosuid", "strictatime", "mode=755", "size=65536k"] },
       { destination: workspace, type: "bind", source: workspace, options: ["rbind", "rw"] },
       // The run's io is read-only, exactly as bubblewrap binds it: outcome.json decides post-or-not and events.jsonl feeds
@@ -89,16 +94,10 @@ export function gvisorBundle({ argv, workspace, io, writable = [], envForChild =
       ...writable.map((path) => ({ destination: path, type: "bind", source: path, options: ["rbind", "rw"] })),
     ],
     linux: {
-      // Its own network namespace: the model endpoint is reached through the host's, and nothing on this container's
-      // loopback is reachable - the admin port included.
-      namespaces: [
-        { type: "pid" },
-        { type: "network" },
-        { type: "ipc" },
-        { type: "uts" },
-        { type: "mount" },
-        { type: "cgroup" },
-      ],
+      // No network namespace of its own. The model key never reaches the agent - it sees a loopback proxy in this
+      // process's namespace - so unsharing the network would cut the agent off from the only way it can reach a model. The
+      // admin port is reachable from here and answers only to the token, which is what the token is for.
+      namespaces: [{ type: "pid" }, { type: "ipc" }, { type: "uts" }, { type: "mount" }, { type: "cgroup" }],
     },
   };
   writeFileSync(join(bundleDir, "config.json"), JSON.stringify(spec, null, 2));

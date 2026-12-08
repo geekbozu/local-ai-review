@@ -77,6 +77,13 @@ The action reviews the pull request it was woken for. A service watches instead:
 reviews one pull request at a time, and remembers what it has already reviewed. Same review underneath — the same
 prompt, the same sandbox, the same poster.
 
+`boundary: "gvisor"` needs `runsc` *inside* this container, because the service is the process that invokes it. Mount the
+host's binary rather than baking a version into the image - it has to match the kernel it runs on:
+
+```bash
+  -v /usr/local/bin/runsc:/usr/local/bin/runsc:ro \
+```
+
 ```bash
 docker run -d --restart unless-stopped --name ai-review \
   -e AI_REVIEW_ADMIN_TOKEN=<a long random string> \

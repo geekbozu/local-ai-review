@@ -31,7 +31,8 @@ export function decide({ repo, pulls, ledger, trust, maxAgeMinutes, dryRun = fal
       skip("from a fork");
       continue;
     }
-    if (trust.authors.length && !trust.authors.includes(pull.user?.login)) {
+    // GitHub logins are case-insensitive, and the mention path already compares them that way.
+    if (trust.authors.length && !trust.authors.map((a) => a.toLowerCase()).includes(String(pull.user?.login || "").toLowerCase())) {
       skip(`author ${pull.user?.login} not allowed`);
       continue;
     }

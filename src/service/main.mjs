@@ -63,6 +63,8 @@ export async function main({ log = console.error, once = false } = {}) {
   // against the cached array. The two were once conflated, and a 304 skipped the work it had nothing to do with.
   const etags = new Map();
   const listings = new Map();
+  // The newest comment already acted on, per pull request.
+  const mentionCursor = new Map();
 
   // One review, whichever way it was asked for: a poll, or the admin API. Nothing about the work changes, so a forced
   // review is a real test of the path rather than a second implementation of it.
@@ -159,8 +161,10 @@ export async function main({ log = console.error, once = false } = {}) {
     const trusted = settings.trust.authors.map((a) => a.toLowerCase());
     const asked = [];
     for (const pull of pulls) {
-      const row = ledger.all()[`${repo}#${pull.number}`];
-      const since = row?.at || null;
+      // The cursor is the newest comment this service has acted on, not the ledger's write time: `at` moves when the
+      // review finishes, which is after the request was written, so reusing it hid the request comment from every later
+      // fetch and a request whose review failed could never re-trigger itself.
+      const since = mentionCursor.get(`${repo}#${pull.number}`) || null;
       // Nothing new has been said on a pull request nobody touched since its last review.
       if (since && pull.updated_at && Date.parse(pull.updated_at) <= Date.parse(since)) continue;
       let comments;
@@ -181,6 +185,7 @@ export async function main({ log = console.error, once = false } = {}) {
           return !settings.trust.sameRepo || pull.head?.repo?.full_name?.toLowerCase() === repo.toLowerCase();
         });
       if (!mention) continue;
+      mentionCursor.set(`${repo}#${pull.number}`, mention.created_at || new Date().toISOString());
       // A mention is a force, and the same policy applies: what has already been reviewed and how old the pull request is
       // are exactly what the request overrides, while draft, fork and author still decide whether it may be reviewed at all.
       const { queue: eligible } = decide({

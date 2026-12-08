@@ -15,8 +15,8 @@ import { reviewOutcome } from "./lib/outcome.mjs";
 import { parseDiff, touchedPaths, diffStats } from "./lib/diff.mjs";
 import { buildPrompt } from "./lib/prompt.mjs";
 import { renderTranscript } from "./lib/transcript.mjs";
-import { bwrapAvailable, resolveExecutable, sandboxArgv } from "./steps/sandbox.mjs";
-import { gvisorBundle, runscAvailable } from "./steps/fence.mjs";
+import { resolveExecutable } from "./steps/sandbox.mjs";
+import { bwrapAvailable, gvisorBundle, runscAvailable, sandboxArgv } from "./steps/fence.mjs";
 import { startKeyProxy } from "./steps/proxy.mjs";
 import { loader as makeLoader } from "./steps/loader.mjs";
 import { seedAgentDir, writeAgentDir } from "./steps/agent-dir.mjs";
@@ -106,8 +106,10 @@ export async function run(options = {}) {
   }
   // The deployment states the boundary it provided: "container" when this process already runs under gVisor, "bwrap" when
   // bubblewrap is the fence, "none" on a development machine.
-  const declared = ["none", "bwrap", "container"].includes(deployment?.sandbox) ? deployment.sandbox : null;
-  const boundary = declared || config.sandbox;
+  const declared = ["none", "bwrap", "gvisor"].includes(deployment?.sandbox) ? deployment.sandbox : null;
+  // The fence is the deployment's word, or the action's default. It is never the repository's: `.ai-review.json` is written
+  // by the pull request under review, and a pull request must not choose the thing that contains it.
+  const boundary = declared || "bwrap";
   // The fence is checked where it is built, below: each one refuses when it cannot be established.
 
   // The child never sees the endpoint key: it sees a loopback proxy that holds it.

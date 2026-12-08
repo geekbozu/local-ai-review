@@ -39,7 +39,10 @@ export function ledger(file) {
       return Boolean(row && row.sha === sha && row.state === "done");
     },
     start(repo, pr, sha) {
-      rows[key(repo, pr)] = { sha, state: "running", at: new Date().toISOString() };
+      // The attempt count survives a new attempt, or the ladder resets to one every time and a failing pull request is
+      // retried forever at the first interval.
+      const attempts = Number(rows[key(repo, pr)]?.attempts || 0);
+      rows[key(repo, pr)] = { sha, state: "running", attempts, at: new Date().toISOString() };
       save();
     },
     // Nothing was attempted: the service could not resolve a model for this repository. The row remembers the model it

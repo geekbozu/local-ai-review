@@ -81,7 +81,6 @@ src/steps/agent-run.mjs   spawn, the event watcher, signal handling
 src/lib/posting.mjs       what is postable: floors, anchoring, sanitising, markers, the anchor body
 src/lib/config.mjs        .ai-review.json: defaults, validation, globs
 src/lib/prompt.mjs        prompt assembly — the facts and the policy
-src/lib/rules.mjs         rule files, restored from the base ref
 src/lib/diff.mjs          diff → per-file line maps; quote → line
 src/lib/coverage.mjs      tool stream → the turn count
 src/lib/outcome.mjs       event stream + findings → reported / clean / stalled

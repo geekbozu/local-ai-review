@@ -464,7 +464,7 @@ export async function run(options = {}) {
   const turns = coverage.turns;
 
   if (env.GITHUB_STEP_SUMMARY) {
-    const { appendFileSync } = await import("node:fs");
+    // appendFileSync is imported at the top already.
     appendFileSync(
       env.GITHUB_STEP_SUMMARY,
       [

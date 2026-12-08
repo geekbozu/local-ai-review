@@ -47,7 +47,6 @@ async function main() {
   const ws = process.env.GITHUB_WORKSPACE || process.cwd();
   const findingsFile = process.env.FINDINGS_FILE || "findings.jsonl";
   const eventsFile = process.env.EVENTS_FILE;
-  const diffFile = process.env.DIFF_FILE;
   if (!repo || !pr) throw new Error("GITHUB_REPOSITORY and PR_NUMBER are required");
 
   // Frozen by the review step before the agent ran: the diff, and the floor that decides what posts. `.git` is inside

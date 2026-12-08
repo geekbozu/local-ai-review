@@ -264,17 +264,3 @@ export function matchesAny(path, globs) {
 // This is the same test pi-rules applies, so the reviewer and the coding agent judge by the same selection.
 // Not called by the review: the rule matching that matters happens in the pinned pi-rules extension, against the base
 // ref. This exists so a test can assert the two agree, and it is only ever correct for the commit that is pinned.
-export function ruleApplies(content, file) {
-  const fence = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  if (!fence) return true;
-
-  const paths = /^paths:\s*\r?\n((?:\s*-\s*.*\r?\n?)+)/m.exec(fence[1]);
-  if (!paths) return true;
-
-  const globs = paths[1]
-    .split("\n")
-    .map((l) => l.replace(/^\s*-\s*/, "").trim().replace(/^["']|["']$/g, ""))
-    .filter(Boolean);
-
-  return globs.length === 0 || matchesAny(file, globs);
-}

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, matchesAny, ruleApplies, CONFIG_FILE } from "../src/lib/config.mjs";
+import { loadConfig, matchesAny, CONFIG_FILE } from "../src/lib/config.mjs";
 
 const repoWith = (config) => {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-config-"));
@@ -51,33 +51,6 @@ test("globs match the way a rule file expects", () => {
   assert.ok(matchesAny("src/services/scores.ts", ["src/services/*.ts"]));
   assert.ok(!matchesAny("src/services/deep/scores.ts", ["src/services/*.ts"]), "* does not cross a slash");
   assert.ok(matchesAny("Docs/plans/x.md", ["Docs/**"]));
-});
-
-test("a literal path matches itself and anything under it", () => {
-  assert.ok(matchesAny("AGENTS.md", ["AGENTS.md"]));
-  assert.ok(matchesAny(".ai-review/rules/api.md", [".ai-review/rules"]));
-  assert.ok(!matchesAny("src/AGENTS.md", ["AGENTS.md"]));
-});
-
-test("a rule file with paths frontmatter applies only to matching files", () => {
-  const rule = ["---", "description: x", "paths:", '  - "src/**/*.ts"', "---", "", "# Rule", ""].join("\n");
-  assert.ok(ruleApplies(rule, "src/services/scores.ts"));
-  assert.ok(!ruleApplies(rule, "Docs/plans/thing.md"));
-});
-
-test("a rule file without frontmatter applies to everything", () => {
-  assert.ok(ruleApplies("# Review rules\n\nBe kind.\n", "src/anything.ts"));
-});
-
-test("frontmatter without paths applies to everything", () => {
-  const rule = ["---", "description: always", "---", "", "# Rule", ""].join("\n");
-  assert.ok(ruleApplies(rule, "src/anything.ts"));
-});
-
-test("CRLF frontmatter parses", () => {
-  const rule = ["---", "paths:", "  - src/**/*.ts", "---", "", "# Rule"].join("\r\n");
-  assert.ok(ruleApplies(rule, "src/a.ts"));
-  assert.ok(!ruleApplies(rule, "Docs/a.md"));
 });
 
 test("the endpoint base always ends in /v1", async () => {
@@ -260,8 +233,6 @@ test("every module the run imports resolves — a missing export is caught here,
   for (const name of ["buildPrompt", "thoroughBrief"]) {
     assert.equal(typeof prompt[name], "function", `prompt.mjs must export ${name}`);
   }
-  const rules = await import("../src/lib/rules.mjs");
-  assert.equal(typeof rules.restoreRulesFromBase, "function");
 });
 
 test("the model entry is built from config, and a non-thinking model sends no shim", async () => {

@@ -71,7 +71,7 @@ export function redact(settings) {
     maxAgeMinutes: settings.maxAgeMinutes,
     timeBudgetMinutes: settings.timeBudgetMinutes,
     reviewTimeoutMinutes: settings.reviewTimeoutMinutes,
-    sandbox: settings.sandbox,
+    boundary: settings.boundary,
     admin: { port: settings.admin.port },
     app: { id: settings.app.id, keyFile: settings.app.keyFile },
   };

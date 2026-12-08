@@ -105,8 +105,9 @@ place the container is not unprivileged, and it is not a deployment.
 The admin page and API need `AI_REVIEW_ADMIN_TOKEN`: the page asks for it once and keeps it in the browser. The review
 container never receives it, and the agent runs as a non-root uid so it cannot read this process's environment either.
 
-`/data` holds `service.json`, `app.pem`, the ledger and the logs. Nothing else is mounted, and the image needs no Docker
-socket: the review is a child process of the service, so the only boundary is the one named in `sandbox`.
+`/data` holds `service.json`, `app.pem`, the ledger, the sessions and the logs. The Docker socket is mounted only so the
+service can ask the daemon which runtime its own container got, and refuse to start when that is not the boundary it
+declares.
 
 ### Bring your own GitHub App
 
@@ -156,7 +157,7 @@ Then, on the App's page:
   },
   "defaultBackend": "swap",
   "model": "swap/smalltide-qwen4",
-  "sandbox": "bwrap",
+  "boundary": "container",
   "dryRun": false,
   "timeBudgetMinutes": 20,
   "admin": { "port": 8080 }
@@ -167,8 +168,9 @@ Then, on the App's page:
   repeats them; `type` is the loader this deployment runs — `llama-swap`, `tiiny` or `none`.
 - `defaultBackend` and `model`: the model to review with, as `backend/model` or a bare name that means the default
   backend. A repository can name its own model in `.ai-review.json`, and there is no address to go with it.
-- `admin.port`: the management API and page. **No token, by design**: whoever can reach the port can already read the
-  App key from `/data`, so authentication is the network's job. Do not publish it.
+- `admin.port`: the management API and page. A port needs **`AI_REVIEW_ADMIN_TOKEN`** in the environment: the network in
+  front of this is the right place for network-level policy, but the agent runs inside this container and shares loopback
+  with the admin server, so the port needs a token as well.
 - `owners` is the installations this service will serve. GitHub has no per-App install allowlist, so an App that can be
   installed anywhere will be installed by strangers; with `owners` set, a repository outside it is refused before a token
   is minted. Empty means any installation.

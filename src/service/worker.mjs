@@ -1,13 +1,11 @@
 // One review, inside this container.
 //
 // Stage, review, post, clean — in that order, and the clean happens whatever else did. Each review clones the repository
-// into its own folder and deletes the folder afterwards: nothing outlives a review but the log. Measured on this
-// repository: 1.1 s and 774 KB per clone.
+// into its own folder and deletes the folder afterwards: nothing outlives a review but the log.
 //
-// The review is a child process of this service, not a sibling container. Three boundaries, all of them inside the
-// service container, and the deployment names the one it is providing: `none` (a trusted machine, no fence), `bwrap` (the
-// default: bubblewrap around the agent), `container` (the service container itself runs under gVisor, so nothing inside
-// needs a second fence). That is the same three-way choice the action makes, and the same code makes it.
+// The review is a child process of this service. The deployment names the boundary it provides: `container` (gVisor, the
+// default), `bwrap` (bubblewrap inside a plain container), `none` (a development machine). The agent runs as a different
+// uid from this process in every one of them.
 //
 // Review and post are two processes, because the review must not hold a posting credential. A model that never answers
 // makes review.mjs exit 0 as a skip (that is how the action keeps a dead box from failing CI), so a skip has to be read
@@ -146,16 +144,7 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
       // environment, the frozen policy - stays out of a same-uid child's /proc.
       return await spawn(argv[0], argv.slice(1), { env, cwd, timeout, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" });
     } catch (err) {
-      // `execFile`'s timeout kills the docker client, not the container: the client dies, the review keeps running, and the
-      // container is forever. Nothing else can stop it, so this does.
-      if (err?.killed || err?.signal) {
-        try {
-          execFileSync("docker", ["ps", "-q", "--filter", "label=ai-review-worker"], { encoding: "utf8" })
-            .split("\n")
-            .filter(Boolean)
-            .forEach((id) => execFileSync("docker", ["rm", "-f", id], { stdio: "ignore" }));
-        } catch {}
-      }
+      // No containers to clean up: the review is a child process, and agent-run kills its own grandchildren.
       throw err;
     }
   };

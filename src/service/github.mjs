@@ -128,6 +128,5 @@ export function github({ appId, keyFile, owners = [], log = console.error }) {
     },
     // The comment thread and the review are posted by the poller itself, so it needs a token - and the review container
     // never gets one.
-    token: tokenFor,
   };
 }

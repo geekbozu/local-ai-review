@@ -46,9 +46,8 @@ const DEFAULTS = {
   // the host path of the same directory; in one container it is simply where this process keeps its state.
   workdir: "/data",
 
-  // Admin API: liveness, the configuration, and a way to force one review. There is no authentication here on purpose:
-  // whoever can reach this port can already read the App key from the volume, so a token would be decoration. Put it
-  // behind whatever the network provides — a proxy, a private network — and do not publish the port.
+  // Admin API: liveness, the configuration, and a way to force one review. A port needs a token (`AI_REVIEW_ADMIN_TOKEN`),
+  // because "the network is the auth" holds for a peer on the network and fails for a process inside this container.
   admin: { port: null, token: null },
   app: { id: null, keyFile: "/data/app.pem" },
   // Accounts whose installation this service will serve: your user and your orgs. Empty means any installation, which is

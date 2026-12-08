@@ -154,7 +154,7 @@ export function resolveQuote(files, path, quote) {
   return trimmed.length === 1 ? trimmed[0] : null;
 }
 
-// Every file the diff touches. The coverage gate asks which of these the agent never opened, so a review that
+// Every file the diff touches. Reported for the run's own record; a review that
 // read one third of a change cannot present itself as a review of the change.
 export function touchedPaths(files) {
   return [...files.keys()];

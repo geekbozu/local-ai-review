@@ -27,6 +27,7 @@ const FINDING = {
   path: "src/scores.ts",
   quote: "const { data } = await db.from('Scores').select('*').eq('audition_id', auditionId).single()",
   severity: "critical",
+  confidence: 9,
   body: ".single() throws when the query returns more than one row.",
 };
 

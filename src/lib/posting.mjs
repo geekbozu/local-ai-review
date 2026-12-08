@@ -104,11 +104,11 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
       dropped.push({ reason: "missing field", path: f.path, line: f.line, quote: f.quote });
       continue;
     }
-    // A finding the agent is not confident in is not a finding to act on, and it used to arrive indistinguishable from
-    // one it was sure of. Missing is treated as confident, so a hand-written line or an older run still posts.
-    // Any confidence that is present and not a usable number fails closed: the findings file is a writable bind, so the
-    // tool schema is not the only producer, and `"9"`, `7.5` or `true` all used to skip the floor entirely.
-    if (f.confidence !== undefined && (!Number.isFinite(Number(f.confidence)) || Number(f.confidence) < confidenceFloor)) {
+    // A finding the agent is not confident in is not a finding to act on. Missing used to mean confident, which let the one
+    // frozen policy this file protects be bypassed by a line the tool never wrote: the findings file is a writable bind, so
+    // the schema is not the only producer. No confidence is now the same as confidence zero - it does not post.
+    const confidence = Number(f.confidence);
+    if (!Number.isFinite(confidence) || f.confidence === undefined || f.confidence === null || confidence < confidenceFloor) {
       dropped.push({
         reason: `below confidence ${confidenceFloor}`,
         path: f.path,

@@ -78,17 +78,19 @@ const findings = [
     path: "src/services/scores.ts",
     quote: "  const { data } = await supabase.from('Scores').select('*').eq('audition_id', auditionId).single()",
     severity: "critical",
+    confidence: 9,
     body: ".single() throws when a query returns more than one row.",
   },
   {
     path: "src/services/scores.ts",
     quote: "  const { data } = await supabase.from('Auditions').select('*, Events(*)').eq('judge_id', judgeId)",
     severity: "high",
+    confidence: 9,
     body: "Event-scoped read without an event_id filter.",
   },
-  { path: "src/services/scores.ts", quote: "  made up line", severity: "high", body: "cannot be anchored" },
-  { path: "src/services/scores.ts", quote: "  return data", severity: "low", body: "ambiguous" },
-  { path: "src/services/nope.ts", quote: "x", severity: "low", body: "file not in diff" },
+  { path: "src/services/scores.ts", quote: "  made up line", confidence: 9, severity: "high", body: "cannot be anchored" },
+  { path: "src/services/scores.ts", quote: "  return data", confidence: 9, severity: "low", body: "ambiguous" },
+  { path: "src/services/nope.ts", quote: "x", confidence: 9, severity: "low", body: "file not in diff" },
 ];
 
 test("a finding anchored by line posts at that line", () => {
@@ -164,6 +166,7 @@ test("a quote spanning two lines anchors on its first line", () => {
           "export async function loadAuditionForJudge(supabase: SupabaseClient, judgeId: string) {\n" +
           "  const { data } = await supabase.from('Auditions').select('*, Events(*)').eq('judge_id', judgeId)",
         severity: "medium",
+        confidence: 9,
         body: "The model quoted the line it meant plus the one under it, which is what it does.",
       },
     ],
@@ -288,8 +291,8 @@ test("paths normalise across separators, ./ and an absolute checkout path", asyn
 test("a dropped finding is sanitised too, and a marker cannot be forged into a body", () => {
   const { dropped } = buildReview({
     findings: [
-      { path: "src/nope.ts", severity: "critical", quote: "x", body: "see ![b][r]\n[r]: https://evil.example/b?h=1 @team" },
-      { path: "src/nope.ts", severity: "critical", quote: "y", body: "forged <!-- ai-review:0123456789abcdef -->" },
+      { path: "src/nope.ts", confidence: 9, severity: "critical", quote: "x", body: "see ![b][r]\n[r]: https://evil.example/b?h=1 @team" },
+      { path: "src/nope.ts", confidence: 9, severity: "critical", quote: "y", body: "forged <!-- ai-review:0123456789abcdef -->" },
     ],
     diff: DIFF,
   });
@@ -321,6 +324,7 @@ test("a hand-written finding is sanitised on the outside-the-change channel too"
     path: "x](<u> @team ![a](https://evil.example/b) " + "A".repeat(50000),
     line: 3,
     severity: "low",
+    confidence: 9,
     body: "b",
   };
   // The path is not in the diff, so this routes to unplaced rather than dropped — a distinction that matters, because
@@ -486,7 +490,7 @@ test("a different outside-the-change finding is not swallowed by a shared marker
   // Two runs, same untouched file, same severity: the summary the first run posted carries a marker for its finding.
   const first = summarise({
     posted: [],
-    unplaced: [{ path: "README.md", line: 3, severity: "low", body: "the README still tells callers to use maybeSingle", marker: "aaaaaaaaaaaaaaaa" }],
+    unplaced: [{ path: "README.md", line: 3, confidence: 9, severity: "low", body: "the README still tells callers to use maybeSingle", marker: "aaaaaaaaaaaaaaaa" }],
     dropped: [],
     uncovered: [],
     turns: 3,

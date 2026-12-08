@@ -89,19 +89,6 @@ async function main() {
   // Everything the run found and did not post, with the body a reader would have needed. The summary has room for a
   // folded list of reasons; this is where a low finding or an unanchorable one stays legible. It travels with the
   // artifact, which is why the artifact step runs after this one.
-  if (process.env.AI_REVIEW_NOTES && dropped.length) {
-    appendFileSync(
-      process.env.AI_REVIEW_NOTES,
-      dropped
-        .map(
-          (d) =>
-            `[${d.reason}] ${d.severity || "?"} ${d.path || d.raw || "?"}\n` +
-            `  quote: ${String(d.quote ?? "").slice(0, 300)}\n` +
-            `  body: ${d.body || ""}\n`,
-        )
-        .join(""),
-    );
-  }
 
   // With the repository root, so an absolute read path becomes the repo-relative one the diff uses. Without it the
   // gate reported every changed file as unopened while the agent had read all five.
@@ -221,12 +208,6 @@ async function main() {
     anchor: anchorNow ? "updated" : "created",
     reviewed: sha,
   };
-  if (process.env.AI_REVIEW_NOTES && outside.length) {
-    appendFileSync(
-      process.env.AI_REVIEW_NOTES,
-      outside.map((u) => `[outside] ${u.severity || "?"} ${u.path || "?"}:${u.line ?? "?"}\n  ${u.body || ""}\n`).join(""),
-    );
-  }
   console.log(JSON.stringify(report));
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${body}\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n`);

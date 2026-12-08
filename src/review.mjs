@@ -243,7 +243,6 @@ export async function run(options = {}) {
   const promptFile = env.PROMPT_FILE || join(tmpdir(), `ai-review-prompt-${process.pid}.txt`);
   const transcriptFile = env.TRANSCRIPT_FILE || join(tmpdir(), `ai-review-transcript-${process.pid}.md`);
   writeFileSync(promptFile, prompt);
-  const notesFile = env.NOTES_FILE || join(tmpdir(), `ai-review-notes-${process.pid}.txt`);
   const eventsFile = env.EVENTS_FILE || join(tmpdir(), `ai-review-events-${process.pid}.jsonl`);
 
   const args = [
@@ -289,7 +288,7 @@ export async function run(options = {}) {
   // root, because the sandbox runs without CAP_DAC_OVERRIDE and a runner temp directory owned by another uid refuses
   // newly created files. Measured: report_finding and turn-cap both failed with EACCES, and the agent spent its entire
   // budget trying to mount, unshare and FUSE its way around a permission error it could not fix.
-  for (const file of [findingsFile, notesFile]) {
+  for (const file of [findingsFile]) {
     try {
       // A previous job that skipped its cleanup could leave a symlink here, and appending through it would write wherever
       // it points. Nothing legitimate creates one, so it is removed rather than followed.
@@ -310,7 +309,6 @@ export async function run(options = {}) {
     TMPDIR: agentDir,
     PI_CODING_AGENT_DIR: agentDir,
     AI_REVIEW_FINDINGS: findingsFile,
-    AI_REVIEW_NOTES: notesFile,
     AI_REVIEW_MAX_TURNS: String(config.maxTurns),
     AI_REVIEW_RESULT_CHARS: String(config.resultChars),
     AI_REVIEW_TIME_BUDGET_MIN: String(env.AI_REVIEW_TIME_BUDGET_MIN || config.timeBudgetMinutes),
@@ -343,7 +341,7 @@ export async function run(options = {}) {
       workspace,
       io: env.RUNNER_TEMP || join(workspace, "..", "io"),
       // The two files, not the directory: a writable io would let the agent replace the event stream.
-      writable: [findingsFile, notesFile, agentDir],
+      writable: [findingsFile, agentDir],
       envForChild: childEnv,
       bundleDir: join(agentDir, "gvisor-bundle"),
     });
@@ -355,7 +353,7 @@ export async function run(options = {}) {
       hide: hides,
       argv: [...piArgv, ...args],
       workspace,
-      writable: [agentDir, findingsFile, notesFile],
+      writable: [agentDir, findingsFile],
       envForChild: childEnv,
     });
   } else {

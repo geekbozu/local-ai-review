@@ -65,7 +65,6 @@ export function reviewCommand({ settings, staged, item, resolved, boundary, aiUi
     RUNNER_TEMP: staged.io,
     FINDINGS_FILE: join(staged.io, "findings.jsonl"),
     EVENTS_FILE: join(staged.io, "events.jsonl"),
-    NOTES_FILE: join(staged.io, "notes.txt"),
     PROMPT_FILE: join(staged.io, "prompt.txt"),
     TRANSCRIPT_FILE: join(staged.io, "transcript.md"),
     FROZEN_DIR: join(staged.io, "frozen"),
@@ -239,7 +238,7 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
         // The two files the agent appends to must exist before it starts: its extension writes them, and a missing file
         // reads as "nothing filed". The pi cache is a directory and is created as one - mkdirSync on a file path creates a
         // directory that the write then fails on with EISDIR, which is exactly how every finding went missing.
-        for (const path of [join(staged.io, "findings.jsonl"), join(staged.io, "notes.txt")]) {
+        for (const path of [join(staged.io, "findings.jsonl")]) {
           try {
             writeFileSync(path, "", { flag: "a" });
           } catch {}

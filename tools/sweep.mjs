@@ -173,7 +173,6 @@ for (const combo of combos) {
         "-e", "RUNNER_TEMP=/io",
         "-e", "FINDINGS_FILE=/io/findings.jsonl",
         "-e", "EVENTS_FILE=/io/events.jsonl",
-        "-e", "NOTES_FILE=/io/notes.txt",
         "-e", "PROMPT_FILE=/io/prompt.txt",
         "-e", "TRANSCRIPT_FILE=/io/transcript.md",
         "-e", "PI_CODING_AGENT_DIR=/io/pi-cache",

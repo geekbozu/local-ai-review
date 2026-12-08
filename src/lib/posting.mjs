@@ -253,7 +253,7 @@ export function summarise({ posted, unplaced = [], dropped, turns, clamped = 0 }
         const marker = u.marker ? ` <!-- ai-review:${u.marker} -->` : "";
         return `- ${sev}${where}${quote}\n  ${sanitise(u.body || "").slice(0, 400)}${marker}`;
       }),
-      unplaced.length > 15 ? `- …and ${unplaced.length - 15} more, in this run's notes` : "",
+      unplaced.length > 15 ? `- …and ${unplaced.length - 15} more` : "",
     );
   }
   if (dropped.length) {
@@ -277,7 +277,7 @@ export function summarise({ posted, unplaced = [], dropped, turns, clamped = 0 }
         if (d.raw) return `- ${head}: \`${inline(d.raw, 200)}\``;
         return `- ${head}${d.quote ? `: \`${inline(d.quote, 120)}\`` : ""}`;
       }),
-      dropped.length > 25 ? `- …and ${dropped.length - 25} more, in this run's notes` : "",
+      dropped.length > 25 ? `- …and ${dropped.length - 25} more` : "",
       "",
       "</details>",
     );

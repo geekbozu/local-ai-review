@@ -16,8 +16,6 @@
 // field on *input events*, and passing it here looks plausible and does nothing — every nudge this extension made threw
 // "Agent is already processing" and steered nothing.
 
-import { appendFileSync } from "node:fs";
-
 export default function (pi) {
   const cap = Number(process.env.AI_REVIEW_MAX_TURNS || 60);
   const budgetMinutes = Number(process.env.AI_REVIEW_TIME_BUDGET_MIN || 0);
@@ -25,7 +23,6 @@ export default function (pi) {
   // costs ~5 minutes of prefill before the first token and the request is cut at ~10, so a fraction of the window is a
   // coin flip. The budget is an absolute token count from config, not a share of whatever the model advertises.
   const contextLimit = Math.floor(Number(process.env.AI_REVIEW_CONTEXT_BUDGET || 0));
-  const notes = process.env.AI_REVIEW_NOTES;
   const startedAt = Date.now();
   let steered = false;
   let nudges = 0;
@@ -34,10 +31,7 @@ export default function (pi) {
   // then stop" grace never had a chance and a 60-turn budget permitted 106 turns.
   let turns = 0;
 
-  const note = (line) => {
-    console.error(`[turn-cap] ${line}`);
-    if (notes) appendFileSync(notes, line + "\n");
-  };
+  const note = (line) => console.error(`[turn-cap] ${line}`);
 
   // Two nudges, both advice. There is deliberately no stop: exiting the client mid-run produced a review with findings on
   // disk and no finish, which the harness records as a stall - and a stalled row retries, so the "bound" guaranteed another

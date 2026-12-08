@@ -254,13 +254,20 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
         // Everything the agent must write belongs to it, and nothing else does.
         const aiUid = settings.boundary === "container" ? Number(settings.agentUid) : 0;
         if (aiUid) {
-          // Exactly what the agent must write. Not the io directory: outcome.json decides post-or-not, events.jsonl feeds the
-          // posted turn count, and the frozen policy holds the severity floor - all three stay root-owned, so under the
-          // container boundary the agent can no more forge them than it can read the key.
-          for (const path of [join(staged.io, "findings.jsonl"), join(staged.io, "notes.txt"), join(staged.io, "pi-cache")]) {
+          // The agent is a different user, so it cannot be handed files by chown from here; the shared group is the channel.
+          // Only what it must write is group-writable - findings, notes, its own pi cache. outcome.json decides post-or-not,
+          // events.jsonl feeds the posted turn count and the frozen policy holds the severity floor: those stay readable
+          // by the group and writable only by this process, so under the container boundary they cannot be forged.
+          for (const [path, mode, dir] of [
+            [join(staged.io, "findings.jsonl"), 0o660, false],
+            [join(staged.io, "notes.txt"), 0o660, false],
+            [join(staged.io, "pi-cache"), 0o770, true],
+          ]) {
             try {
-              writeFileSync(path, "", { flag: "a" });
-              execFileSync("chown", ["-R", `${aiUid}:${aiUid}`, path], { stdio: "ignore" });
+              mkdirSync(path, { recursive: true });
+              if (!dir) writeFileSync(path, "", { flag: "a" });
+              execFileSync("chmod", [dir ? "-R" : "-f", mode.toString(8), path], { stdio: "ignore" });
+              execFileSync("chgrp", ["-R", "review", path], { stdio: "ignore" });
             } catch {}
           }
         }

@@ -38,9 +38,11 @@ const authHeader = (token) => `http.extraHeader=AUTHORIZATION: basic ${Buffer.fr
 // The backend's sampling settings, for the model it serves. A deployment owns the hardware: temperature, top_p, and the
 // chat template keyword that turns Qwen's reasoning off are properties of the server, not of a pull request.
 export function deploymentFile({ settings, resolved }) {
-  // The boundary the deployment declared is what the review follows: under gVisor there is no fence to add inside, under
-  // bwrap there is, and a machine you trust says so on purpose.
-  return JSON.stringify({ sandbox: settings.boundary, sampling: resolved?.backend?.sampling ?? null });
+  // The agent is fenced by bubblewrap in every boundary but `none`. The container's runtime is the outer wall (gVisor by
+  // default), and it cannot also be the inner one: an unprivileged process cannot change uid, so bubblewrap's user
+  // namespace is the only thing that puts the agent behind a different identity and a mask over /data.
+  const sandbox = settings.boundary === "none" ? "none" : "bwrap";
+  return JSON.stringify({ sandbox, sampling: resolved?.backend?.sampling ?? null });
 }
 
 // The review, as a child of this process. What holds the agent in is the boundary the deployment started this container
@@ -73,10 +75,6 @@ export function reviewCommand({ settings, staged, item, resolved, boundary, aiUi
     FROZEN_DIR: join(staged.io, "frozen"),
     PI_CODING_AGENT_DIR: join(staged.io, "pi-cache"),
     ...(settings.timeBudgetMinutes ? { AI_REVIEW_TIME_BUDGET_MIN: String(settings.timeBudgetMinutes) } : {}),
-    // The agent's uid, for the one place that needs it: review.mjs spawns `pi` as this uid while this process stays root.
-    // Dropping the whole review process to that uid put its own environment - the real endpoint key - within reach at
-    // /proc/<parent>/environ, which bypassed the loopback proxy the key is supposed to stay behind.
-    ...(aiUid ? { AI_REVIEW_AGENT_UID: String(aiUid) } : {}),
   };
   delete env.GITHUB_TOKEN; // the poster's, not the review's
   delete env.AI_REVIEW_ADMIN_TOKEN; // and never the admin's
@@ -242,24 +240,17 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
         freeze(staged);
         // Everything the agent must write belongs to it, and nothing else does.
         const aiUid = settings.boundary === "container" ? Number(settings.agentUid) : 0;
-        if (aiUid) {
-          // The agent is a different user, so it cannot be handed files by chown from here; the shared group is the channel.
-          // Only what it must write is group-writable - findings, notes, its own pi cache. outcome.json decides post-or-not,
-          // events.jsonl feeds the posted turn count and the frozen policy holds the severity floor: those stay readable
-          // by the group and writable only by this process, so under the container boundary they cannot be forged.
-          for (const [path, mode, dir] of [
-            [join(staged.io, "findings.jsonl"), 0o660, false],
-            [join(staged.io, "notes.txt"), 0o660, false],
-            [join(staged.io, "pi-cache"), 0o770, true],
-          ]) {
-            try {
-              mkdirSync(path, { recursive: true });
-              if (!dir) writeFileSync(path, "", { flag: "a" });
-              execFileSync("chmod", [dir ? "-R" : "-f", mode.toString(8), path], { stdio: "ignore" });
-              execFileSync("chgrp", ["-R", "review", path], { stdio: "ignore" });
-            } catch {}
-          }
+        // The two files the agent appends to must exist before it starts: its extension writes them, and a missing file
+        // reads as "nothing filed". The pi cache is a directory and is created as one - mkdirSync on a file path creates a
+        // directory that the write then fails on with EISDIR, which is exactly how every finding went missing.
+        for (const path of [join(staged.io, "findings.jsonl"), join(staged.io, "notes.txt")]) {
+          try {
+            writeFileSync(path, "", { flag: "a" });
+          } catch {}
         }
+        try {
+          mkdirSync(join(staged.io, "pi-cache"), { recursive: true });
+        } catch {}
 
         let out;
         try {

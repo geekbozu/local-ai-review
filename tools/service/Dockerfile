@@ -28,18 +28,15 @@ WORKDIR /app
 COPY package.json /app/package.json
 COPY src /app/src
 
-# Nothing here runs as root. Two users and one group:
-#   svc    10001  the poller, the poster, the admin page - it owns the secrets on /data
-#   agent  10002  the review agent - a different uid, so the secrets are unreadable to it by uid and mode alone, and the
-#                 shared group is what lets it write the two files it is supposed to write.
-# The volume has to belong to svc: chown -R 10001:10000 /srv/ai-review/data
+# Nothing here runs as root. One user for everything in this container: a second uid for the agent needs a privileged parent
+# to drop to, and there is no root to do it - measured, spawn with a different uid throws EPERM. The agent's separation is
+# bubblewrap's user namespace instead, which needs no privilege and is what hides /data and this process's environment.
+# The volume has to belong to it: chown -R 10001:10000 /srv/ai-review/data
 RUN groupadd -g 10000 review \
  && useradd -u 10001 -g review -M -s /usr/sbin/nologin svc \
- && useradd -u 10002 -g review -M -s /usr/sbin/nologin agent \
  && mkdir -p /data /app && chown -R 10001:10000 /data /app
 
 ENV AI_REVIEW_DATA=/data
-ENV AI_REVIEW_AGENT_UID=10002
 
 USER 10001:10000
 

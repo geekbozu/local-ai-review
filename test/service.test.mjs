@@ -410,14 +410,16 @@ test("the admin API serves the page, the configuration, and refuses an edit it c
 
 // The agent never runs as root under the container boundary: that uid is what keeps it out of /proc/1 and the key material
 // on the volume, which is also the fix for the model key sitting in this process's environment.
-test("the review is started as a non-root uid under gVisor, and told which boundary it got", async () => {
+// An unprivileged process cannot change uid - measured: spawn with a different uid throws EPERM - so bubblewrap's user
+// namespace is what puts the agent behind a different identity, in every boundary but "none".
+test("the agent is fenced by bubblewrap whatever the outer runtime, and never given a credential", async () => {
   const { reviewCommand, deploymentFile } = await import("../src/service/worker.mjs");
   const staged = { root: "/data/runs/x", work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main", head: "d".repeat(40) };
-  const settings = { workdir: "/data", boundary: "container", agentUid: 1000, timeBudgetMinutes: 0 };
-  const command = reviewCommand({ settings, staged, item: { repo: "r/r", pr: 1 }, resolved: { model: "m", env: {} }, aiUid: 1000 });
+  const command = reviewCommand({ settings: { workdir: "/data", boundary: "container" }, staged, item: { repo: "r/r", pr: 1 }, resolved: { model: "m", env: {} } });
 
-  assert.equal(command.aiUid, 1000, "spawned as the agent uid, not as this process");
-  assert.equal(command.env.AI_REVIEW_ADMIN_TOKEN, undefined, "and never given the admin token");
+  assert.equal(command.env.AI_REVIEW_ADMIN_TOKEN, undefined, "never the admin token");
   assert.equal(command.env.GITHUB_TOKEN, undefined, "nor the posting credential");
-  assert.match(deploymentFile({ settings, resolved: { model: "m" } }), /"sandbox":"container"/, "the review knows gVisor is the fence");
+  assert.match(deploymentFile({ settings: { boundary: "container" }, resolved: { model: "m" } }), /"sandbox":"bwrap"/, "bubblewrap inside gVisor");
+  assert.match(deploymentFile({ settings: { boundary: "none" }, resolved: { model: "m" } }), /"sandbox":"none"/, "and only a trusted machine goes unfenced");
 });
+

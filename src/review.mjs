@@ -351,8 +351,6 @@ export async function run(options = {}) {
 
   // The agent: the step owns the child's lifetime and returns the raw stream.
   const events = await runAgent({
-    // The agent's uid, when the deployment named one: this process stays root, the agent does not.
-    agentUid: Number(env.AI_REVIEW_AGENT_UID || 0),
     argv: childArgv,
     // Under bwrap the child's environment is set by the sandbox argv (--clearenv and --setenv), so handing it an env here
     // would be pointless. Under the container boundary there is no bwrap: without this the child got PATH and nothing

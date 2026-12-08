@@ -86,15 +86,12 @@ export function watch({ onFinding, onTurn, onFatal }) {
 
 // The sandbox does not inherit the job's PATH, and pi lives wherever npm put it — often a prefix that is on the job's
 
-export async function runAgent({ argv, childEnv = null, eventsFile, transcriptFile, pathEnv , agentUid = 0 }) {
+export async function runAgent({ argv, childEnv = null, eventsFile, transcriptFile, pathEnv }) {
   const events = [];
   // Written as it arrives: a run that is killed leaves the trace of how far it got, which is the run worth reading.
   const trace = openTrace(eventsFile);
   await new Promise((resolve, reject) => {
     const child = spawn(argv[0], argv.slice(1), {
-      // The agent, and only the agent, runs as an unprivileged uid: review.mjs keeps root so the endpoint key in its
-      // environment is not readable at /proc/<parent>/environ by a same-uid child.
-      ...(agentUid ? { uid: agentUid, gid: agentUid } : {}),
       stdio: ["pipe", "pipe", "pipe"],
       // Unsandboxed (a local harness, or a test with a stand-in client) the child needs the environment the sandbox would
       // otherwise inject; sandboxed, `--setenv` already carries it.

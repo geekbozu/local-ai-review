@@ -92,8 +92,8 @@ and works under rootless Docker. The service checks its own runtime at start and
 container (which needs `--cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt
 apparmor=unconfined` instead).
 
-The image runs as an unprivileged user (`10001:10000`) and the review agent as a second one (`10002`), never as root: the
-volume has to belong to the first.
+The image runs as an unprivileged user (`10001:10000`), never as root, and the review agent is fenced by bubblewrap inside
+that container - its own user namespace, its own PID namespace, `/data` masked. The volume has to belong to the user:
 
 ```bash
 chown -R 10001:10000 /srv/ai-review/data

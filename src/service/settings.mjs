@@ -38,10 +38,6 @@ const DEFAULTS = {
   //              rootless Docker cannot give; the fallback for a host without runsc.
   //   none       a trusted development machine. Says so once at start.
   boundary: "container",
-  // The agent is a different user from this process, and neither of them is root: that uid difference is what keeps the
-  // secrets on the volume and this process's environment out of its reach. Files the agent must write are group-writable
-  // instead (group `review`), so nothing has to chown across uids.
-  agentUid: Number(process.env.AI_REVIEW_AGENT_UID || 10002),
   // Where the ledger, the mirrors' replacement (the run folders) and the logs live. A sibling container would have needed
   // the host path of the same directory; in one container it is simply where this process keeps its state.
   workdir: "/data",
@@ -129,7 +125,6 @@ function validate(s, file) {
   if (!["none", "bwrap", "container"].includes(s.boundary)) {
     throw new Error(`${file}: boundary must be none, bwrap or container`);
   }
-  if (!Number.isInteger(s.agentUid) || s.agentUid < 1) throw new Error(`${file}: agentUid must be a non-root uid`);
   // The token is the environment's, and a port without one is not a port: startup fails rather than serving open.
   s.admin.token = process.env.AI_REVIEW_ADMIN_TOKEN || null;
   if (s.admin.port !== null && !s.admin.token) {

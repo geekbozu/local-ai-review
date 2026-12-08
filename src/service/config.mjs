@@ -4,7 +4,7 @@
 // tick. A write is validated before it lands and then renamed into place, so a half-written or invalid file is never the
 // one the poller reads — a bad edit has to leave the service running with the last good configuration.
 
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { validateSettings } from "./settings.mjs";
 
@@ -21,7 +21,10 @@ export function updateService(dir, mutate) {
   const next = mutate({ ...raw }) ?? raw;
   validateSettings(next, FILE);
   const path = join(dir, FILE);
-  writeFileSync(`${path}.tmp`, JSON.stringify(next, null, 2) + "\n");
+  // 0600: this file carries every backend key, the agent runs as a non-root uid, and its only protection is the mode. The
+  // rename into place used to hand an operator's `chmod 600` back to the world on the first edit from the page.
+  writeFileSync(`${path}.tmp`, JSON.stringify(next, null, 2) + "\n", { mode: 0o600 });
+  chmodSync(`${path}.tmp`, 0o600);
   renameSync(`${path}.tmp`, path);
   return validateSettings(next, FILE);
 }

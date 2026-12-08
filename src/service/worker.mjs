@@ -75,6 +75,10 @@ export function reviewCommand({ settings, staged, item, resolved, boundary, aiUi
     FROZEN_DIR: join(staged.io, "frozen"),
     PI_CODING_AGENT_DIR: join(staged.io, "pi-cache"),
     ...(settings.timeBudgetMinutes ? { AI_REVIEW_TIME_BUDGET_MIN: String(settings.timeBudgetMinutes) } : {}),
+    // The agent's uid, for the one place that needs it: review.mjs spawns `pi` as this uid while this process stays root.
+    // Dropping the whole review process to that uid put its own environment - the real endpoint key - within reach at
+    // /proc/<parent>/environ, which bypassed the loopback proxy the key is supposed to stay behind.
+    ...(aiUid ? { AI_REVIEW_AGENT_UID: String(aiUid) } : {}),
   };
   delete env.GITHUB_TOKEN; // the poster's, not the review's
   delete env.AI_REVIEW_ADMIN_TOKEN; // and never the admin's
@@ -138,16 +142,9 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
   const timeout = Number(settings.reviewTimeoutMinutes || 0) * 60000 || undefined;
   const run = async ({ argv, env, cwd, aiUid }) => {
     try {
-      return await spawn(argv[0], argv.slice(1), {
-        env,
-        cwd,
-        timeout,
-        maxBuffer: 64 * 1024 * 1024,
-        encoding: "utf8",
-        // The agent is not root. Under gVisor this uid is the fence around /proc/1 and the key material on the volume; under
-        // bwrap it is the second lock.
-        ...(aiUid ? { uid: aiUid, gid: aiUid } : {}),
-      });
+      // Runs as root; review.mjs drops the uid for `pi` alone, so everything this process holds - the endpoint key in its
+      // environment, the frozen policy - stays out of a same-uid child's /proc.
+      return await spawn(argv[0], argv.slice(1), { env, cwd, timeout, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" });
     } catch (err) {
       // `execFile`'s timeout kills the docker client, not the container: the client dies, the review keeps running, and the
       // container is forever. Nothing else can stop it, so this does.
@@ -257,17 +254,15 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
         // Everything the agent must write belongs to it, and nothing else does.
         const aiUid = settings.boundary === "container" ? Number(settings.agentUid) : 0;
         if (aiUid) {
-          const owned = [join(staged.io, "findings.jsonl"), join(staged.io, "notes.txt"), join(staged.io, "pi-cache"), staged.io];
-          for (const path of owned) {
+          // Exactly what the agent must write. Not the io directory: outcome.json decides post-or-not, events.jsonl feeds the
+          // posted turn count, and the frozen policy holds the severity floor - all three stay root-owned, so under the
+          // container boundary the agent can no more forge them than it can read the key.
+          for (const path of [join(staged.io, "findings.jsonl"), join(staged.io, "notes.txt"), join(staged.io, "pi-cache")]) {
             try {
+              writeFileSync(path, "", { flag: "a" });
               execFileSync("chown", ["-R", `${aiUid}:${aiUid}`, path], { stdio: "ignore" });
             } catch {}
           }
-          try {
-            writeFileSync(join(staged.io, "findings.jsonl"), "", { flag: "a" });
-            writeFileSync(join(staged.io, "notes.txt"), "", { flag: "a" });
-            execFileSync("chown", ["-R", `${aiUid}:${aiUid}`, join(staged.io, "findings.jsonl"), join(staged.io, "notes.txt")], { stdio: "ignore" });
-          } catch {}
         }
 
         let out;

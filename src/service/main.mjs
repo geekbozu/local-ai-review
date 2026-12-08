@@ -4,7 +4,7 @@
 // two reviews at once do not halve the wall time, they corrupt both.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { loadSettings, configFingerprint } from "./settings.mjs";
 import { github } from "./github.mjs";
@@ -21,6 +21,16 @@ export async function main({ log = console.error, once = false } = {}) {
   let settings = loadSettings();
   const runs = join(settings.workdir, "runs");
   mkdirSync(runs, { recursive: true });
+
+  // The agent is a non-root uid and file modes are what stand between it and these files: set them here rather than
+  // trusting a README step. service.json holds every backend key, app.pem the App's private key, the ledger the repository
+  // list and every failure reason.
+  for (const name of ["service.json", settings.app.keyFile, "ledger.json"]) {
+    const path = name.startsWith("/") ? name : join(settings.workdir, name);
+    try {
+      chmodSync(path, 0o600);
+    } catch {}
+  }
 
   const ledger = openLedger(join(settings.workdir, "ledger.json"));
   let gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, log });

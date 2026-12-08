@@ -73,15 +73,17 @@ export function admin({ getSettings, dir, reload, ledger, force, log = console.e
   const server = createServer((req, res) => {
     const url = req.url.split("?")[0];
 
-    // Before any route: a caller without the token learns nothing about what exists. Settings refuse a port without a
-    // token, so `token` is only absent in a test that starts this server directly.
-    const sent = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
-    if (token && sent !== token) return reply(res, 401, { error: "missing or wrong bearer token" });
-
+    // The page itself is not a secret - it is one static file, and the data behind it is what needs the token. A browser
+    // cannot send a bearer token for an HTML document, so gating this would lock the page out of itself.
     if (req.method === "GET" && (url === "/" || url === "/index.html")) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       return res.end(page);
     }
+
+    // Everything below is data. Settings refuse a port without a token, so `token` is only absent in a test that starts
+    // this server directly.
+    const sent = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    if (token && sent !== token) return reply(res, 401, { error: "missing or wrong bearer token" });
 
     if (req.method === "GET" && url === "/health") {
       const rows = Object.values(ledger.all());

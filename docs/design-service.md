@@ -15,14 +15,34 @@ card is in use.
 
 ## Shape
 
-One Docker image. The host needs Docker and nothing else.
+One container. The review is a child process of the service, in the same container, and the container's own runtime is the
+boundary:
 
 ```
-image: ai-review-service        poller + node + git + bubblewrap + the agent client + the action's src/
+image: ai-review-service        node + git + the action's src + pi + bubblewrap
   /app            the action's code, baked in, read only
-  /data           volume: GitHub App key, ledger, config, logs
+  /data           volume: GitHub App key, ledger, sessions, logs, run folders
   /data/runs/<id> one review: the checkout and its output — deleted afterwards
 ```
+
+```
+docker run --runtime=runsc …    gVisor is the boundary, and the default. Unprivileged on the host, no capabilities,
+                               works under rootless Docker.
+"boundary": "bwrap"            bubblewrap inside a plain container. Needs SYS_ADMIN and unconfined seccomp, which
+                               rootless Docker cannot give.
+"boundary": "none"             a development machine, said out loud once at start.
+```
+
+The service checks its own promise at start: under the container boundary it asks the daemon which runtime its container got
+and refuses to start if it is not `runsc`. A boundary that cannot be established fails rather than quietly running with
+less.
+
+The agent never runs as root (`agentUid`, default 1000). Under gVisor there is no inner fence, so its uid is what keeps it
+out of this process's environment and the key material on the volume: measured, `/proc/1/environ` is `Permission denied` for
+a non-root child and readable as root.
+
+The admin page and API require a bearer token from `AI_REVIEW_ADMIN_TOKEN`. "The network in front is the auth" holds for a
+peer on the network and fails for a process inside this container, which is exactly what the agent is.
 
 ## One review, step by step
 

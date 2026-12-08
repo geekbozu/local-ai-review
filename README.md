@@ -78,37 +78,22 @@ reviews one pull request at a time, and remembers what it has already reviewed. 
 prompt, the same sandbox, the same poster.
 
 ```bash
-# bubblewrap inside the container needs these; the review runs here, there is no second container
 docker run -d --restart unless-stopped --name ai-review \
+  -e AI_REVIEW_ADMIN_TOKEN=<a long random string> \
   -v /srv/ai-review/data:/data \
   -p 127.0.0.1:8080:8080 \
-  --cap-add SYS_ADMIN --cap-add SYS_PTRACE \
-  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-  ai-review-service:local
-
-### With compose
-
-```yaml
-services:
-  ai-review:
-    image: ai-review-service:<tag>
-    restart: unless-stopped
-    volumes:
-      - /srv/ai-review/data:/data
-      - /var/run/docker.sock:/var/run/docker.sock
-    ports:
-      - 127.0.0.1:8080:8080
+  --runtime=runsc \
+  ai-review-service:<tag>
 ```
 
-Nothing else. The service creates its own review network with inter-container traffic denied, and joins it, so a review
-container cannot reach the admin port on any bridge - no network to declare, no ICC setting to remember. Put the reverse
-proxy wherever you like: it reaches the published port, and the review never touches it.
+`--runtime=runsc` is the default and the recommended boundary: gVisor is unprivileged on the host, needs no capabilities,
+and works under rootless Docker. The service checks its own runtime at start and refuses to run unfenced if it is not
+`runsc` - set `"boundary": "bwrap"` in `service.json` on a host without gVisor, and it will use bubblewrap inside a plain
+container (which needs `--cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt
+apparmor=unconfined` instead).
 
-# gVisor: the runtime is the boundary, so no bwrap and no caps
-docker run -d --restart unless-stopped --name ai-review \
-  -v /srv/ai-review/data:/data -p 127.0.0.1:8080:8080 \
-  --runtime=runsc ai-review-service:local
-```
+The admin page and API need `AI_REVIEW_ADMIN_TOKEN`: the page asks for it once and keeps it in the browser. The review
+container never receives it, and the agent runs as a non-root uid so it cannot read this process's environment either.
 
 `/data` holds `service.json`, `app.pem`, the ledger and the logs. Nothing else is mounted, and the image needs no Docker
 socket: the review is a child process of the service, so the only boundary is the one named in `sandbox`.

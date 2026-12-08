@@ -31,12 +31,6 @@ const DEFAULTS = {
   // cap alone permits ninety minutes; measured: a two-file review was still reading at 13 turns and 11 minutes when it
   // was stopped by hand. 0 leaves it to the action's own default.
   timeBudgetMinutes: 0,
-  // What holds the agent in, inside this container. The deployment names the one it provides:
-  //   none       a trusted machine: no fence, and the config has to say so on purpose
-  //   bwrap      bubblewrap around the agent (the default, and what the action does on a runner)
-  //   container  this container itself runs under gVisor (`docker run --runtime=runsc`), so nothing inner is needed
-  sandbox: "bwrap",
-
   // The boundary between the review and this process. One container, and the isolation is chosen by the deployment:
   //   container  this container runs under gVisor (`docker run --runtime=runsc`), which is unprivileged on the host and
   //              needs no capabilities - the default, and the only mode that works under rootless Docker.
@@ -47,6 +41,9 @@ const DEFAULTS = {
   // The agent never runs as root: under gVisor there is no inner fence, so its uid is what keeps it out of /proc/1 and
   // the key material on the volume. The run's own outputs are chowned to it.
   agentUid: 1000,
+  // Where the ledger, the mirrors' replacement (the run folders) and the logs live. A sibling container would have needed
+  // the host path of the same directory; in one container it is simply where this process keeps its state.
+  workdir: "/data",
 
   // Admin API: liveness, the configuration, and a way to force one review. There is no authentication here on purpose:
   // whoever can reach this port can already read the App key from the volume, so a token would be decoration. Put it
@@ -128,9 +125,6 @@ function validate(s, file) {
   if (!Number.isInteger(s.sessions?.max) || s.sessions.max < 1) throw new Error(`${file}: sessions.max must be an integer of 1 or more`);
   if (!Number.isFinite(s.reviewTimeoutMinutes) || s.reviewTimeoutMinutes < 0) {
     throw new Error(`${file}: reviewTimeoutMinutes must be a number of minutes, 0 for none`);
-  }
-  if (!["none", "bwrap", "container"].includes(s.sandbox)) {
-    throw new Error(`${file}: sandbox must be none, bwrap or container`);
   }
   if (!["none", "bwrap", "container"].includes(s.boundary)) {
     throw new Error(`${file}: boundary must be none, bwrap or container`);

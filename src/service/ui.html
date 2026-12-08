@@ -160,6 +160,16 @@
 
   <div class="layout">
   <div class="col">
+  <div id="auth" hidden>
+    <div class="card body" style="display:flex; gap:.6rem; align-items:end; flex-wrap:wrap">
+      <label class="field" style="flex:1 1 18rem">admin token
+        <input id="tokenInput" type="password" autocomplete="current-password" placeholder="AI_REVIEW_ADMIN_TOKEN">
+        <span class="hint">kept in this browser only; sent as a bearer token</span>
+      </label>
+      <button class="primary" data-action="save-token">unlock</button>
+    </div>
+  </div>
+
   <div id="alerts"></div>
 
   <section class="card" aria-labelledby="status-h">
@@ -339,8 +349,24 @@ function toast(text, bad = false) {
   setTimeout(() => node.remove(), bad ? 8000 : 4000);
 }
 
+const token = () => localStorage.getItem("ai-review-token") || "";
+
+function showAuth(message) {
+  $("#auth").hidden = false;
+  $("#tokenInput").value = token();
+  if (message) toast(message, true);
+}
+
 async function api(path, options = {}) {
-  const res = await fetch(path, { headers: { "content-type": "application/json" }, ...options });
+  const res = await fetch(path, {
+    headers: { "content-type": "application/json", ...(token() ? { authorization: `Bearer ${token()}` } : {}) },
+    ...options,
+  });
+  if (res.status === 401) {
+    localStorage.removeItem("ai-review-token");
+    showAuth("that token was refused");
+    throw new Error("the admin token is required");
+  }
   const text = await res.text();
   let payload = null;
   try { payload = text ? JSON.parse(text) : null; } catch { payload = { error: text }; }
@@ -510,10 +536,15 @@ async function load({ quiet = false } = {}) {
   try {
     const [health, ledger, config, sessions] = await Promise.all([api("/health"), api("/state"), api("/config"), api("/sessions")]);
     Object.assign(state, { health, ledger, config, sessions, loadedAt: new Date() });
+    $("#auth").hidden = true;
     if (!quiet) state.dirty = false;
     render();
     $("#saveBar").classList.toggle("show", state.dirty);
   } catch (err) {
+    if (/token/i.test(err.message)) {
+      $("#subtitle").textContent = "locked";
+      return;
+    }
     $("#alerts").innerHTML = `<div class="alert bad">${esc(err.message)}. The service may be restarting; this page retries on refresh.</div>`;
     $("#subtitle").textContent = "not answering";
   }
@@ -539,6 +570,11 @@ document.addEventListener("click", async (event) => {
   const { action } = target.dataset;
   try {
     if (action === "reload") return await load();
+    if (action === "save-token") {
+      localStorage.setItem("ai-review-token", $("#tokenInput").value.trim());
+      $("#auth").hidden = true;
+      return await load();
+    }
     if (action === "close-viewer") return closeViewer();
     if (action === "follow") return followLatest();
     if (action === "fold-all" || action === "unfold-all") {
@@ -861,6 +897,9 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("#tracePanel").hidden) closeViewer();
 });
 
-load();
-setInterval(() => load({ quiet: true }), 15000);
+if (token()) load();
+else showAuth();
+setInterval(() => {
+  if (token()) load({ quiet: true });
+}, 15000);
 </script>

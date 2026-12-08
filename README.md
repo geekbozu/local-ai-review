@@ -92,6 +92,16 @@ and works under rootless Docker. The service checks its own runtime at start and
 container (which needs `--cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt
 apparmor=unconfined` instead).
 
+The image runs as an unprivileged user (`10001:10000`) and the review agent as a second one (`10002`), never as root: the
+volume has to belong to the first.
+
+```bash
+chown -R 10001:10000 /srv/ai-review/data
+```
+
+On Docker Desktop for Windows that ownership cannot be set on a bind mount, so a local run needs `--user 0`; that is the one
+place the container is not unprivileged, and it is not a deployment.
+
 The admin page and API need `AI_REVIEW_ADMIN_TOKEN`: the page asks for it once and keeps it in the browser. The review
 container never receives it, and the agent runs as a non-root uid so it cannot read this process's environment either.
 

@@ -50,8 +50,9 @@ export async function main({ log = console.error, once = false } = {}) {
   // halve the wall time, they corrupt both, and they write the same ledger row.
   let busy = false;
 
-  // ETag per repository, so a poll that finds nothing new costs no rate limit.
-  const etags = new Map();
+  // No ETag cache. It saved one conditional request per repository per poll, and cost two bugs: a 304 skipped decide()
+  // entirely, so a retry row could never be retried; and any row that was not "done" forced an uncached listing forever to
+  // compensate. A poll every couple of minutes against a handful of repositories is well inside the limit.
 
   // One review, whichever way it was asked for: a poll, or the admin API. Nothing about the work changes, so a forced
   // review is a real test of the path rather than a second implementation of it.
@@ -170,13 +171,22 @@ export async function main({ log = console.error, once = false } = {}) {
           return !settings.trust.sameRepo || pull.head?.repo?.full_name?.toLowerCase() === repo.toLowerCase();
         });
       if (!mention) continue;
-      asked.push({
+      // A mention is a force, and the same policy applies: what has already been reviewed and how old the pull request is
+      // are exactly what the request overrides, while draft, fork and author still decide whether it may be reviewed at all.
+      const { queue: eligible } = decide({
         repo,
-        pr: pull.number,
-        sha: pull.head.sha,
-        title: pull.title || "",
-        author: pull.user?.login || "",
-        base: pull.base?.ref || "main",
+        pulls: [pull],
+        ledger: { done: () => false, dryAt: () => false, blocked: () => null },
+        trust: settings.trust,
+        maxAgeMinutes: Infinity,
+        dryRun: false,
+      });
+      if (!eligible.length) {
+        log(`[poll] ${repo}#${pull.number}: ${mention.user?.login} asked, but that pull request is not eligible for review`);
+        continue;
+      }
+      asked.push({
+        ...eligible[0],
         request: { body: String(mention.body || ""), author: mention.user?.login || "", url: mention.html_url || "" },
       });
       log(`[poll] ${repo}#${pull.number}: ${mention.user?.login} asked for a review in a comment`);
@@ -197,10 +207,7 @@ export async function main({ log = console.error, once = false } = {}) {
     for (const repo of settings.repos) {
       let listed;
       try {
-        // A 304 would skip decide() entirely, and a row waiting to be retried would wait forever while its PR never
-        // changes again. Unfinished work means the list is worth re-reading.
-        const unfinished = Object.entries(ledger.all()).some(([k, v]) => k.startsWith(`${repo}#`) && v.state !== "done");
-        listed = await gh.openPulls(repo, unfinished ? null : etags.get(repo) || null);
+        listed = await gh.openPulls(repo, null);
       } catch (err) {
         // A 401 is not transient: the App key or the clock is wrong, and every later poll would fail the same way.
         if (/\b401\b/.test(String(err.message))) throw err;
@@ -208,7 +215,6 @@ export async function main({ log = console.error, once = false } = {}) {
         continue;
       }
       if (listed.notModified) continue;
-      etags.set(repo, listed.etag);
 
       const asked = await requested({ repo, pulls: listed.pulls, listed });
       for (const item of asked) {

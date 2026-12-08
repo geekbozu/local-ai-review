@@ -38,7 +38,7 @@ const DEFAULTS = {
   //   bwrap   bubblewrap inside this container. Needs SYS_ADMIN, SYS_PTRACE and unconfined seccomp; works everywhere
   //           those are permitted, which is the common case for a service container.
   //   none    a development machine. Says so once at start, and nothing fences the agent.
-  boundary: "bwrap",
+  boundary: "gvisor",
   // Where the ledger, the mirrors' replacement (the run folders) and the logs live. A sibling container would have needed
   // the host path of the same directory; in one container it is simply where this process keeps its state.
   workdir: "/data",

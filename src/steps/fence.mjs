@@ -83,7 +83,9 @@ export function gvisorBundle({ argv, workspace, io, writable = [], envForChild =
       { destination: "/proc", type: "proc", source: "proc" },
       { destination: "/dev", type: "tmpfs", source: "tmpfs", options: ["nosuid", "strictatime", "mode=755", "size=65536k"] },
       { destination: workspace, type: "bind", source: workspace, options: ["rbind", "rw"] },
-      { destination: io, type: "bind", source: io, options: ["rbind", "rw"] },
+      // The run's io is read-only, exactly as bubblewrap binds it: outcome.json decides post-or-not and events.jsonl feeds
+      // the posted turn count, so neither may be writable by the process whose review they describe.
+      { destination: io, type: "bind", source: io, options: ["rbind", "ro"] },
       ...writable.map((path) => ({ destination: path, type: "bind", source: path, options: ["rbind", "rw"] })),
     ],
     linux: {

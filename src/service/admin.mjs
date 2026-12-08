@@ -8,11 +8,18 @@
 // network and fails for a process inside this container - which is what the agent is, sharing loopback with this server.
 // The token comes from AI_REVIEW_ADMIN_TOKEN, is never passed to the review child, and a missing one is a startup error.
 
+import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { mergeBackends, redact, updateService } from "./config.mjs";
 import { listSessions, readSession } from "./sessions.mjs";
+
+const sameToken = (sent, expected) => {
+  const a = Buffer.from(String(sent));
+  const b = Buffer.from(String(expected));
+  return a.length === b.length && timingSafeEqual(a, b);
+};
 
 const reply = (res, status, body) => {
   res.writeHead(status, { "content-type": "application/json" });
@@ -83,7 +90,8 @@ export function admin({ getSettings, dir, reload, ledger, force, log = console.e
     // Everything below is data. Settings refuse a port without a token, so `token` is only absent in a test that starts
     // this server directly.
     const sent = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
-    if (token && sent !== token) return reply(res, 401, { error: "missing or wrong bearer token" });
+    // Constant-time: the agent shares this container and could otherwise learn the token a byte at a time from timings.
+    if (token && !sameToken(sent, token)) return reply(res, 401, { error: "missing or wrong bearer token" });
 
     if (req.method === "GET" && url === "/health") {
       const rows = Object.values(ledger.all());

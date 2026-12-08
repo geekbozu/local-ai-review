@@ -82,15 +82,23 @@ docker run -d --restart unless-stopped --name ai-review \
   -e AI_REVIEW_ADMIN_TOKEN=<a long random string> \
   -v /srv/ai-review/data:/data \
   -p 127.0.0.1:8080:8080 \
-  --runtime=runsc \
+  --pids-limit 512 --memory 8g \
   ai-review-service:<tag>
 ```
 
-`--runtime=runsc` is the default and the recommended boundary: gVisor is unprivileged on the host, needs no capabilities,
-and works under rootless Docker. The service checks its own runtime at start and refuses to run unfenced if it is not
-`runsc` - set `"boundary": "bwrap"` in `service.json` on a host without gVisor, and it will use bubblewrap inside a plain
-container (which needs `--cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt seccomp=unconfined --security-opt
-apparmor=unconfined` instead).
+No Docker socket: the review is a child process and the fence is bubblewrap or runsc. `--pids-limit` and `--memory` are
+there because the agent runs a pull request's code in this container - a deployment's job, not the service's.
+
+`"boundary": "gvisor"` is the default: the service invokes `runsc` for the agent alone, with an OCI bundle whose root holds
+only the workspace and the run's io - no `/data` to mask, no capability to grant, its own network. It needs `runsc` on the
+host and refuses to review without it.
+
+`"boundary": "bwrap"` is the fallback: bubblewrap inside this container, which needs `--cap-add SYS_ADMIN --cap-add
+SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined`, because `SYS_ADMIN` is what bubblewrap
+needs to build its namespaces. That is a lot of privilege on a container that runs pull request code, which is why it is not
+the default.
+
+`"boundary": "none"` runs the agent unfenced and is a development machine, nothing else.
 
 The image runs as an unprivileged user (`10001:10000`), never as root, and the review agent is fenced by bubblewrap inside
 that container - its own user namespace, its own PID namespace, `/data` masked. The volume has to belong to the user:
@@ -168,6 +176,8 @@ Then, on the App's page:
   repeats them; `type` is the loader this deployment runs — `llama-swap`, `tiiny` or `none`.
 - `defaultBackend` and `model`: the model to review with, as `backend/model` or a bare name that means the default
   backend. A repository can name its own model in `.ai-review.json`, and there is no address to go with it.
+- **Rules** are read from the pull request's own checkout, so a pull request can write rules that steer its own review. Known
+  and deliberate - see `docs/deferred.md`; a rules plugin that loads them from outside the tree is the fix.
 - `admin.port`: the management API and page. A port needs **`AI_REVIEW_ADMIN_TOKEN`** in the environment: the network in
   front of this is the right place for network-level policy, but the agent runs inside this container and shares loopback
   with the admin server, so the port needs a token as well.

@@ -94,12 +94,16 @@ export function gvisorBundle({ argv, workspace, io, writable = [], envForChild =
       ...writable.map((path) => ({ destination: path, type: "bind", source: path, options: ["rbind", "rw"] })),
     ],
     linux: {
-      // No network namespace of its own. The model key never reaches the agent - it sees a loopback proxy in this
-      // process's namespace - so unsharing the network would cut the agent off from the only way it can reach a model. The
-      // admin port is reachable from here and answers only to the token, which is what the token is for.
+      // No network namespace here, and the argv says --network=host for the same reason: the model key never reaches the
+      // agent, it sees a loopback proxy in this process's namespace, so any isolation of the network cuts the agent off from
+      // the only route to a model.
       namespaces: [{ type: "pid" }, { type: "ipc" }, { type: "uts" }, { type: "mount" }, { type: "cgroup" }],
     },
   };
   writeFileSync(join(bundleDir, "config.json"), JSON.stringify(spec, null, 2));
-  return { file: "runsc", argv: ["--network=none", "run", "--bundle", bundleDir, `ai-review-${process.pid}`] };
+  // --network=host, not none. runsc's own config.go defines none as "just loopback using netstack" - the sandbox would
+  // get its own loopback, and the loopback proxy holding the model key lives in this process's namespace. host redirects the
+  // sandbox's network syscalls to the container's, which is what makes the proxy reachable and the admin port reachable too:
+  // that port answers only to the token, which is what the token is for.
+  return { file: "runsc", argv: ["--network=host", "run", "--bundle", bundleDir, `ai-review-${process.pid}`] };
 }

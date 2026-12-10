@@ -424,3 +424,25 @@ test("the agent gets no credential, and the deployment names its fence", async (
   assert.match(deploymentFile({ settings: { boundary: "none" }, resolved: { model: "m" } }), /"sandbox":"none"/, "and only a trusted machine goes unfenced");
 });
 
+
+// runsc's --network=none is "just loopback using netstack" - its own loopback, not this process's. The model key lives
+// behind a proxy on this process's loopback, so the sandbox has to share the container's stack.
+test("the gvisor fence shares the container's network so the agent can reach the key proxy", async () => {
+  const { gvisorBundle } = await import("../src/steps/fence.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "fence-"));
+  const child = gvisorBundle({
+    argv: ["pi", "-p"],
+    workspace: join(dir, "work"),
+    io: join(dir, "io"),
+    writable: [join(dir, "io", "findings.jsonl")],
+    envForChild: { PATH: "/usr/bin" },
+    bundleDir: join(dir, "bundle"),
+  });
+
+  assert.equal(child.file, "runsc");
+  assert.ok(child.argv.includes("--network=host"), "the container's network stack, not an isolated one");
+  assert.ok(!child.argv.includes("--network=none"), "none would give the sandbox its own loopback");
+  const spec = JSON.parse(readFileSync(join(dir, "bundle", "config.json"), "utf8"));
+  assert.ok(!spec.linux.namespaces.some((n) => n.type === "network"), "and the spec does not ask for a network namespace");
+  assert.ok(spec.mounts.some((m) => m.destination === "/data" && m.type === "tmpfs"), "while /data is masked");
+});

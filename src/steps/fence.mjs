@@ -14,7 +14,7 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 // bwrap is only present where it is installed, and a review that cannot establish its declared boundary fails rather than
 // running with less.
@@ -57,8 +57,14 @@ export function sandboxArgv({ argv, workspace, writable = [], envForChild = {}, 
   for (const [key, value] of Object.entries(envForChild || {})) {
     if (value !== undefined && value !== null) args.push("--setenv", key, String(value));
   }
-  // The files the agent may write, bound individually: a writable directory would let it replace the event stream.
-  for (const path of writable) args.push("--bind", path, path);
+  // The files the agent may write, bound individually: a writable directory would let it replace the event stream. bwrap
+  // refuses a bind whose source does not exist ("Can't find source path"), so a missing findings file fails the whole run with
+  // a message about mounts rather than about findings.
+  for (const path of writable) {
+    mkdirSync(dirname(path), { recursive: true });
+    if (!existsSync(path)) writeFileSync(path, "");
+    args.push("--bind", path, path);
+  }
   args.push("--chdir", workspace, ...argv);
   return { file: "bwrap", argv: args };
 }
@@ -102,7 +108,11 @@ export function gvisorBundle({
       // The run's io is read-only, exactly as bubblewrap binds it: outcome.json decides post-or-not and events.jsonl feeds
       // the posted turn count, so neither may be writable by the process whose review they describe.
       { destination: io, type: "bind", source: io, options: ["rbind", "ro"] },
-      ...writable.map((path) => ({ destination: path, type: "bind", source: path, options: ["rbind", "rw"] })),
+      ...writable.map((path) => {
+        mkdirSync(dirname(path), { recursive: true });
+        if (!existsSync(path)) writeFileSync(path, "");
+        return { destination: path, type: "bind", source: path, options: ["rbind", "rw"] };
+      }),
     ],
     linux: {
       // No network namespace here, and the argv says --network=host for the same reason: the model key never reaches the

@@ -446,3 +446,27 @@ test("the gvisor fence shares the container's network so the agent can reach the
   assert.ok(!spec.linux.namespaces.some((n) => n.type === "network"), "and the spec does not ask for a network namespace");
   assert.ok(spec.mounts.some((m) => m.destination === "/data" && m.type === "tmpfs"), "while /data is masked");
 });
+
+// Rootless runsc needs a user namespace and the mappings to put this uid in it: without the namespace it cannot create its
+// gofer, and without the mappings it cannot set a uid. Measured on the apps VM, with these and nothing else changed.
+test("the gvisor fence maps this process's uid into the sandbox", async () => {
+  const { gvisorBundle } = await import("../src/steps/fence.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "fence-uid-"));
+  const args = {
+    argv: ["pi"],
+    workspace: join(dir, "work"),
+    io: join(dir, "io"),
+    bundleDir: join(dir, "bundle"),
+  };
+
+  gvisorBundle({ ...args, uid: 10001, gid: 10000 });
+  const rootless = JSON.parse(readFileSync(join(dir, "bundle", "config.json"), "utf8")).linux;
+  assert.ok(rootless.namespaces.some((n) => n.type === "user"), "a user namespace, or runsc has nothing to map into");
+  assert.deepEqual(rootless.uidMappings, [{ containerID: 0, hostID: 10001, size: 1 }]);
+  assert.deepEqual(rootless.gidMappings, [{ containerID: 0, hostID: 10000, size: 1 }]);
+
+  gvisorBundle({ ...args, bundleDir: join(dir, "bundle-root"), uid: 0, gid: 0 });
+  const asRoot = JSON.parse(readFileSync(join(dir, "bundle-root", "config.json"), "utf8")).linux;
+  assert.ok(!asRoot.namespaces.some((n) => n.type === "user"), "root needs no mapping");
+  assert.equal(asRoot.uidMappings, undefined);
+});

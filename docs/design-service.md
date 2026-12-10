@@ -36,9 +36,10 @@ docker run --runtime=runsc …    gVisor is the boundary, and the default. Unpri
 The fence is established where it is built, not claimed at start: `review.mjs` refuses to run when bubblewrap is missing or
 `runsc` cannot be executed, because an agent unfenced inside a container that holds the App key is not a review.
 
-The agent never runs as root (`agentUid`, default 1000). Under gVisor there is no inner fence, so its uid is what keeps it
-out of this process's environment and the key material on the volume: measured, `/proc/1/environ` is `Permission denied` for
-a non-root child and readable as root.
+Nothing in this container runs as root. The sandbox's uid 0 is the service's own unprivileged uid mapped through a user
+namespace, so the agent is root inside a world that contains only its workspace and the run's io: `/data` is masked, and
+`/proc/1/environ` inside the fence shows only the whitelisted child environment — measured on the apps VM under `runsc`.
+The separation is the sandbox, not a second uid: an unprivileged process cannot change uid, and Node throws when you try.
 
 The admin page and API require a bearer token from `AI_REVIEW_ADMIN_TOKEN`. "The network in front is the auth" holds for a
 peer on the network and fails for a process inside this container, which is exactly what the agent is.

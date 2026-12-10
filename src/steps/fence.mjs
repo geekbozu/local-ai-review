@@ -65,7 +65,18 @@ export function sandboxArgv({ argv, workspace, writable = [], envForChild = {}, 
 
 // An OCI bundle for `runsc run`: the root filesystem is the workspace and the run's io, and nothing else exists in its
 // world. `root` is read-only; the two writable paths are mounted rw over it.
-export function gvisorBundle({ argv, workspace, io, writable = [], envForChild = {}, bundleDir, runscPath = "runsc" }) {
+export function gvisorBundle({
+  argv,
+  workspace,
+  io,
+  writable = [],
+  envForChild = {},
+  bundleDir,
+  runscPath = "runsc",
+  // The uid this process runs as. Injectable so the unprivileged case can be asserted from a test that runs as either.
+  uid = process.getuid?.(),
+  gid = process.getgid?.(),
+}) {
   rmSync(bundleDir, { recursive: true, force: true });
   mkdirSync(bundleDir, { recursive: true });
   const spec = {
@@ -97,7 +108,25 @@ export function gvisorBundle({ argv, workspace, io, writable = [], envForChild =
       // No network namespace here, and the argv says --network=host for the same reason: the model key never reaches the
       // agent, it sees a loopback proxy in this process's namespace, so any isolation of the network cuts the agent off from
       // the only route to a model.
-      namespaces: [{ type: "pid" }, { type: "ipc" }, { type: "uts" }, { type: "mount" }, { type: "cgroup" }],
+      namespaces: [
+        // A user namespace is what makes the sandbox unprivileged, and it needs a mapping or runsc cannot set a uid at all:
+        // rootless runsc fails with "unable to run a rootless container without userns", and a user namespace with no
+        // mappings fails with "failed to set UID: invalid argument". The sandbox's uid 0 is this process's uid, mapped - so
+        // the agent is root inside its own world and nobody outside it, and /proc/1/environ inside shows only the
+        // whitelisted child environment.
+        ...(uid === 0 || uid === undefined ? [] : [{ type: "user" }]),
+        { type: "pid" },
+        { type: "ipc" },
+        { type: "uts" },
+        { type: "mount" },
+        { type: "cgroup" },
+      ],
+      ...(uid === 0 || uid === undefined
+        ? {}
+        : {
+            uidMappings: [{ containerID: 0, hostID: uid, size: 1 }],
+            gidMappings: [{ containerID: 0, hostID: gid ?? uid, size: 1 }],
+          }),
     },
   };
   writeFileSync(join(bundleDir, "config.json"), JSON.stringify(spec, null, 2));

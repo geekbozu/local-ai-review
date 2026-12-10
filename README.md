@@ -85,6 +85,7 @@ host's binary and its sidecars rather than baking a version into the image - it 
   -v /usr/bin/runsc:/usr/bin/runsc:ro \
   -v /usr/bin/gvisor-bin:/usr/bin/gvisor-bin:ro \
   --security-opt seccomp=unconfined \
+  --security-opt apparmor=unconfined \
 ```
 
 ```bash
@@ -126,8 +127,10 @@ container never receives it, and the agent runs as a non-root uid so it cannot r
 `/data` holds `service.json`, `app.pem`, the ledger, the sessions and the logs. There is no Docker socket: the review is a
 child process and the fence is bubblewrap or `runsc`, both invoked directly.
 
-`--security-opt seccomp=unconfined` is for `runsc`'s gofer, which Docker's default profile blocks. Under `boundary:
-"bwrap"` the container needs `--cap-add SYS_ADMIN --cap-add SYS_PTRACE` instead, and neither mode needs anything else.
+`--security-opt seccomp=unconfined --security-opt apparmor=unconfined` is for `runsc`'s gofer: Docker's default profiles
+block the gofer's own process and its chroot mount, and one without the other still fails. Under `boundary: "bwrap"` the
+container needs `--cap-add SYS_ADMIN --cap-add SYS_PTRACE` with the same two options instead. Neither mode needs a capability
+for `runsc`.
 
 ### Bring your own GitHub App
 

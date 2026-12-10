@@ -127,6 +127,9 @@ function validate(s, file) {
     throw new Error(`${file}: reviewTimeoutMinutes must be a number of minutes, 0 for none`);
   }
   if (typeof s.runscPath !== "string" || !s.runscPath.trim()) throw new Error(`${file}: runscPath must name the runsc binary`);
+  // The App's numeric id, not its slug: a token is minted with it as the JWT issuer, so a null one fails at the first API
+  // call as "A JSON web token could not be decoded" instead of here.
+  if (!Number.isInteger(s.app.id) || s.app.id <= 0) throw new Error(`${file}: app.id must be the GitHub App's numeric id`);
   if (!["none", "bwrap", "gvisor"].includes(s.boundary)) {
     throw new Error(`${file}: boundary must be none, bwrap or gvisor`);
   }

@@ -23,11 +23,20 @@ import { loadConfigFromRef } from "../lib/config.mjs";
 const REVIEW = fileURLToPath(new URL("../review.mjs", import.meta.url));
 const POST = fileURLToPath(new URL("../post.mjs", import.meta.url));
 
-const git = (args, opts = {}) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
+// No credential helper and no prompt. The token arrives in a header on the one command that needs it, so there is nothing for
+// a helper to store - and on Windows the helper stores what it is offered, which is how `x-access-token` ends up in the
+// operator's Credential Manager as an account.
+const git = (args, opts = {}) =>
+  execFileSync("git", args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    ...opts,
+  });
 
 // A fetch runs no repository content: hooks are off, external and file transports are refused, and no submodule is
 // initialised. That is the whole hardening a checkout needs before an agent is let near it.
-const GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "protocol.ext=never", "-c", "protocol.file=never"];
+const GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "protocol.ext=never", "-c", "protocol.file=never", "-c", "credential.helper="];
 
 // The token travels in a header, not in the remote URL: a URL with a credential in it is written into .git/config and into
 // any error message git prints.

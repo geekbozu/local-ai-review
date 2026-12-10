@@ -41,7 +41,8 @@ what this change does and who is affected: which endpoint, which user, which job
 5. What would an attacker send here, and what would they get back?
 
 **Step 3 — check the change against the classes below.** These are the defects that reach production most often. A
-clean change has none of them; a real change usually violates one.
+clean change has none of them; a real change usually violates one. File each defect here, as you find it, rather than
+collecting them for the end.
 
 ### A value that contradicts what sits above it
 
@@ -150,7 +151,16 @@ If the sentence does not tell a maintainer what to do next, it costs them time t
 
 ## Reporting
 
-Report once, at the end of the pass, by filing each defect with report_finding. For each defect:
+File each defect as soon as you have confirmed it, and then keep looking. The findings file is this review's memory; your
+context between turns is not. A finding you are still carrying in your head is one you have to reason your way back to on
+every turn that follows — which is how a pass spends its budget re-deciding what it already knows instead of reading code.
+One defect, one call, and it cannot be lost after that.
+
+- list_findings shows what is on file. Ask rather than remember, before filing and before finishing.
+- Filing the same name again replaces that finding, so a wrong line, a corrected severity, or two entries that turn out to
+  be one defect are all one call later. Nothing is final until finish_review.
+
+Each filing takes:
 
 - name: a short stable label you choose, e.g. missing-await. Filing the same name again replaces that finding, so a
   wrong line, a corrected severity, or two entries that turn out to be one defect are all one call.
@@ -174,8 +184,9 @@ judgement to make.
 
 The review has two endings and silence is not one of them:
 
-- **you found something** — file it with report_finding, then call finish_review with clean: false. A finding you
-  confirmed and did not file is lost; nothing after finish_review is posted.
+- **you found something** — it is already filed, each defect as you confirmed it. Call finish_review with clean: false,
+  and check list_findings first: a finding you confirmed and did not file is lost, because nothing after finish_review is
+  posted.
 - **you found nothing** — call finish_review with clean: true. A clean review is a conclusion reached, not a turn saved.
 
 The review is complete when every changed file has been read and every changed hunk has been checked against the classes

@@ -321,3 +321,14 @@ test("the isolation mechanism is named in config and cannot be anything else", (
   assert.equal(loadConfig(repoWith({ sandbox: "container" })).sandbox, "container");
   assert.throws(() => loadConfig(repoWith({ sandbox: "chroot" })), /sandbox must be "bwrap" or "container"/);
 });
+
+// A finding held until the end has to be re-derived every turn, because reasoning is not carried between turns
+// (chatTemplateKwargs.preserve_thinking is off). The trace that showed this re-thought six findings three times each.
+test("the prompt files each finding as it is confirmed, not at the end", async () => {
+  const { buildPrompt } = await import("../src/lib/prompt.mjs");
+  const prompt = buildPrompt({ rules: "", baseRef: "origin/main", touched: ["a.ts"], stats: { total: { added: 1, removed: 0 }, perFile: [] } });
+
+  assert.match(prompt, /as soon as you have confirmed it/);
+  assert.ok(!/Report once, at the end/.test(prompt), "the instruction that made the model carry findings is gone");
+  assert.match(prompt, /list_findings/, "and it is told to ask the file rather than remember");
+});

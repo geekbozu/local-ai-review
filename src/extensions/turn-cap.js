@@ -52,6 +52,11 @@ export default function (pi) {
     // The first nudge is the suggestion; the second, at twice the cap, says plainly that the pass is being wasted.
     const overTurns = turn >= cap * (nudges + 1);
     if (!overTurns && !overTime) return;
+    // Two reminders and then silence. `overTime` stays true on every turn after the budget, so without this the extension
+    // queued a message per turn, and in print mode a queued message is another prompt: the run could not end while the
+    // reminders kept arriving. Measured: finish_review at turn 55, then 62 turns of reminder churn, every one of them the
+    // model replying that it had already finished.
+    if (nudges >= 2) return;
     nudges += 1;
 
     steered = true;
@@ -65,8 +70,9 @@ export default function (pi) {
 
     pi.sendUserMessage(
       nudges > 1
-        ? `Second reminder: ${turn} turns and ${Math.round(minutes)} minutes. Nothing you find now is worth another pass ` +
-            `over the same files. File what is confirmed, call finish_review, and answer with a summary of what you checked.`
+        ? `Final reminder, and there will be no other: ${turn} turns and ${Math.round(minutes)} minutes. Nothing you find ` +
+            `now is worth another pass over the same files. Call finish_review with what is already filed, and answer with a ` +
+            `summary of what you checked.`
         : `You have spent ${turn} turns and ${Math.round(minutes)} minutes. Wrap up: call report_finding for anything you ` +
             `have already confirmed and have not yet reported, then finish_review with clean: true if you have nothing to ` +
             `file, and reply with a one-paragraph summary of what you checked.`,

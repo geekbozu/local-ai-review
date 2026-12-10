@@ -203,3 +203,17 @@ test("the reporting contract names every field a finding is filed with", async (
 // Two mechanisms, because the hosts differ: a plain Docker runner has bwrap; a gVisor host cannot run it. Which one
 // applies is named by whatever started the process, in the deployment file beside the run — a review must never decide for
 // itself that the runtime it cannot see is a boundary.
+
+// finish_review has to be an ending the harness acts on, not a sentence the model reads. Without `terminate` pi asks for
+// another turn after it, and a model that has just concluded spends that turn calling the ending again - refused, because the
+// review is already filed. The extension imports typebox, which only resolves inside the image, so the source is the contract.
+test("finish_review terminates the run, and so do the results that follow it", () => {
+  const source = readFileSync(join("src", "extensions", "report-finding.js"), "utf8");
+  const start = source.indexOf("name: \"finish_review\"");
+  assert.ok(start > 0, "finish_review is registered");
+  const ending = source.slice(start, source.indexOf("\n  });", start));
+  assert.match(ending, /terminate: true/, "the ending tells the harness to skip the follow-up turn");
+
+  const closed = source.slice(source.indexOf("const closed = ()"), source.indexOf("pi.registerTool"));
+  assert.match(closed, /terminate: true/, "and a call after the end does not invite a retry");
+});

@@ -46,11 +46,15 @@ export default function (pi) {
   const summary = (item) =>
     `${item.name}  ${item.severity.padEnd(8)} ${String(item.confidence ?? "?").padStart(2)}  ${item.path} — ${oneLine(item.body, 80)}`;
 
+  // terminate, because a refusal is an error and an error invites a retry: a model that called the ending and got "no" will
+  // try again, and a run that ends in an argument instead of an ending is spent turns. See finish_review below for the same
+  // reason on the success path.
   const closed = () =>
     finished
       ? {
           content: [{ type: "text", text: "the review is finished: finish_review was already called, so these are the findings that get posted" }],
           isError: true,
+          terminate: true,
         }
       : null;
 
@@ -169,7 +173,7 @@ export default function (pi) {
     }),
     async execute(_toolCallId, params) {
       if (finished) {
-        return { content: [{ type: "text", text: "already finished; the review is filed. Stop here." }], isError: true };
+        return { content: [{ type: "text", text: "already finished; the review is filed. Stop here." }], isError: true, terminate: true };
       }
       if (params.clean && items.size) {
         return {
@@ -195,6 +199,10 @@ export default function (pi) {
           },
         ],
         details: { clean: params.clean, findings: items.size },
+        // The ending, said in the one vocabulary the harness acts on: skip the follow-up turn, so the review cannot keep
+        // talking after it has concluded. A model that files its last finding and calls this now stops on that turn rather
+        // than arguing with an "already finished" error on the next one.
+        terminate: true,
       };
     },
   });

@@ -78,10 +78,13 @@ reviews one pull request at a time, and remembers what it has already reviewed. 
 prompt, the same sandbox, the same poster.
 
 `boundary: "gvisor"` needs `runsc` *inside* this container, because the service is the process that invokes it. Mount the
-host's binary rather than baking a version into the image - it has to match the kernel it runs on:
+host's binary and its sidecars rather than baking a version into the image - it has to match the kernel it runs on. Point
+`runscPath` at wherever you mounted it:
 
 ```bash
-  -v /usr/local/bin/runsc:/usr/local/bin/runsc:ro \
+  -v /usr/bin/runsc:/usr/bin/runsc:ro \
+  -v /usr/bin/gvisor-bin:/usr/bin/gvisor-bin:ro \
+  --security-opt seccomp=unconfined \
 ```
 
 ```bash
@@ -120,9 +123,11 @@ place the container is not unprivileged, and it is not a deployment.
 The admin page and API need `AI_REVIEW_ADMIN_TOKEN`: the page asks for it once and keeps it in the browser. The review
 container never receives it, and the agent runs as a non-root uid so it cannot read this process's environment either.
 
-`/data` holds `service.json`, `app.pem`, the ledger, the sessions and the logs. The Docker socket is mounted only so the
-service can ask the daemon which runtime its own container got, and refuse to start when that is not the boundary it
-declares.
+`/data` holds `service.json`, `app.pem`, the ledger, the sessions and the logs. There is no Docker socket: the review is a
+child process and the fence is bubblewrap or `runsc`, both invoked directly.
+
+`--security-opt seccomp=unconfined` is for `runsc`'s gofer, which Docker's default profile blocks. Under `boundary:
+"bwrap"` the container needs `--cap-add SYS_ADMIN --cap-add SYS_PTRACE` instead, and neither mode needs anything else.
 
 ### Bring your own GitHub App
 
@@ -172,7 +177,7 @@ Then, on the App's page:
   },
   "defaultBackend": "swap",
   "model": "swap/smalltide-qwen4",
-  "boundary": "container",
+  "boundary": "gvisor",
   "dryRun": false,
   "timeBudgetMinutes": 20,
   "admin": { "port": 8080 }

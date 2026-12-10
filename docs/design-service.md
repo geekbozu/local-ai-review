@@ -33,9 +33,8 @@ docker run --runtime=runsc …    gVisor is the boundary, and the default. Unpri
 "boundary": "none"             a development machine, said out loud once at start.
 ```
 
-The service checks its own promise at start: under the container boundary it asks the daemon which runtime its container got
-and refuses to start if it is not `runsc`. A boundary that cannot be established fails rather than quietly running with
-less.
+The fence is established where it is built, not claimed at start: `review.mjs` refuses to run when bubblewrap is missing or
+`runsc` cannot be executed, because an agent unfenced inside a container that holds the App key is not a review.
 
 The agent never runs as root (`agentUid`, default 1000). Under gVisor there is no inner fence, so its uid is what keeps it
 out of this process's environment and the key material on the volume: measured, `/proc/1/environ` is `Permission denied` for
@@ -191,8 +190,9 @@ keeps the last good configuration. The poller re-reads the file every tick, so a
 without a restart. What the page may change is a list: `image` and the App id are the deployment's, and a PATCH naming
 them is refused rather than ignored.
 
-Set `admin.port` in `service.json`. There is no token: whoever can reach the port can already read the App
-key from `/data`, so authentication belongs to whatever sits in front of this. Do not publish the port.
+Set `admin.port` in `service.json` and `AI_REVIEW_ADMIN_TOKEN` in the environment. A port without a token is a startup
+error: the agent shares this container, so "the network in front is the auth" holds for a peer on the network and fails for a
+process inside it.
 
 ## The anchor comment
 

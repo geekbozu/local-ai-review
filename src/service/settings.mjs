@@ -31,6 +31,9 @@ const DEFAULTS = {
   // cap alone permits ninety minutes; measured: a two-file review was still reading at 13 turns and 11 minutes when it
   // was stopped by hand. 0 leaves it to the action's own default.
   timeBudgetMinutes: 0,
+  // The runsc binary. It is usually mounted from the host, so its path is the deployment's to name rather than a version
+  // baked into the image that would have to match this host's kernel.
+  runscPath: "runsc",
   // The fence around the agent. gVisor is the technology; runsc is its runtime binary, and the service invokes it for the
   // one process that runs a pull request's code.
   //   gvisor  runsc gives the agent a user-space kernel and a bundle that mounts only the workspace and the run's io: no
@@ -123,6 +126,7 @@ function validate(s, file) {
   if (!Number.isFinite(s.reviewTimeoutMinutes) || s.reviewTimeoutMinutes < 0) {
     throw new Error(`${file}: reviewTimeoutMinutes must be a number of minutes, 0 for none`);
   }
+  if (typeof s.runscPath !== "string" || !s.runscPath.trim()) throw new Error(`${file}: runscPath must name the runsc binary`);
   if (!["none", "bwrap", "gvisor"].includes(s.boundary)) {
     throw new Error(`${file}: boundary must be none, bwrap or gvisor`);
   }

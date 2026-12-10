@@ -30,6 +30,6 @@ A separate container per review was the first answer, and it was wrong on its ow
 each other by IP, so the review could still reach the poller's admin port (`{"ok":true}` from the poller's container IP,
 measured). The review now runs on its own bridge, `settings.network`, which the service creates at start.
 
-Still open: under `runtime: "runsc"` there is no bubblewrap inside the container, so the agent can read the model endpoint
-key from `/proc/1/environ` — the action's loopback proxy only hides it when a PID namespace does. The fix is to terminate
-that proxy in the poller and publish only the proxy port on the review network, so the container holds no credential at all.
+Measured on the apps VM under `runsc`: `/proc/1/environ` inside the sandbox showed only the whitelisted child environment, so
+that path did not reproduce — the sandbox is its own kernel and the child env is a whitelist, key included as a per-run proxy
+token rather than the real one.

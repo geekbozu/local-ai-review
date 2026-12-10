@@ -333,8 +333,11 @@ export async function run(options = {}) {
   // an agent unfenced inside a container that holds the App key is not a review.
   let child;
   if (boundary === "gvisor" && sandbox) {
-    if (!runscAvailable()) {
-      throw new Error('boundary is "gvisor", so runsc must be installed: it is the runtime binary that provides the fence');
+    if (!runscAvailable(env.AI_REVIEW_RUNSC || "runsc")) {
+      throw new Error(
+        `boundary is "gvisor", so runsc must be runnable at ${env.AI_REVIEW_RUNSC || "runsc"}: it is the runtime binary that` +
+          ` provides the fence`,
+      );
     }
     child = gvisorBundle({
       argv: [...piArgv, ...args],
@@ -344,6 +347,7 @@ export async function run(options = {}) {
       writable: [findingsFile, agentDir],
       envForChild: childEnv,
       bundleDir: join(agentDir, "gvisor-bundle"),
+      runscPath: env.AI_REVIEW_RUNSC || "runsc",
     });
   } else if (boundary === "bwrap" && sandbox) {
     if (!bwrapAvailable()) {

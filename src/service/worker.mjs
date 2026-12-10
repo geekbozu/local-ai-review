@@ -79,6 +79,9 @@ export function reviewCommand({ settings, staged, item, resolved, boundary, aiUi
     FROZEN_DIR: join(staged.io, "frozen"),
     PI_CODING_AGENT_DIR: join(staged.io, "pi-cache"),
     ...(settings.timeBudgetMinutes ? { AI_REVIEW_TIME_BUDGET_MIN: String(settings.timeBudgetMinutes) } : {}),
+    // Where this deployment keeps runsc. Mounted from the host, so the path is configuration rather than a version baked
+    // into the image that would have to match the kernel.
+    ...(settings.runscPath ? { AI_REVIEW_RUNSC: settings.runscPath } : {}),
   };
   delete env.GITHUB_TOKEN; // the poster's, not the review's
   delete env.AI_REVIEW_ADMIN_TOKEN; // and never the admin's
@@ -160,9 +163,6 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
 
     // The deployment's own settings for this review, as a file rather than environment: the sandbox is a configuration
     // choice, and a config file cannot be set by accident the way a stray variable can.
-    // The sandbox is a deployment fact known before anything else; the sampling needs the resolved backend and is added
-    // below once that is known.
-    writeFileSync(join(root, "io", "deployment.json"), JSON.stringify({ sandbox: settings.sandbox }));
     // Who this run is, for the session viewer: it lists a review in flight from here rather than parsing a folder name.
     writeFileSync(join(root, "io", "run.json"), JSON.stringify({ repo, pr, base }));
 
@@ -243,7 +243,7 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
         // Frozen once, before the agent can touch anything.
         freeze(staged);
         // Everything the agent must write belongs to it, and nothing else does.
-        const aiUid = settings.boundary === "container" ? Number(settings.agentUid) : 0;
+        const aiUid = 0;
         // The two files the agent appends to must exist before it starts: its extension writes them, and a missing file
         // reads as "nothing filed". The pi cache is a directory and is created as one - mkdirSync on a file path creates a
         // directory that the write then fails on with EISDIR, which is exactly how every finding went missing.

@@ -27,9 +27,9 @@ export function bwrapAvailable() {
   }
 }
 
-export function runscAvailable() {
+export function runscAvailable(runscPath = "runsc") {
   try {
-    execFileSync("runsc", ["--version"], { stdio: "ignore" });
+    execFileSync(runscPath, ["--version"], { stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -65,7 +65,7 @@ export function sandboxArgv({ argv, workspace, writable = [], envForChild = {}, 
 
 // An OCI bundle for `runsc run`: the root filesystem is the workspace and the run's io, and nothing else exists in its
 // world. `root` is read-only; the two writable paths are mounted rw over it.
-export function gvisorBundle({ argv, workspace, io, writable = [], envForChild = {}, bundleDir }) {
+export function gvisorBundle({ argv, workspace, io, writable = [], envForChild = {}, bundleDir, runscPath = "runsc" }) {
   rmSync(bundleDir, { recursive: true, force: true });
   mkdirSync(bundleDir, { recursive: true });
   const spec = {
@@ -101,9 +101,19 @@ export function gvisorBundle({ argv, workspace, io, writable = [], envForChild =
     },
   };
   writeFileSync(join(bundleDir, "config.json"), JSON.stringify(spec, null, 2));
-  // --network=host, not none. runsc's own config.go defines none as "just loopback using netstack" - the sandbox would
-  // get its own loopback, and the loopback proxy holding the model key lives in this process's namespace. host redirects the
-  // sandbox's network syscalls to the container's, which is what makes the proxy reachable and the admin port reachable too:
-  // that port answers only to the token, which is what the token is for.
-  return { file: "runsc", argv: ["--network=host", "run", "--bundle", bundleDir, `ai-review-${process.pid}`] };
+  // Three flags are not policy, they are what "nested inside a container" means, and each was measured failing without it:
+  //
+  //   --root            runsc's default state directory is /var/run/runsc, which belongs to root; a service running as its own
+  //                     user gets "mkdir /var/run/runsc: permission denied" before a sandbox exists.
+  //   --ignore-cgroups  a container's /sys/fs/cgroup is read-only: "cannot set up cgroup for root: read-only file system".
+  //                     The bundle asks for no cgroup resources, so there is nothing to enforce and nothing lost.
+  //   --network=host    none means "just loopback using netstack" - its own loopback, and the proxy holding the model key is
+  //                     on this process's. host is what makes the proxy reachable; the admin port is reachable too and answers
+  //                     only to the token, which is what the token is for.
+  const state = join(bundleDir, "runsc-state");
+  mkdirSync(state, { recursive: true });
+  return {
+    file: runscPath,
+    argv: [`--root=${state}`, "--ignore-cgroups", "--network=host", "run", "--bundle", bundleDir, `ai-review-${process.pid}`],
+  };
 }

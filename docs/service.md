@@ -202,7 +202,7 @@ the GitHub listing cache only validates it.
 
 | Symptom | Cause |
 |---|---|
-| `startup: no service settings at /data/service.json` | `/data` is not mounted, or `AI_REVIEW_DATA` points somewhere else |
+| `startup: no service settings at /data/service.json` | `/data` is not mounted |
 | `admin.port needs a token` | `AI_REVIEW_ADMIN_TOKEN` is unset |
 | `app.id must be the GitHub App's numeric id` | the slug was used instead of the number |
 | `boundary is "gvisor", so runsc must be runnable at …` | `runsc` is not mounted, or `runscPath` points nowhere |

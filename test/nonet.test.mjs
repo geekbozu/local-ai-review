@@ -139,3 +139,22 @@ test("the state directory is where service.json is, and cannot be moved by a key
   writeFileSync(join(dir, "service.json"), JSON.stringify({ ...base, workdir: "/tmp/elsewhere" }));
   assert.throws(() => loadSettings(dir), /workdir is not a setting/, "a key cannot move the state out from behind the mask");
 });
+
+// The environment is not a way to move the state: the caller says where it is, so a deployment cannot point the service at a
+// directory the fence does not mask.
+test("the settings path comes from the caller, not the environment", async () => {
+  const { loadSettings } = await import("../src/service/settings.mjs");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+
+  const dir = mkdtempSync(join(tmpdir(), "path-"));
+  writeFileSync(join(dir, "service.json"), JSON.stringify({ app: { id: 1 }, owners: [], repos: ["o/r"], backends: { s: { type: "none", baseUrl: "http://127.0.0.1:1/v1" } }, default: { model: "s/m" } }));
+
+  process.env.AI_REVIEW_DATA = "/tmp/somewhere-else";
+  try {
+    assert.equal(loadSettings(dir).workdir, dir, "the directory passed in wins, and the variable does nothing");
+  } finally {
+    delete process.env.AI_REVIEW_DATA;
+  }
+});

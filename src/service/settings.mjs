@@ -60,7 +60,9 @@ export const DEFAULTS = {
   trust: { sameRepo: true, authors: [] },
 };
 
-export function loadSettings(dir = process.env.AI_REVIEW_DATA || "/data") {
+// The caller decides where the state is: the entrypoint passes the mounted volume, a test passes its own directory. No
+// environment variable, no flag, nothing a deployment can use to point the state away from the fence's mask.
+export function loadSettings(dir = "/data") {
   const file = join(dir, "service.json");
   if (!existsSync(file)) throw new Error(`no service settings at ${file}`);
   let raw;
@@ -79,7 +81,7 @@ export function validateSettings(raw, label = "service.json") {
   // One directory, one answer. A key that moved the state elsewhere would be a key that also moved it out from behind the
   // fence's mask, and the service would be holding the App key in a directory the agent can read.
   if (raw.workdir !== undefined) {
-    throw new Error(`${label}: workdir is not a setting; the state lives where service.json does (${process.env.AI_REVIEW_DATA || "/data"})`);
+    throw new Error(`${label}: workdir is not a setting; the state lives where service.json does`);
   }
   const settings = {
     ...DEFAULTS,

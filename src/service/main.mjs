@@ -15,10 +15,13 @@ import { admin } from "./admin.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function main({ log = console.error, once = false } = {}) {
+// `data` has no default because it is not configuration: the entrypoint below passes the mount, and a test passes its own
+// directory. There is no environment variable and no flag, so nothing in a deployment can point the state anywhere else.
+export async function main({ log = console.error, once = false, data = "/data" } = {}) {
+  // The default above is the mount and the only sane deployment value; everything below works from `data`.
   // Read once to fail early on a bad file, then kept current: the admin API edits the file and the loop picks it up on the
   // next tick, so adding a repository does not mean restarting the service.
-  let settings = loadSettings();
+  let settings = loadSettings(data);
   const runs = join(settings.workdir, "runs");
   mkdirSync(runs, { recursive: true });
 
@@ -41,7 +44,7 @@ export async function main({ log = console.error, once = false } = {}) {
   // because the work it records is not a setting.
   const reload = () => {
     const previous = settings;
-    settings = loadSettings();
+    settings = loadSettings(data);
     // Rebuild the client only when what it holds changed. It caches one installation token per installation, and rebuilding
     // it every tick minted a new token every tick - one needless API call per poll, per installation, forever.
     const appChanged =

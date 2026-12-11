@@ -59,7 +59,7 @@ is running.
 | `reviewTimeoutMinutes` | `120` | The hard bound on one review |
 | `timeBudgetMinutes` | `0` (off) | The agent's own wrap-up budget; the hard bound above still applies |
 | `sessions.days` / `.max` | `30` / `100` | Retention for the stored traces |
-| *(state directory)* | — | Not a key: the state lives in the directory `service.json` was loaded from (`AI_REVIEW_DATA`, default `/data`) |
+| *(state directory)* | — | Not a key and not an environment variable: the state is `/data`, the volume. no environment variable and no flag can move it |
 | `admin.port` | `null` | The admin page and API; needs `AI_REVIEW_ADMIN_TOKEN` |
 
 ### `backends`
@@ -88,7 +88,6 @@ reports `hasKey` instead.
 |---|---|---|
 | `AI_REVIEW_ADMIN_TOKEN` | when `admin.port` is set | The bearer token for the page and API. A port without one is a startup error |
 | `AI_REVIEW_RUNSC` | no | Overrides `runscPath` for this process |
-| `AI_REVIEW_DATA` | no | Where `service.json` and the state live; `/data` by default |
 
 The review child receives a short whitelist and nothing else: its own `PATH` and `HOME`, the findings file, the turn and
 time budgets, the boundary name, the relay port, and a per-run token standing where the model key would be. The App key,

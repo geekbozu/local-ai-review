@@ -53,7 +53,7 @@ export function deploymentFile({ settings, resolved }) {
 // The review, as a child of this process. What holds the agent in is the boundary the deployment started this container
 // with: gVisor by default (no fence inside, unprivileged on the host), bubblewrap inside a plain container as the fallback.
 // The agent runs as a uid either way - under gVisor that uid is what keeps it out of /proc/1 and the key material.
-export function reviewCommand({ settings, staged, item, resolved, boundary, aiUid }) {
+export function reviewCommand({ settings, staged, item, resolved, boundary }) {
   const env = {
     ...process.env,
     // Resolved by the service from its own backends, so nothing here is configured twice.
@@ -88,7 +88,7 @@ export function reviewCommand({ settings, staged, item, resolved, boundary, aiUi
   };
   delete env.GITHUB_TOKEN; // the poster's, not the review's
   delete env.AI_REVIEW_ADMIN_TOKEN; // and never the admin's
-  return { argv: [process.execPath, REVIEW], env, cwd: staged.work, aiUid };
+  return { argv: [process.execPath, REVIEW], env, cwd: staged.work };
 }
 
 // The poster. It reads the frozen outputs and needs no checkout, and it is the only process given a token.
@@ -146,7 +146,7 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
   // A review that never ends holds the queue, and the repository controls maxTurns and its own time budget. The bound is
   // the poller's.
   const timeout = Number(settings.reviewTimeoutMinutes || 0) * 60000 || undefined;
-  const run = async ({ argv, env, cwd, aiUid }) => {
+  const run = async ({ argv, env, cwd }) => {
     try {
       // The child is fenced, not a different uid: an unprivileged process cannot change uid, so what keeps the endpoint key
       // and the frozen policy out of the agent's reach is the sandbox - masked /data, its own /proc, and in socket mode no
@@ -247,7 +247,6 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
         // Frozen once, before the agent can touch anything.
         freeze(staged);
         // Everything the agent must write belongs to it, and nothing else does.
-        const aiUid = 0;
         // The two files the agent appends to must exist before it starts: its extension writes them, and a missing file
         // reads as "nothing filed". The pi cache is a directory and is created as one - mkdirSync on a file path creates a
         // directory that the write then fails on with EISDIR, which is exactly how every finding went missing.
@@ -262,7 +261,7 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
 
         let out;
         try {
-          out = await run(reviewCommand({ settings, staged, item, resolved, aiUid }));
+          out = await run(reviewCommand({ settings, staged, item, resolved }));
         } catch (err) {
           const text = String(err.stdout || "") + String(err.stderr || "");
           keep(text);

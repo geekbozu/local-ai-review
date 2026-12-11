@@ -20,12 +20,13 @@ cannot change the floors it is judged by.
 | `providerTimeoutMs` | `300000` | How long the client waits for the model to say anything; `0` for no limit |
 | `timeBudgetMinutes` | `0` (off) | Wall clock for one review |
 | `model` | — | Model id, as `backend/model`; the deployment's model is the fallback |
-| `thinking` | `"low"` | `off` / `minimal` / `low` / `medium` / `high` / `xhigh` |
+| `thinking` | `"high"` | `off` / `minimal` / `low` / `medium` / `high` / `xhigh` |
 | `modelSettings` | see below | Everything the model call needs |
 
-`modelSettings` defaults: `contextWindow 262144`, `maxTokens 65536`, `temperature 0.6`, `topP 0.95`, `topK 20`, `minP 0`,
-`presencePenalty 0`, `frequencyPenalty 0`, `dryMultiplier 0`, `dryAllowedLength 0`, `repeatPenalty 1`, `reasoning true`,
-`thinkingFormat "openai"`, `chatTemplateKwargs {}`.
+`modelSettings` defaults: `contextWindow 262144`, `maxTokens 0` (the whole window), `temperature null` (send no samplers at
+all, for a server that samples by phase), `topP 0.95`, `topK 20`, `minP 0`, `presencePenalty 0`, `frequencyPenalty 0`,
+`repeatPenalty 1`, `dryMultiplier 0`, `dryAllowedLength 0`, `reasoning true`, `thinkingFormat "openai"`,
+`chatTemplateKwargs {}`.
 
 `frequencyPenalty` and `dry*` are sent only when non-zero: a server that does not know a field may reject the whole
 request. They exist because some models loop, and a looping model needs them set while its card will not say so.

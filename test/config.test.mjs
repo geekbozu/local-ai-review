@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, matchesAny, CONFIG_FILE } from "../src/lib/config.mjs";
+import { loadConfig, matchesAny, defaultConfig, CONFIG_FILE } from "../src/lib/config.mjs";
 
 const repoWith = (config) => {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-config-"));
@@ -324,4 +324,36 @@ test("the prompt files each finding as it is confirmed, not at the end", async (
   assert.match(prompt, /as soon as you have confirmed it/);
   assert.ok(!/Report once, at the end/.test(prompt), "the instruction that made the model carry findings is gone");
   assert.match(prompt, /list_findings/, "and it is told to ask the file rather than remember");
+});
+
+// The documented defaults and the shipped defaults are one contract, and they drifted: the docs said `thinking: "low"` and
+// `maxTokens: 65536` long after the code said "high" and 0. A reader configuring a review from that table got different
+// behaviour than the table described. Parsed from the table itself, so a doc edit cannot quietly disagree with the code.
+test("the documented defaults are the shipped defaults", () => {
+  const doc = readFileSync(join(import.meta.dirname, "..", "docs", "configuration.md"), "utf8");
+  const from = doc.indexOf("## Repository:");
+  const section = doc.slice(from, doc.indexOf("\n## ", from) === -1 ? doc.length : doc.indexOf("\n## ", from));
+  const rows = section
+    .split("\n")
+    .filter((line) => line.startsWith("| `"))
+    .map((line) => line.split("|").slice(1, 3).map((cell) => cell.trim().replace(/`/g, "")))
+    // `(off)` and friends are prose about a number, so the number is what is compared.
+    .map(([key, value]) => [key, value.replace(/\s*\(.*\)$/, "").trim()]);
+
+  const defaults = defaultConfig();
+  const rendered = (value) => (typeof value === "string" ? `"${value}"` : JSON.stringify(value));
+  let checked = 0;
+  for (const [key, value] of rows) {
+    if (!(key in defaults)) continue;
+    if (value === "" || value === "—" || value.startsWith("see below")) continue;
+    assert.equal(rendered(defaults[key]), value, `${key}: docs say ${value}, the code says ${rendered(defaults[key])}`);
+    checked += 1;
+  }
+  assert.ok(checked >= 8, `expected the table to describe the repo settings, matched ${checked}`);
+
+  // And the other direction: a row for a key the code no longer has is a promise nothing keeps.
+  for (const [key] of rows) {
+    if (key === "modelSettings") continue;
+    assert.ok(key in defaults || key === "enabled", `docs/configuration.md documents ${key}, which config.mjs does not have`);
+  }
 });

@@ -671,3 +671,28 @@ test("a failed row becomes work again when the commit changes", () => {
   assert.equal(ledger.due("o/r", 7, "bbbbbbb"), true, "a new commit is new work");
   assert.equal(ledger.due("o/r", 8, "ccccccc"), true, "and a pull request with no row is always due");
 });
+
+// A backoff belongs to the commit that failed: a push landing while the old commit waits must not wait out its delay - the code's
+// own comment said "unless the commit changed" while the check ignored the sha.
+test("a new commit does not wait out the old commit's backoff", () => {
+  const ledger = freshLedger();
+  ledger.start("o/r", 7, "aaaaaaa");
+  ledger.retry("o/r", 7, "aaaaaaa", "the box was busy");
+
+  assert.equal(ledger.due("o/r", 7, "aaaaaaa"), false, "the same commit waits");
+  assert.equal(ledger.due("o/r", 7, "bbbbbbb"), true, "a new one does not");
+});
+
+// The poll decides on GitHub's listed head; the row records the commit that was actually fetched and reviewed. They differ when a
+// force-push lands between the poll and the fetch, so a gate that compares the wrong one either re-reviews a reviewed commit or
+// gives up on one it never read.
+test("a reviewed commit is recognised by the head the poll saw", () => {
+  const ledger = freshLedger();
+  ledger.start("o/r", 7, "aaaaaaa");
+  // a force-push between the poll and the fetch: the row reviewed bbbbbbb, the listing still says aaaaaaa
+  ledger.finish("o/r", 7, "bbbbbbb", "reviewed");
+  ledger.start("o/r", 7, "aaaaaaa"); // start records the listed head on the next poll
+  ledger.finish("o/r", 7, "aaaaaaa", "reviewed");
+  assert.equal(ledger.done("o/r", 7, "aaaaaaa"), true, "the head is what the poll compares");
+  assert.equal(ledger.due("o/r", 7, "aaaaaaa"), true, "a done row is not queued again by due()");
+});

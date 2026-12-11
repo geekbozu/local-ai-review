@@ -33,24 +33,30 @@ export function ledger(file) {
     get(repo, pr) {
       return rows[key(repo, pr)] || null;
     },
+    // Two commits can be called "the commit" here, and they are not the same one: the listing's head, which is what the poll
+    // decides on, and the commit that was actually fetched and reviewed, which is what the row records - they differ when a
+    // force-push lands between the poll and the fetch. Every gate below compares the *listed* head (`head`, falling back to
+    // `sha` for rows written before it existed), so a stale listing cannot make a reviewed commit look unreviewed or the other
+    // way round. `sha` stays the record of what was read.
+    listed: (row) => row?.head ?? row?.sha,
     // Reviewed at this commit and finished: never again for the same SHA.
     done(repo, pr, sha) {
       const row = rows[key(repo, pr)];
-      return Boolean(row && row.sha === sha && row.state === "done");
+      return Boolean(row && row.state === "done" && (row.sha === sha || row.head === sha));
     },
     start(repo, pr, sha) {
       // The attempt count survives another attempt at the same commit, or the ladder resets to one every time and a failing
       // pull request is retried forever at the first interval. A *new* commit starts its own ladder: `retry` tries to express
       // that by comparing shas, but this overwrote the sha first, so a force-push inherited the old count and never reset.
       const previous = rows[key(repo, pr)];
-      const attempts = previous?.sha === sha ? Number(previous.attempts || 0) : 0;
-      rows[key(repo, pr)] = { sha, state: "running", attempts, at: new Date().toISOString() };
+      const attempts = (previous?.head ?? previous?.sha) === sha ? Number(previous.attempts || 0) : 0;
+      rows[key(repo, pr)] = { sha, head: sha, state: "running", attempts, at: new Date().toISOString() };
       save();
     },
     // Nothing was attempted: the service could not resolve a model for this repository. The row remembers the model it
     // was blocked on, so the poll after it is quiet until the configuration actually changes.
     block(repo, pr, sha, reason, fingerprint) {
-      rows[key(repo, pr)] = { sha, state: "blocked", reason, key: fingerprint, at: new Date().toISOString() };
+      rows[key(repo, pr)] = { sha, head: rows[key(repo, pr)]?.head, state: "blocked", reason, key: fingerprint, at: new Date().toISOString() };
       save();
     },
     blocked(repo, pr) {
@@ -59,15 +65,15 @@ export function ledger(file) {
     },
     dryAt(repo, pr, sha) {
       const row = rows[key(repo, pr)];
-      return Boolean(row && row.state === "dry" && row.sha === sha);
+      return Boolean(row && row.state === "dry" && (row.sha === sha || row.head === sha));
     },
     // Reviewed without posting: the commit is still unreviewed, so a later real run picks it up.
     dry(repo, pr, sha) {
-      rows[key(repo, pr)] = { sha, state: "dry", at: new Date().toISOString() };
+      rows[key(repo, pr)] = { sha, head: rows[key(repo, pr)]?.head, state: "dry", at: new Date().toISOString() };
       save();
     },
     finish(repo, pr, sha, outcome) {
-      rows[key(repo, pr)] = { sha, state: "done", outcome, at: new Date().toISOString() };
+      rows[key(repo, pr)] = { sha, head: rows[key(repo, pr)]?.head, state: "done", outcome, at: new Date().toISOString() };
       save();
     },
     // Busy or unreachable: keep the SHA un-reviewed so the next poll tries again.
@@ -82,6 +88,7 @@ export function ledger(file) {
       const state = attempts >= 8 ? "failed" : "retry";
       rows[key(repo, pr)] = {
         sha,
+        head: rows[key(repo, pr)]?.head,
         state,
         reason,
         attempts,
@@ -97,8 +104,13 @@ export function ledger(file) {
     due(repo, pr, sha) {
       const row = rows[key(repo, pr)];
       if (!row) return true;
-      if (row.state === "failed") return row.sha !== sha;
-      if (row.state === "retry" && row.nextAt && Date.parse(row.nextAt) > Date.now()) return false;
+      const sameCommit = (row.head ?? row.sha) === sha;
+      // A row that exhausted its attempts is done with *that commit*, force-push or not: a new one is new work.
+      if (row.state === "failed") return !sameCommit;
+      // And a backoff belongs to the commit that failed: a push that lands while the old commit is waiting does not wait out its
+      // delay. The cap still bounds a static commit, and a new commit re-arms it - that is per push, not per pull request, and it
+      // is what "the attempt count belongs to a commit" means.
+      if (row.state === "retry" && sameCommit && row.nextAt && Date.parse(row.nextAt) > Date.now()) return false;
       return true;
     },
     all() {

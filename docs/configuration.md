@@ -91,7 +91,7 @@ reports `hasKey` instead.
 | `AI_REVIEW_ADMIN_TOKEN` | when `admin.port` is set | The bearer token for the page and API. A port without one is a startup error |
 
 The review child receives a short whitelist and nothing else: its own `PATH` and `HOME`, the findings file, the turn and
-time budgets, and a per-run token standing where the model key would be. The boundary is decided by the parent and reaches the
+time and context budgets, its own `TMPDIR` and agent directory, and a per-run token standing where the model key would be. The boundary is decided by the parent and reaches the
 child as the fence around it, and the relay port is an argument to the relay script rather than a variable. The App key,
 the backend keys, and the admin token are never in it.
 

@@ -1,7 +1,7 @@
 # Service
 
 The review as a service instead of a job: a container polls GitHub, reviews one pull request at a time, and posts.
-Same `src/review.mjs`, same sandbox, same poster as the action — called by a loop rather than by a workflow.
+The review itself is `src/review.mjs` and `src/post.mjs`; the service is the loop around them.
 
 A service is worth the container when the model is on your own hardware: a job that cannot get a model skips and leaves
 CI green, while a service waits, retries, and remembers what it already reviewed.

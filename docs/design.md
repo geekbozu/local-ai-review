@@ -43,11 +43,10 @@ it says is judged after it stops.
 | D4 | **Line + optional range**, clamped into the diff | A comment can only land on a line the diff contains; a number taken from a tool beats text to be matched |
 | D5 | **Confidence 0–10 with bands**, and a floor the poster enforces | Severity alone is unstable between runs; a number with a rubric can be compared to a threshold |
 | D6 | One review, `COMMENT`, with all its comments; a re-run skips what a marker says is posted | One call for N threads, and `COMMENT` can neither approve nor block |
-| D7 | Advisory, in its own workflow | A model's opinion must not stop a merge |
 | D8 | The agent runs behind a sandbox — `runsc`, or bubblewrap — and a missing one fails the run | A boundary the OS enforces, not one a prompt describes |
 | D9 | The endpoint key lives in a **proxy the agent cannot read**, never in the child | Anything in the agent's environment is readable by anything it runs |
 | D10 | The poster reads the diff and the floors from a **frozen copy resolved against the base ref** | `.git` lives in the tree the agent may write; a policy read from the working tree is a policy the pull request wrote |
-| D11 | **Opt-in is a config file**; no file, no review | Legible in a diff, next to the decision being reviewed |
+| D7 | **Opt-in is a config file**; no file, no review | Legible in a diff, next to the decision being reviewed |
 | D12 | **Four bounds**: turns, wall clock, context tokens, client patience | Each exists because a run escaped the others |
 | D13 | The bound that ends a run is **enforced**, not requested | A reminder can be answered and ignored; a terminal tool call ends the run |
 | D14 | Output is posted through a **sanitiser**: no raw HTML, images, mentions or forged markers, and caps on length | Markdown is not inert, and a dropped finding is still model output |

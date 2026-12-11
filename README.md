@@ -60,13 +60,6 @@ request accumulates a table of reviews, not a wall of bot comments. Findings bel
 folded into the summary rather than posted inline, and a defect the diff cannot carry (a README the change made wrong)
 is reported there too, with its path.
 
-## As a GitHub Action
-
-The same review runs as an action in the repository that owns it, for a deployment that does not want a service. It needs
-a self-hosted runner that can reach the endpoint and has `bubblewrap` installed, and it is used with
-`continue-on-error: true` so its verdict never blocks a merge. `action.yml` documents the inputs; the review itself is the
-same code.
-
 ## Limits, stated rather than implied
 
 - **The model can be convinced.** The sandbox bounds what a convinced model can *do*, not whether it can be.

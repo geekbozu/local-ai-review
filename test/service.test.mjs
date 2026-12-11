@@ -603,3 +603,13 @@ test("a changed installation policy rebuilds the GitHub client", async () => {
   assert.equal(sameGithubClient(base, { ...base, allowAnyInstallation: true }), false, "flipping the policy must rebuild it");
   assert.equal(sameGithubClient(base, { ...base, owners: ["other"] }), false, "and so must a different allowlist");
 });
+
+// The session-name guard accepted `..` because it is made of the same characters as an id, and `join(root, "..")` walks out of
+// the sessions directory. Bounded to three fixed filenames, but a guard that accepts "up" is not a guard.
+test("a session id cannot walk out of the sessions directory", async () => {
+  const { readSession } = await import("../src/service/sessions.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "sess-"));
+  for (const id of ["..", ".", "a/../../b", "%2e%2e"]) {
+    assert.throws(() => readSession({ workdir: dir, id }), /not a session id/, `${id} is refused`);
+  }
+});

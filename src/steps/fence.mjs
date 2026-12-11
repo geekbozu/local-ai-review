@@ -5,9 +5,9 @@
 //
 //   bwrap   bubblewrap. Needs SYS_ADMIN, SYS_PTRACE and unconfined seccomp on the container; the agent gets its own mount
 //           namespace with `/data` masked, its own PID namespace and a fresh /proc.
-//   gvisor  runsc, invoked by the service for this one process. The agent runs on a user-space kernel with a bundle that
-//           mounts only the workspace and the run's io: there is no `/data` in its root to mask, no capability to grant,
-//           and its own network namespace. No Docker socket, no container of its own.
+//   gvisor  runsc, invoked by the service for this one process. The agent runs on a user-space kernel whose root is this
+//           container's filesystem read-only, with the state directory masked, the workspace writable and the run's io bound:
+//           no capability to grant and its own namespaces. No Docker socket, no container of its own.
 //
 // Both return { file, argv } where `file` is what to execute; a null file means no fence at all, which only a development
 // machine may ask for and review.mjs refuses without saying so in config.

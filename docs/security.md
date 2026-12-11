@@ -54,7 +54,7 @@ the turn count and the trace. A writable `io` would let a review report on files
 | | `gvisor` (default) | `bwrap` |
 |---|---|---|
 | what holds the agent | `runsc` for that one process: its own kernel, its own namespaces | bubblewrap inside this container |
-| root | the workspace and the run's `io`, nothing else | `/` read-only, then `/data`, `/root`, `/run`, `/tmp` masked |
+| root | this container's filesystem, read-only; the state directory masked, the workspace bound read-write, the run's `io` read-only | `/` read-only, then the state directory, `/root`, `/run`, `/tmp` masked |
 | capabilities | none granted | all dropped after bubblewrap builds its namespaces |
 | cost to the deployment | `runsc` + sidecars, `uidmap`, subuid range, unconfined seccomp and apparmor | `SYS_ADMIN` and `SYS_PTRACE` on the container |
 | `/proc` | the sandbox's own | a fresh one |

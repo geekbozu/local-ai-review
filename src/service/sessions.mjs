@@ -195,7 +195,11 @@ export function readSession({ workdir, id }) {
   // called transcript.md or events.jsonl; only names this module can produce are accepted.
   const raw = String(id);
   const name = raw.startsWith("live:") ? raw.slice(5) : raw;
-  if (!/^[\w.-]+$/.test(name)) throw new Error(`not a session id: ${raw.slice(0, 80)}`);
+  // `..` is made of the same characters as an id, so the class alone lets it through and `join(root, "..")` walks out of the
+  // sessions directory. An id this module produced never contains a path segment that means "up".
+  if (!/^[\w.-]+$/.test(name) || name === "." || name === ".." || name.includes("..")) {
+    throw new Error(`not a session id: ${raw.slice(0, 80)}`);
+  }
   const live = raw.startsWith("live:");
   const dir = live ? join(workdir, "runs", String(id).slice(5), "io") : join(workdir, DIR, String(id));
   const meta = live ? {} : readMeta(dir);

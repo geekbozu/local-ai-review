@@ -112,6 +112,20 @@ export function admin({ getSettings, dir, reload, ledger, force, log = console.e
   };
 
   const server = createServer((req, res) => {
+    // One uncaught error in a handler - a transient EACCES, a run folder that vanished between a listing and a stat, a bug -
+    // would otherwise end the process, and this process is also the poller with a review in flight. A request that cannot be
+    // answered is a 500 for that request.
+    try {
+      return handle(req, res);
+    } catch (err) {
+      log(`admin: ${req.method} ${req.url} failed: ${err?.message || err}`);
+      try {
+        reply(res, 500, { error: String(err?.message || err) });
+      } catch {}
+    }
+  });
+
+  const handle = (req, res) => {
     const url = req.url.split("?")[0];
 
     // The page itself is not a secret - it is one static file, and the data behind it is what needs the token. A browser
@@ -227,7 +241,7 @@ export function admin({ getSettings, dir, reload, ledger, force, log = console.e
     }
 
     return reply(res, 404, { error: "GET /, /health, /state, /config · PUT /repos · PATCH /config · POST /review" });
-  });
+  };
 
   server.listen(port, "0.0.0.0", () => log(`[admin] listening on :${port}`));
   return server;

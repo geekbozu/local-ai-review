@@ -24,8 +24,13 @@ test("an empty object is enough to opt in, with defaults", () => {
   assert.equal(config.maxTurns, 60);
 });
 
+// "No file" and "opted out" are different answers: the service reviews a repository with no file when it was told to, and must
+// not review one that said no. Collapsing them into null made the opt-out inert in the service path.
 test("enabled: false is an opt-out that keeps the file", () => {
-  assert.equal(loadConfig(repoWith({ enabled: false })), null);
+  const config = loadConfig(repoWith({ enabled: false }));
+  assert.ok(config, "the config is still read");
+  assert.equal(config.enabled, false, "and it says the repository opted out");
+  assert.equal(loadConfig(repoWith({})).enabled, true, "a file with no opinion is opted in");
 });
 
 test("declared values win over defaults", () => {

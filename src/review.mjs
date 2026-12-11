@@ -17,7 +17,7 @@ import { buildPrompt } from "./lib/prompt.mjs";
 import { renderTranscript } from "./lib/transcript.mjs";
 import { resolveExecutable } from "./steps/sandbox.mjs";
 import { bwrapAvailable, runscAvailable } from "./steps/fence.mjs";
-import { DEFAULT_TOOLS, agentArgs, innerArgv, planFence } from "./steps/plan.mjs";
+import { agentArgs, innerArgv, planFence } from "./steps/plan.mjs";
 import { startKeyProxy } from "./steps/proxy.mjs";
 import { relayLaunch } from "./steps/relay.mjs";
 import { loader as makeLoader } from "./steps/loader.mjs";
@@ -61,9 +61,15 @@ export async function run(options = {}) {
   // `fromRef || loadConfig()` meant that a base branch without a config file silently promoted the PR's file to policy -
   // its instructions into the reviewer's prompt, its rules over the tree, its severity floor over the findings. With no
   // config at the base, the defaults are the answer.
-  const config = env.AI_REVIEW_CONFIG_REF
-    ? fromRef || (env.AI_REVIEW_ALLOW_DEFAULTS ? defaultConfig() : null)
-    : loadConfig() || (env.AI_REVIEW_ALLOW_DEFAULTS ? defaultConfig() : null);
+  const fileConfig = env.AI_REVIEW_CONFIG_REF ? fromRef : loadConfig();
+  // A file that says `enabled: false` is an opt-out, and an opt-out is not an absent file: the service reviews a repository
+  // it was told to watch even when the base commit has no config, so reading the two as one made the opt-out inert there.
+  if (fileConfig && fileConfig.enabled === false) {
+    console.log(`.ai-review.json sets enabled: false: this repository has opted out. Nothing to do.`);
+    writeOutcome({ skipped: "opted out" });
+    return { skipped: "opted out" };
+  }
+  const config = fileConfig || (env.AI_REVIEW_ALLOW_DEFAULTS ? defaultConfig() : null);
   if (!config) {
     console.log(`No .ai-review.json at the repo root: this repository has not opted in. Nothing to do.`);
     writeOutcome({ skipped: "not opted in" });
@@ -242,8 +248,9 @@ export async function run(options = {}) {
     extDir,
     model,
     systemPromptFile,
-    // A sweep may compare tool sets; nothing else overrides this.
-    ...(env.AI_REVIEW_TOOLS ? { tools: env.AI_REVIEW_TOOLS.split(",").filter(Boolean) } : {}),
+    // A sweep may compare tool sets; nothing else overrides this. Passed as the string it is, so the value the sweep wrote is
+    // the value pi gets.
+    ...(env.AI_REVIEW_TOOLS ? { tools: env.AI_REVIEW_TOOLS } : {}),
   });
 
   const started = Date.now();

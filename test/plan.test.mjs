@@ -110,3 +110,58 @@ test("a fence binds the model socket, and a test seam runs the command unfenced"
   assert.equal(seam.file, "pi", "no fence was asked for: the command runs as itself");
   assert.deepEqual(seam.argv, ["--print"]);
 });
+
+// The two halves of the composition, joined the way review.mjs joins them: the launcher the plan builds is the command the
+// fence wraps. Asserted as a value, so a refactor that stops passing one into the other fails here.
+test("the fence wraps the launcher, and binds everything the agent needs", () => {
+  const inner = innerArgv({
+    noNetwork: true,
+    argv: ["pi", "--print"],
+    node: process.execPath,
+    relay: join(dir, "relay.mjs"),
+    sockPath: paths.modelSocket,
+    port: 47821,
+    logFile: join(dir, "relay.log"),
+  });
+  const fenced = planFence({ ...base, argv: inner, boundary: "bwrap", hides: ["/data"], available: { bwrap: true } });
+  assert.deepEqual(fenced.argv.slice(-3), inner, "the launcher is the fenced command, not a wrapper around it");
+
+  // Every path the agent needs is bound, and the order differs per fence on purpose.
+  const binds = fenced.argv.flatMap((arg, i) => (arg === "--bind" ? [fenced.argv[i + 1]] : []));
+  assert.deepEqual(
+    binds,
+    [paths.workspace, paths.agentDir, paths.findingsFile, paths.modelSocket],
+    "bwrap binds the checkout writable, then the agent dir, the findings file and the socket",
+  );
+  assert.ok(fenced.argv.includes("/data"), "and masks the state directory");
+
+  const gvisor = planFence({ ...base, argv: inner, boundary: "gvisor", hides: ["/data"], available: { runsc: true } });
+  const spec = JSON.parse(readFileSync(join(paths.agentDir, "gvisor-bundle", "config.json"), "utf8"));
+  const bound = spec.mounts.filter((m) => m.type === "bind").map((m) => m.destination);
+  assert.deepEqual(bound, [paths.workspace, paths.io, paths.findingsFile, paths.agentDir, paths.modelSocket]);
+  assert.ok(
+    spec.mounts.some((m) => m.destination === "/data" && m.type === "tmpfs"),
+    "the mask list reaches the gVisor fence too - it is where the App key lives",
+  );
+});
+
+// The check inside the extension is what keeps the registered tools and the offered ones in step. It only ever ran on a real
+// board until this test existed, which is the failure mode the whole refactor was about.
+test("the extension registers exactly the declared tools, and its ending is terminal", async () => {
+  process.env.AI_REVIEW_FINDINGS = join(dir, "findings-by-tools.jsonl");
+  const { default: register } = await import("../src/extensions/report-finding.js");
+  const tools = new Map();
+  register({ registerTool: (tool) => tools.set(tool.name, tool), on: () => {}, sendUserMessage: () => {} });
+  assert.deepEqual([...tools.keys()].sort(), [...FINDING_TOOLS].sort(), "the registration check passes, and nothing extra is registered");
+
+  const call = (name, params) => tools.get(name).execute("call-1", params);
+  await call("report_finding", { name: "a", path: "a.ts", line: 2, severity: "high", confidence: 9, body: "b" });
+  const done = await call("finish_review", { clean: false });
+  assert.equal(done.terminate, true, "the ending ends the run");
+
+  const again = await call("finish_review", { clean: false });
+  assert.equal(again.terminate, true, "and a second ending is answered by terminating, not by asking for another turn");
+  const late = await call("report_finding", { name: "b", path: "a.ts", line: 3, severity: "low", confidence: 8, body: "c" });
+  assert.equal(late.isError, true, "filing after the end is refused");
+  assert.equal(late.terminate, true, "without inviting a retry");
+});

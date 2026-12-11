@@ -75,9 +75,7 @@ const DEFAULTS = {
   // output — a recursive grep, a whole-file cat — which is what the backstop is for.
   // Wall clock in minutes, 0 = off. Effort is allocated by the turn budget; this is for a genuinely wedged run.
   timeBudgetMinutes: 0,
-  // What holds the agent in. "bwrap" needs bubblewrap installed, which a plain Docker runner has. "container" means the
-  // runtime around the container is the boundary (gVisor) and bwrap is not used. Named here rather than in the
-  // environment, because a variable can switch a sandbox off and a config file cannot.
+    // environment, because a variable can switch a sandbox off and a config file cannot.
 };
 
 // A repository with no config: an unattended review would treat that as "not opted in", but the service was told which repositories to
@@ -130,6 +128,9 @@ function validate(raw, path) {
   // the difference between a config file and a trap.
   // Known keys only, never the raw object: a key this file does not name is a key nothing reads, and a checkout that sets
   // one (a fence, a loader, a cap from an older release) must not have it carried into the run as if it meant something.
+  const known = new Set([...Object.keys(DEFAULTS), "enabled"]);
+  const unknown = Object.keys(raw).filter((key) => !known.has(key));
+  if (unknown.length) console.error(`${path}: ignoring unknown key(s) ${unknown.join(", ")}`);
   const config = { path };
   // The one key whose default is a policy rather than a value: a file exists to opt in, and `enabled: false` opts out while
   // keeping the file so the workflow's presence is unchanged.
@@ -141,7 +142,8 @@ function validate(raw, path) {
     }
     config[key] = raw[key] === undefined ? DEFAULTS[key] : raw[key];
   }
-  if (config.enabled === false) return null;
+  // `enabled: false` returns the config, not null: "no file" and "opted out" are different answers, and the service reviews
+  // a repository with no file when it was told to. Collapsing them made the opt-out inert.
 
 
   if (!Array.isArray(config.ignore)) throw new Error(`${CONFIG_FILE}: ignore must be an array of paths or globs`);

@@ -10,6 +10,7 @@ cannot change the floors it is judged by.
 
 | Key | Default | Meaning |
 |---|---|---|
+| `enabled` | `true` | `false` opts out while keeping the file. A repository with no file is only reviewed when the deployment says to |
 | `ignore` | `[]` | Paths the review will not comment on |
 | `instructions` | `[]` | Lines appended to the prompt verbatim |
 | `riskHints` | `[]` | Regexes that order attention; they do not scale effort |
@@ -26,7 +27,8 @@ cannot change the floors it is judged by.
 `modelSettings` defaults: `contextWindow 262144`, `maxTokens 0` (the whole window), `temperature null` (send no samplers at
 all, for a server that samples by phase), `topP 0.95`, `topK 20`, `minP 0`, `presencePenalty 0`, `frequencyPenalty 0`,
 `repeatPenalty 1`, `dryMultiplier 0`, `dryAllowedLength 0`, `reasoning true`, `thinkingFormat "openai"`,
-`chatTemplateKwargs {}`.
+`chatTemplateKwargs {preserve_thinking: false}` — the model's reasoning is not carried between turns, so a finding is filed when it is
+confirmed rather than re-derived every turn.
 
 `frequencyPenalty` and `dry*` are sent only when non-zero: a server that does not know a field may reject the whole
 request. They exist because some models loop, and a looping model needs them set while its card will not say so.

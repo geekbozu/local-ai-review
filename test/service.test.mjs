@@ -436,6 +436,7 @@ test("the gvisor fence shares the container's network so the agent can reach the
     workspace: join(dir, "work"),
     io: join(dir, "io"),
     writable: [join(dir, "io", "findings.jsonl")],
+    hides: ["/data"],
     envForChild: { PATH: "/usr/bin" },
     bundleDir: join(dir, "bundle"),
   });
@@ -445,7 +446,10 @@ test("the gvisor fence shares the container's network so the agent can reach the
   assert.ok(!child.argv.includes("--network=none"), "none would give the sandbox its own loopback");
   const spec = JSON.parse(readFileSync(join(dir, "bundle", "config.json"), "utf8"));
   assert.ok(!spec.linux.namespaces.some((n) => n.type === "network"), "and the spec does not ask for a network namespace");
-  assert.ok(spec.mounts.some((m) => m.destination === "/data" && m.type === "tmpfs"), "while /data is masked");
+  assert.ok(
+    spec.mounts.some((m) => m.destination === "/data" && m.type === "tmpfs"),
+    "and the mask list it was given is applied - here the default state directory",
+  );
 });
 
 // Rootless runsc needs a user namespace and the mappings to put this uid in it: without the namespace it cannot create its

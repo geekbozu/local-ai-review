@@ -9,5 +9,8 @@
   "scripts": {
     "eval": "node tools/sweep.mjs",
     "test": "node --test \"test/*.test.mjs\""
+  },
+  "devDependencies": {
+    "typebox": "^1.4.9"
   }
 }

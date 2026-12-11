@@ -20,7 +20,8 @@ it says is judged after it stops.
 | `src/service/` | poller, ledger, worker, settings, admin API and page, sessions |
 | `src/review.mjs` | the review: gates, diff, frozen policy, prompt, fence, outcome |
 | `src/post.mjs` | the poster: frozen policy, findings, identity, one review, the anchor comment |
-| `src/steps/fence.mjs` | one seam, two sandboxes: `runsc` bundle or bubblewrap argv |
+| `src/steps/plan.mjs` | what will run: the tool list, the launcher, and the fence — decided as a value |
+| `src/steps/fence.mjs` | the two sandboxes: `runsc` bundle or bubblewrap argv |
 | `src/steps/relay.mjs` | inside the sandbox: the loopback relay to the model socket |
 | `src/steps/proxy.mjs` | the key proxy: holds the endpoint key, accepts one per-run token |
 | `src/steps/loader.mjs` | make the configured backend ready: `none`, `tiiny`, `llama-swap` |

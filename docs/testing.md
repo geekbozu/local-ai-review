@@ -9,7 +9,7 @@ npm test                                   # everything
 node --test test/fence.test.mjs            # the fences, for real - needs bwrap or runsc
 ```
 
-Four tests skip where the runtime is missing: the two fence suites and the relay round trip exist only on a host with a
+Six tests skip where the runtime is missing: the two fence suites and the relay round trip exist only on a host with a
 sandbox, and one unix-socket test skips on Windows. `npm test` on a laptop therefore reports passes and skips, and the
 skips are the sandbox tests rather than a gap.
 
@@ -27,13 +27,14 @@ docker run --rm --user 0 --cap-add SYS_ADMIN --cap-add SYS_PTRACE \
 | file | what it holds |
 |---|---|
 | `test/fence.test.mjs` | each fence started for real: workspace writable, `io` not, a path outside unreadable, no network by default |
-| `test/nonet.test.mjs` | the mode reaching both fences, the relay round trip, the launcher inside the fence, the deployment setting |
+| `test/plan.test.mjs` | what will run, as a value: the tool list and the extension list, the launcher, the fence's mounts and flags, the extension's own registration check |
+| `test/nonet.test.mjs` | the network mode reaching both fences, the relay round trip, the deployment setting |
 | `test/service.test.mjs` | the poller's decisions, the ledger, the admin API, the settings validation |
 | `test/workflow.test.mjs` | one review end to end against a stand-in client, and the reporting contract |
 | `test/post.test.mjs`, `test/post-e2e.test.mjs` | anchoring, floors, dedupe, sanitisers, and one poster run with nothing mocked |
 | `test/config.test.mjs` | `.ai-review.json` validation, the prompt's contract |
 | `test/outcome.test.mjs` | `reported` / `clean` / `stalled` from an event stream |
-| `test/watch.test.mjs`, `test/loader.test.mjs`, `test/prose.test.mjs`, `test/turncap.test.mjs` | the event watcher, backend loaders, prose, the budget |
+| `test/watch.test.mjs`, `test/loader.test.mjs`, `test/turncap.test.mjs` | the event watcher, backend loaders, the budget |
 
 ## What is worth a test, and what is not
 

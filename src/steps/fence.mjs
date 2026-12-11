@@ -85,6 +85,8 @@ export function gvisorBundle({
   runscPath = "runsc",
   // No network at all: the sandbox gets netstack's own loopback and nothing else, and its one route out is a unix socket.
   noNetwork = false,
+  // Paths masked by a tmpfs, in order, before the binds: the root is the host's filesystem, so the mask is explicit.
+  hides = [],
   // The uid this process runs as. Injectable so the unprivileged case can be asserted from a test that runs as either.
   uid = process.getuid?.(),
   gid = process.getgid?.(),
@@ -104,9 +106,10 @@ export function gvisorBundle({
     root: { path: "/", readOnly: true },
     mounts: [
       { destination: "/proc", type: "proc", source: "proc" },
-      // The root is the host's filesystem, so the mask is explicit - the same one bubblewrap applies. Without this the
-      // agent could read the App key, every backend key and the ledger straight out of /data inside the fence.
-      { destination: "/data", type: "tmpfs", source: "tmpfs", options: ["nosuid", "nodev", "mode=755"] },
+      // The root is the host's filesystem, so the mask is explicit - the same list bubblewrap applies, from the caller, because
+      // the state directory is where service.json was found and not necessarily /data. Without this the agent could read the
+      // App key, every backend key and the ledger inside the fence.
+      ...hides.map((path) => ({ destination: path, type: "tmpfs", source: "tmpfs", options: ["nosuid", "nodev", "mode=755"] })),
       { destination: "/root", type: "tmpfs", source: "tmpfs", options: ["nosuid", "nodev", "mode=755"] },
       { destination: "/run", type: "tmpfs", source: "tmpfs", options: ["nosuid", "nodev", "mode=755"] },
       { destination: "/dev", type: "tmpfs", source: "tmpfs", options: ["nosuid", "strictatime", "mode=755", "size=65536k"] },

@@ -8,6 +8,9 @@
 // executed: a relay started outside the fence, and shell lines joined with `&;`. A test could assert the shape of an argv
 // without ever learning that a shell rejects it. Here the composition is a function with an argument list, so a test can
 // call it with facts and execute its answer with a real shell.
+//
+// One exception, stated rather than implied: the gVisor fence's OCI bundle has to exist on disk before `runsc` can run it, so
+// `planFence` writes it. Nothing here reads the environment or spawns a process, and the bundle is the only thing it creates.
 
 import { join } from "node:path";
 import { gvisorBundle, sandboxArgv } from "./fence.mjs";
@@ -27,7 +30,7 @@ export function extensionFiles(extDir) {
 
 // The agent's arguments: the tools it gets, the prompt it is given, and the extensions it runs. Everything here is what a
 // test can assert against directly - there is no second place where a tool is named.
-export function agentArgs({ config, extDir, model, systemPromptFile, tools = DEFAULT_TOOLS }) {
+export function agentArgs({ config, extDir, model, systemPromptFile, tools = DEFAULT_TOOLS.join(",") }) {
   return [
     "-p",
     "--mode", "json",
@@ -39,7 +42,7 @@ export function agentArgs({ config, extDir, model, systemPromptFile, tools = DEF
     // Plain tool names replace the whole selection, and a custom tool that is not named is silently absent. Declaring every
     // tool the agent may use - data tools and the reporting contract - is what keeps the two lists in step: the extension
     // registers the same names from the same module.
-    "--tools", tools.join(","),
+    "--tools", Array.isArray(tools) ? tools.join(",") : tools,
     // Standing instructions belong in the system prompt, where they are weighted more heavily than a user message.
     "--append-system-prompt", systemPromptFile,
     // No MCP: the review reaches nothing outside this machine and its model.
@@ -107,6 +110,7 @@ export function planFence({
       // The two files, not the directory: a writable io would let the agent replace the event stream. The model socket is
       // inside io, which is bound read-only, so it is bound again where the sandbox can reach it.
       writable: writable(modelSocket),
+      hides,
       envForChild,
       bundleDir: join(agentDir, "gvisor-bundle"),
       runscPath,

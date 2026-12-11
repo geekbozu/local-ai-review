@@ -105,10 +105,16 @@ descriptor comes back - `recv [sockComm] ConnectResp{}` in the runsc log, then a
 sandbox side. A control run outside the sandbox over the same rendezvous returned `PONG`, so the
 listener and the path are not the problem. The bridge inside gVisor moves no bytes.
 
-So on this release the host-UDS path is **policy-refused by default and non-functional when allowed**.
-Two candidates, both worth naming upstream: a DirectFS interaction (there is an open report about host
-uds under DirectFS and `SCM_CREDENTIALS`), or a regression in this release - the empty `ConnectResp{}`
-is the thing to point at.
+That reading is not settled, and the first thing to rule out is our own mount layout: the socket in
+that probe is bound in, so gVisor reaches it **through a bind mount**. The bundle's root is the host
+root read-only, so the same socket at a path outside the mount set is reachable with no bind at all -
+a different gofer path for the same connect. `ConnectResp{}` with no descriptor is exactly what a
+socket on a bind mount would look like from the gofer's side.
+
+The probe measures both routes for that reason (`unix socket through a bind mount` and
+`through the read-only root`). Only if both fail is it gVisor's, and then the candidates are a DirectFS
+interaction (there is an open report about host uds under DirectFS and `SCM_CREDENTIALS`) or a
+regression in this release.
 
 The strict mode is therefore **bwrap-only until that is fixed**: bubblewrap runs the host kernel, where
 a unix socket is a unix socket. Under `runsc` the fence refuses rather than reviewing with a network.

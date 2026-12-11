@@ -16,10 +16,11 @@ import { pathToFileURL } from "node:url";
 import { gvisorBundle, runscAvailable } from "../src/steps/fence.mjs";
 
 // Each probe prints exactly one marker line on success and one on failure, so the verdict reads lines rather than substrings.
-export function probes({ io, sock, adminPort, node = process.execPath }) {
+export function probes({ io, sock, sockViaRoot, adminPort, node = process.execPath }) {
   const own = join(io, "probe-own-loopback.mjs");
   const container = join(io, "probe-container-loopback.mjs");
   const unix = join(io, "probe-unix-socket.mjs");
+  const viaRoot = join(io, "probe-unix-socket-via-root.mjs");
 
   writeFileSync(
     own,
@@ -51,7 +52,19 @@ setTimeout(() => { console.log("UNIX_SOCKET_FAIL", "timeout"); process.exit(1); 
 `,
   );
 
-  return [own, container, unix].map((file) => `${node} ${file}`).join("; ");
+  // The discriminator: the same socket reached through the read-only root instead of a bind mount. The bundle's root is the
+  // host root, so a socket outside the mount set is visible without being bound - a different gofer path for the same connect.
+  writeFileSync(
+    viaRoot,
+    `import { connect } from "node:net";
+const c = connect(${JSON.stringify(sockViaRoot)}, () => c.write("hi"));
+c.on("data", (d) => { console.log("UNIX_SOCKET_VIA_ROOT_OK", String(d).trim()); process.exit(0); });
+c.on("error", (e) => { console.log("UNIX_SOCKET_VIA_ROOT_FAIL", e.code); process.exit(1); });
+setTimeout(() => { console.log("UNIX_SOCKET_VIA_ROOT_FAIL", "timeout"); process.exit(1); }, 4000);
+`,
+  );
+
+  return [own, container, unix, viaRoot].map((file) => `${node} ${file}`).join("; ");
 }
 
 async function main() {
@@ -68,6 +81,10 @@ async function main() {
   mkdirSync(ws, { recursive: true });
   mkdirSync(io, { recursive: true });
   const sock = join(io, "model.sock");
+  // Outside every mount in the bundle: /tmp, /run, /root and /dev are masked or tmpfs'd, so this is a plain path under the
+  // read-only root. Not in `writable`, deliberately - binding it is the thing being tested against.
+  const rootDir = mkdtempSync(join(base, "probe-root-"));
+  const sockViaRoot = join(rootDir, "model.sock");
 
   // Two listeners in front of the fence: a TCP port on this container's loopback (stand-in for the admin API) and a unix
   // socket (stand-in for the key proxy).
@@ -76,9 +93,11 @@ async function main() {
   const adminPort = admin.address().port;
   const proxy = createServer((s) => s.end("PONG"));
   await new Promise((done) => proxy.listen(sock, done));
+  const proxyViaRoot = createServer((s) => s.end("PONG"));
+  await new Promise((done) => proxyViaRoot.listen(sockViaRoot, done));
 
   const bundle = gvisorBundle({
-    argv: ["/bin/sh", "-c", probes({ io, sock, adminPort })],
+    argv: ["/bin/sh", "-c", probes({ io, sock, sockViaRoot, adminPort })],
     workspace: ws,
     io,
     writable: [sock],
@@ -88,7 +107,12 @@ async function main() {
 
   // One edit to the argv and nothing else: the fence asks for the container's network so the key proxy is reachable, and this
   // probe asks what happens when it does not.
-  const argv = bundle.argv.map((a) => (a === "--network=host" ? "--network=none" : a));
+  // Two changes to the argv, both printed below so the result is readable without guessing what was measured:
+  //   --network=none    the design's premise
+  //   --host-uds=open   gVisor refuses a host unix socket by policy without it, and open is connect-only: the least it can be
+  const argv = bundle.argv.flatMap((a) =>
+    a === "--network=host" ? ["--network=none", "--host-uds=open"] : [a],
+  );
 
   let out = "";
   try {
@@ -98,6 +122,8 @@ async function main() {
   }
   admin.close();
   proxy.close();
+  proxyViaRoot.close();
+  console.log(bundle.file, argv.slice(0, 4).join(" "), "…");
   console.log(out.trim());
 
   // Line-anchored: a marker inside a stack trace or an echoed source line is not a result.
@@ -105,14 +131,20 @@ async function main() {
   const own = line("OWN_LOOPBACK_OK");
   const reached = line("CONTAINER_REACHABLE");
   const unix = line("UNIX_SOCKET_OK");
+  const viaRoot = line("UNIX_SOCKET_VIA_ROOT_OK");
 
   console.log("");
   console.log(`own loopback (the relay needs this): ${own ? "works" : "DOES NOT WORK"}`);
   console.log(`container loopback (the admin route): ${reached ? "REACHABLE - design does not hold" : "unreachable"}`);
-  console.log(`unix socket (the proxy route): ${unix ? "works" : "DOES NOT WORK"}`);
+  console.log(`unix socket through a bind mount: ${unix ? "works" : "DOES NOT WORK"}`);
+  console.log(`unix socket through the read-only root: ${viaRoot ? "works" : "DOES NOT WORK"}`);
   console.log("");
-  const ok = own && unix && !reached;
-  console.log(ok ? "VERDICT: the no-network design works under runsc." : "VERDICT: not buildable as designed; see the line that failed.");
+  const ok = own && (unix || viaRoot) && !reached;
+  console.log(
+    ok
+      ? `VERDICT: the no-network design works under runsc${viaRoot && !unix ? ", with the socket outside the bind set" : ""}.`
+      : "VERDICT: not buildable as designed; see the line that failed.",
+  );
   process.exit(ok ? 0 : 1);
 }
 

@@ -79,18 +79,57 @@ the agent has none:
 
 Without that line the first thing a locked agent does is report the lock as nine findings.
 
+## Measured
+
+`tools/probe-nonet.mjs` on the apps VM, `runsc` release-20261130.0, bundle with `--network=none`:
+
+| claim | result |
+|---|---|
+| the sandbox has a working loopback of its own (the relay needs this) | **works** |
+| this container's loopback is unreachable from inside it | **unreachable** |
+| the sandbox can reach a unix socket on the run's io | **no** |
+
+The third one is a gVisor refusal, and the sandbox says why:
+
+```
+Rejecting attempt to connect to unix domain socket from host filesystem:
+  "/var/tmp/probe-nonet-…/io/model.sock". If you want to allow this, set flag --host-uds=open
+```
+
+`--host-uds` is `none` by default with values `none|open|create|all`. `open` is the whole permission
+this design needs - connect only, never bind onto a host path.
+
+Setting it does not make it work. Measured with `--host-uds=open`, then `all`, then with a directory
+bind instead of a single file, then with `--directfs=false`: the connect is accepted and no file
+descriptor comes back - `recv [sockComm] ConnectResp{}` in the runsc log, then a timeout on the
+sandbox side. A control run outside the sandbox over the same rendezvous returned `PONG`, so the
+listener and the path are not the problem. The bridge inside gVisor moves no bytes.
+
+So on this release the host-UDS path is **policy-refused by default and non-functional when allowed**.
+Two candidates, both worth naming upstream: a DirectFS interaction (there is an open report about host
+uds under DirectFS and `SCM_CREDENTIALS`), or a regression in this release - the empty `ConnectResp{}`
+is the thing to point at.
+
+The strict mode is therefore **bwrap-only until that is fixed**: bubblewrap runs the host kernel, where
+a unix socket is a unix socket. Under `runsc` the fence refuses rather than reviewing with a network.
+
 ## Verification
 
-`tools/probe-nonet.mjs` answers it before anything is built: it starts a bundle with `--network=none`
-and measures three things - a loopback listener and client in the same sandbox, this container's
-loopback from inside it, and a unix socket on the run's io. Run it on the host that has `runsc`.
-
-1. `test/fence.test.mjs`, inside a real sandbox: a TCP listener on the container's loopback is
+1. `runsc`: install one older release and re-run the probe. Passing there means regression, and the
+   report writes itself with this repro; also failing means the flag never did what its name says.
+   Until one of those is true, this design does not run under gVisor.
+2. bwrap: `--unshare-net`, `lo` up, relay binds, model answers. The shape is unproven on neither fence
+   only because nobody has run it there yet.
+3. `test/fence.test.mjs`, inside a real sandbox: a TCP listener on the container's loopback is
    refused from the fence; the relay reaches `model.sock` and the model answers.
-2. The bwrap path: `--unshare-net`, `lo` up, relay binds, model answers.
 
 ## Open
 
 - A repository whose tests need the network gets `agentNetwork: "full"` from its deployment, which
   applies to every repository that deployment serves. Per-repository policy is a PR-controlled file,
   so it cannot be the answer.
+- If the host-UDS path is never fixed, the design needs a different exit, and the candidates cost
+  more than this one did: a FIFO pair or a mailbox file (plain file I/O, which the sandbox is good at,
+  but it needs a provider implementation that speaks the model protocol over it), or `--network=sandbox`
+  with the proxy on the container's own address and the admin API on `127.0.0.1` - which brings the
+  internet back for the agent, and that is the thing being avoided.

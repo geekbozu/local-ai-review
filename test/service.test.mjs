@@ -633,3 +633,25 @@ test("a backend cannot be moved to a new address without its key, omitted or emp
   const same = mergeBackends(raw, { swap: { baseUrl: "https://swap.example.internal/v1", key: "" } });
   assert.equal(same.swap.key, "sk-live", "and the same address keeps its key without repeating it");
 });
+
+// The guard is for moving an existing backend: it has a stored key to carry, and a new address is a new custodian. A backend that
+// does not exist yet has nothing to carry, and the page's own "add" form sends an empty key - refusing it made adding a backend
+// impossible unless you typed a key, which a `none` backend does not need.
+test("a new backend can be added without a key, and only a move needs one again", async () => {
+  const { mergeBackends } = await import("../src/service/config.mjs");
+  const empty = { backends: {} };
+
+  const added = mergeBackends(empty, { swap: { type: "llama-swap", baseUrl: "https://swap.example.internal/v1", key: "" } });
+  assert.equal(added.swap.baseUrl, "https://swap.example.internal/v1", "the new backend is added");
+  assert.equal(added.swap.key, undefined, "and no empty key to send as a bearer token");
+
+  const keyless = mergeBackends(empty, { tiiny: { type: "none", baseUrl: "http://tiiny.example.internal:8080/v1" } });
+  assert.equal(keyless.tiiny.type, "none", "a none backend needs no key at all");
+
+  const existing = { backends: { swap: { type: "llama-swap", baseUrl: "https://swap.example.internal/v1", key: "sk-live" } } };
+  assert.throws(
+    () => mergeBackends(existing, { swap: { baseUrl: "https://other.example/v1", key: "" } }),
+    /changing baseUrl needs its key again/,
+    "moving it does",
+  );
+});

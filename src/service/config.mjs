@@ -47,10 +47,19 @@ export function mergeBackends(raw, patch) {
     // An omitted key means the same as an empty one - `{...previous, ...backend}` carries the stored key forward - so both have
     // to be refused when the address changes, or a patch that simply leaves the key out moves the provider key to a new host.
     const keepsStoredKey = backend.key === undefined || backend.key === "";
-    if (keepsStoredKey && backend.baseUrl !== undefined && backend.baseUrl !== previous.baseUrl) {
+    // Moving an existing backend is the case worth refusing. A backend that is not there yet has no stored key to carry, and a
+    // brand-new one with an address and no key is the admin page's own "add" form - refusing it made adding a backend impossible
+    // unless you typed a key, which a `none` backend does not even need.
+    const existing = previous.baseUrl !== undefined;
+    if (existing && keepsStoredKey && backend.baseUrl !== undefined && backend.baseUrl !== previous.baseUrl) {
       throw new Error(`backends.${name}: changing baseUrl needs its key again; an empty key means "keep the stored one"`);
     }
-    if (next.key === "") next.key = previous.key;
+    // An empty key means "keep the stored one", and a backend that never had one keeps nothing: leaving the empty string would
+    // send `Authorization: Bearer ` to a server that needs no key.
+    if (next.key === "") {
+      if (previous.key) next.key = previous.key;
+      else delete next.key;
+    }
     backends[name] = next;
   }
   return backends;

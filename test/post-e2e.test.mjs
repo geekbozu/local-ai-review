@@ -84,10 +84,10 @@ function runPost(env) {
 }
 
 // A frozen diff and floor means no git and no checkout: the same inputs the review step freezes.
-function workspace(finding) {
+function workspace(finding, floor = "low") {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-post-"));
   writeFileSync(join(dir, "diff.txt"), DIFF);
-  writeFileSync(join(dir, "meta.json"), JSON.stringify({ floor: "low", ignore: [], confidenceFloor: 7 }));
+  writeFileSync(join(dir, "meta.json"), JSON.stringify({ floor, ignore: [], confidenceFloor: 7 }));
   writeFileSync(join(dir, "findings.jsonl"), finding ? JSON.stringify(finding) + "\n" : "");
   return dir;
 }
@@ -163,5 +163,22 @@ test("a second review edits the anchor instead of leaving another comment", asyn
     assert.match(state.anchor.body, /2 reviews, last at `c93865e`/);
     assert.match(state.anchor.body, /^\| `c93865e` \| clean \|$/m);
     assert.match(state.anchor.body, /^\| `9c7c3a1` \| 1 inline comment \|$/m);
+  });
+});
+
+// A run whose findings were all folded away - below the review's own severity floor - still has something worth saying, and it
+// used to say it into a summary that was never posted: no inline comments meant no review object, so the anchor row was the only
+// trace of a review that did happen.
+test("a review with nothing inline still posts the summary that explains why", async () => {
+  await withStub(async ({ requests, env }) => {
+    const finding = { ...FINDING, severity: "low" };
+    const out = await runPost(env(workspace(finding, "medium"), "9c7c3a1"));
+
+    assert.ok(requests.posted, "a review was posted with no inline comments");
+    assert.equal(requests.posted.comments.length, 0, "nothing was inline");
+    assert.match(requests.posted.body, /1 finding not posted/, "and the summary carries the finding it could not post");
+
+    const report = JSON.parse(out.trim().split("\n").pop());
+    assert.equal(report.dropped, 1, "the report counts it");
   });
 });

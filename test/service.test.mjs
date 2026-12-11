@@ -613,3 +613,23 @@ test("a session id cannot walk out of the sessions directory", async () => {
     assert.throws(() => readSession({ workdir: dir, id }), /not a session id/, `${id} is refused`);
   }
 });
+
+// The backends patch guard fired only on an explicit empty key. A patch that simply omitted `key` carried the stored one forward
+// onto whatever address it named - the leak the guard exists to stop, reachable by leaving a field out.
+test("a backend cannot be moved to a new address without its key, omitted or empty", async () => {
+  const { mergeBackends } = await import("../src/service/config.mjs");
+  const raw = { backends: { swap: { type: "llama-swap", baseUrl: "https://swap.example.internal/v1", key: "sk-live" } } };
+
+  for (const patch of [{ baseUrl: "http://evil.example/v1" }, { baseUrl: "http://evil.example/v1", key: "" }]) {
+    assert.throws(
+      () => mergeBackends(raw, { swap: patch }),
+      /changing baseUrl needs its key again/,
+      `patch ${JSON.stringify(patch)} is refused`,
+    );
+  }
+
+  const moved = mergeBackends(raw, { swap: { baseUrl: "https://other.example/v1", key: "sk-new" } });
+  assert.equal(moved.swap.key, "sk-new", "an explicit key is the way through");
+  const same = mergeBackends(raw, { swap: { baseUrl: "https://swap.example.internal/v1", key: "" } });
+  assert.equal(same.swap.key, "sk-live", "and the same address keeps its key without repeating it");
+});

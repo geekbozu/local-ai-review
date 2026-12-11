@@ -44,7 +44,10 @@ export function mergeBackends(raw, patch) {
     // address with the old key still attached hands the provider key to whoever controls that address. The panel is gated by a
     // bearer token, so this is not one request from any peer - but it is one request for anyone holding the token, and the agent
     // shares this container's loopback when the deployment gives it the network.
-    if (backend.key === "" && backend.baseUrl !== undefined && backend.baseUrl !== previous.baseUrl) {
+    // An omitted key means the same as an empty one - `{...previous, ...backend}` carries the stored key forward - so both have
+    // to be refused when the address changes, or a patch that simply leaves the key out moves the provider key to a new host.
+    const keepsStoredKey = backend.key === undefined || backend.key === "";
+    if (keepsStoredKey && backend.baseUrl !== undefined && backend.baseUrl !== previous.baseUrl) {
       throw new Error(`backends.${name}: changing baseUrl needs its key again; an empty key means "keep the stored one"`);
     }
     if (next.key === "") next.key = previous.key;

@@ -170,9 +170,11 @@ async function main() {
     issueComments.push(...batch);
     if (batch.length < 100) break;
   }
-  const anchorNow = issueComments.find(
-    (c) => String(c.body || "").includes(`ai-review:${ANCHOR}`) && (!me || c.user?.login === me),
-  );
+  // Ours by name, and nothing is adopted if we cannot name ourselves: `existingMarkers` fails closed for the same reason, and a
+  // null identity here meant PATCHing a comment a stranger wrote, which is the opposite of what the marker is for.
+  const anchorNow = me
+    ? issueComments.find((c) => String(c.body || "").includes(`ai-review:${ANCHOR}`) && c.user?.login === me)
+    : null;
   const earlier = anchorEntries(anchorNow?.body);
   // A commit appears once: a re-review of the same commit replaces its row, because a commit is what was reviewed and
   // two rows for it would say the same thing twice. The total comes from the marker, so the cap on visible rows does not
@@ -191,7 +193,10 @@ async function main() {
 
   // The inline comments ride on a review, and a review is one object per POST — so the summary goes up first and the
   // comments follow. Otherwise the comment that summarises the pass sits below every line it summarises.
-  if (comments.length || outside.length) {
+  // The summary carries what the inline channel cannot: findings the diff cannot hold, and the count of those below the floor.
+  // A run whose findings were all folded away used to post nothing but the anchor row, so the one sentence explaining why there
+  // were no comments was written and discarded.
+  if (comments.length || outside.length || dropped.length) {
     await api(`/repos/${repo}/pulls/${pr}/reviews`, {
       method: "POST",
       body: JSON.stringify({ event: "COMMENT", body, comments }),

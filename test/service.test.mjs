@@ -489,3 +489,53 @@ test("block() records the row it was asked to record", () => {
   ledger.start("o/r", 7, "def456");
   assert.equal(ledger.get("o/r", 7).state, "running", "and the ladder still works after it");
 });
+
+// Ten wrong tokens buy a five-minute silence from one address, and the eleventh request is refused even if it is right. Two
+// reasons: a guess is a request that can be counted, and a looping agent knocking on the admin API should not be served.
+test("ten wrong tokens lock an address out, and a lockout expiry restores it", async () => {
+  const { admin } = await import("../src/service/admin.mjs");
+  const { request } = await import("node:http");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+
+  const dir = mkdtempSync(join(tmpdir(), "lockout-"));
+  writeFileSync(
+    join(dir, "service.json"),
+    JSON.stringify({ repos: ["geek/repo"], app: { id: 1 }, owners: ["someone"], backends: { s: { type: "none", baseUrl: "http://127.0.0.1:1/v1" } }, defaultBackend: "s", model: "s/m" }),
+  );
+  const { loadSettings } = await import("../src/service/settings.mjs");
+  process.env.AI_REVIEW_ADMIN_TOKEN = "right";
+  let clock = 1_000_000;
+  const server = admin({
+    getSettings: loadSettings.bind(null, dir),
+    dir,
+    reload: () => {},
+    ledger: freshLedger(),
+    force: async () => ({}),
+    now: () => clock,
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const port = server.address().port;
+  const call = (token) =>
+    new Promise((resolve, reject) => {
+      const req = request({ host: "127.0.0.1", port, path: "/health", headers: token ? { authorization: `Bearer ${token}` } : {} }, (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode));
+      });
+      req.on("error", reject);
+      req.end();
+    });
+
+  try {
+    for (let i = 0; i < 10; i += 1) assert.equal(await call("wrong"), 401, `attempt ${i + 1} is a plain refusal`);
+    assert.equal(await call("wrong"), 429, "the budget is spent");
+    assert.equal(await call("right"), 429, "and the right token waits it out");
+
+    clock += 6 * 60_000;
+    assert.equal(await call("right"), 200, "a cooldown that has passed is not a ban");
+  } finally {
+    delete process.env.AI_REVIEW_ADMIN_TOKEN;
+    server.close();
+  }
+});

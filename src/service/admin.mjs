@@ -15,6 +15,16 @@ import { join } from "node:path";
 import { mergeBackends, redact, updateService } from "./config.mjs";
 import { listSessions, readSession } from "./sessions.mjs";
 
+// After this many wrong tokens from one address, that address is refused for the cooldown - whatever it sends next, including
+// the right token. A guess is a request that comes back 401; ten of them in a cooldown is not an operator mistyping. This is
+// not a boundary: with `agentNetwork: "full"` the agent shares this network namespace, so the source address is the container's
+// own and says nothing about who is asking. It is a rate limit, and the reason it earns its place is the guess budget it
+// removes and the looping agent it stops.
+const AUTH_FAILURES = 10;
+const LOCKOUT_MS = 5 * 60_000;
+// Bounded: one entry per source address seen failing, pruned by expiry, capped so a scan cannot grow the map without limit.
+const LOCKOUT_SOURCES = 256;
+
 const sameToken = (sent, expected) => {
   const a = Buffer.from(String(sent));
   const b = Buffer.from(String(expected));
@@ -60,7 +70,31 @@ const readMetaFile = (ioDir) => {
 // App id is created in GitHub's UI and an image is pinned by whoever built it.
 const EDITABLE = ["repos", "model", "defaultBackend", "dryRun", "pollSeconds", "maxAgeMinutes", "timeBudgetMinutes", "reviewTimeoutMinutes", "trust", "owners", "backends"];
 
-export function admin({ getSettings, dir, reload, ledger, force, log = console.error }) {
+export function admin({ getSettings, dir, reload, ledger, force, log = console.error, now = Date.now }) {
+  // source address -> { failures, until }. `until` is the lockout's end; it is cleared, not extended, by a correct token.
+  const attempts = new Map();
+  const locked = (from) => {
+    const seen = attempts.get(from);
+    if (!seen) return 0;
+    if (seen.until && seen.until > now()) return Math.ceil((seen.until - now()) / 1000);
+    if (seen.until) attempts.delete(from);
+    return 0;
+  };
+  const failed = (from) => {
+    const seen = attempts.get(from) || { failures: 0, until: 0 };
+    seen.failures += 1;
+    if (seen.failures >= AUTH_FAILURES && !seen.until) {
+      seen.until = now() + LOCKOUT_MS;
+      // Once per lockout, not once per request: the log is for an operator reading it later.
+      log(`admin: ${from} refused for ${Math.round(LOCKOUT_MS / 60000)} minutes after ${seen.failures} failed tokens`);
+    }
+    if (attempts.size >= LOCKOUT_SOURCES && !attempts.has(from)) {
+      for (const [key, value] of attempts) if (!value.until || value.until <= now()) attempts.delete(key);
+      if (attempts.size >= LOCKOUT_SOURCES) attempts.delete(attempts.keys().next().value);
+    }
+    attempts.set(from, seen);
+  };
+
   const { port, token } = getSettings().admin;
   const page = readFileSync(new URL("./ui.html", import.meta.url), "utf8");
 
@@ -91,7 +125,20 @@ export function admin({ getSettings, dir, reload, ledger, force, log = console.e
     // this server directly.
     const sent = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
     // Constant-time: the agent shares this container and could otherwise learn the token a byte at a time from timings.
-    if (token && !sameToken(sent, token)) return reply(res, 401, { error: "missing or wrong bearer token" });
+    if (token) {
+      const from = String(req.socket?.remoteAddress || "unknown");
+      const wait = locked(from);
+      if (wait) {
+        res.setHeader("retry-after", String(wait));
+        return reply(res, 429, { error: `too many wrong tokens; try again in ${wait}s` });
+      }
+      if (!sameToken(sent, token)) {
+        failed(from);
+        return reply(res, 401, { error: "missing or wrong bearer token" });
+      }
+      // A right token from a source that was not locked clears what it collected: the operator mistyped and recovered.
+      attempts.delete(from);
+    }
 
     if (req.method === "GET" && url === "/health") {
       const rows = Object.values(ledger.all());

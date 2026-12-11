@@ -161,6 +161,10 @@ and keeps it in the browser.
 Publish it on the loopback (`-p 127.0.0.1:8080:8080`) and reach it through SSH or a reverse proxy. The token is required
 because a process inside this container shares the loopback, whatever the network in front does.
 
+Ten wrong tokens from one address are refused for five minutes, right token included: the source address is the container's
+own when the agent shares the namespace, so this is a guess budget rather than an identity check. A successful request clears
+the count.
+
 ## Retries and what counts as progress
 
 | state | when |

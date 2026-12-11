@@ -76,9 +76,16 @@ sandbox: no interfaces → relay on 127.0.0.1 → model.sock (parent) → key pr
 Two consequences, and they are the reason for the shape: the admin API is unreachable because the agent's `127.0.0.1` is
 the sandbox's own, and the per-run token stops being the only thing between the agent and the admin surface.
 
-`agentNetwork: "full"` shares this container's network. The admin API is then reachable from the agent and
-`AI_REVIEW_ADMIN_TOKEN` is what stops a request to it — a bearer token compared in constant time, and nothing more. Choose
-`full` when a repository must install packages during a review, and know what it gives up.
+`agentNetwork: "full"` shares this container's network. The admin API is then reachable from the agent, and three things
+stand between it and a change:
+
+- the token is never in the child's environment and `/proc/1` is the sandbox's own, so it cannot be read — only guessed;
+- it is compared in constant time, and ten wrong attempts from one address cost that address five minutes, the right token
+  included;
+- the API's writes are validated by the same code that loads `service.json`, and `app` and the image are not writable through it.
+
+None of that is isolation: a same-namespace process reaches every address the container has, so the source address says
+nothing about who is asking. Choose `full` when a repository must install packages during a review, and know what it gives up.
 
 ## What is deliberately not built
 

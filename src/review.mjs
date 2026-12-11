@@ -225,7 +225,7 @@ export async function run(options = {}) {
   // loading someone else's code.
   const agentDir = seedAgentDir();
   process.env.PI_CODING_AGENT_DIR = agentDir;
-  // The extensions are copied into the one directory the fence keeps writable, so the action's own checkout is never
+  // The extensions are copied into the one directory the fence keeps writable, so this code's own checkout is never
   // something the agent has to be given.
   // Forcing scripts is a settings decision, not a tool-selection one: with codemode.mode "only", codemode lists every tool
   // scripts can call and the declared tools are hidden, so the model still has a description telling it what it can reach.
@@ -244,7 +244,7 @@ export async function run(options = {}) {
     model,
     baseUrl: noNetwork ? `http://127.0.0.1:${relayPort}` : proxy.baseUrl,
     apiKeyEnv,
-    // The action's input wins when set, so a deployment can clamp a repo's numbers without editing its config.
+    // The deployment's environment wins when set, so it can clamp a repo's numbers without editing its config.
     settings: {
       ...config.modelSettings,
       maxTokens: Number(env.AI_REVIEW_MAX_TOKENS || 0) || config.modelSettings.maxTokens,
@@ -340,7 +340,7 @@ export async function run(options = {}) {
   }
 
   // Paths the review has no business reading. In the service the run lives inside the container that holds the key
-  // material; in the action these do not exist and the list costs nothing.
+  // material; outside a container these do not exist and the list costs nothing.
   // The directory this deployment keeps its state in, as told by the worker: the App key, the backend keys, the ledger and
   // other repositories' sessions all live there, and the fence's mask has to be the same path rather than a guess at it.
   const hides = [env.AI_REVIEW_DATA || "/data"].filter((path) => existsSync(path));
@@ -570,7 +570,7 @@ export async function run(options = {}) {
 // import.meta.url, and a spawn then silently does nothing. post.mjs has used this form for the same reason.
 
 // Failures this run cannot fix: the device is down, the model is not loaded, the network dropped, or the client ran out
-// of patience. A red X for one of these is a claim about the action that is not true -- and it trains a reader to ignore
+// of patience. A red X for one of these is a claim about the review that is not true -- and it trains a reader to ignore
 // red, which is how a real failure gets missed. The workflow decides what to do with "skipped"; the action only says so.
 const ENVIRONMENTAL = [
   /is not loaded/i,

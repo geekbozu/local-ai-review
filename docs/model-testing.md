@@ -18,7 +18,7 @@ Numbers are only comparable within one fixture, prompt and preset.
 - Each row is a whole `.ai-review.json`; the harness writes it into the fixture and runs the action in the container, so the sandboxed path is what is measured.
 - `tokPerSec` is aggregate throughput — `outputTokens / wall`, prefill and tool time included — not a decode rate.
 - `found` = the six planted defects a run reported, judged by reading each comment and its line. `beyond` = findings that answer none of them. There is no matcher: a token list scored `missing await` differently from a backticked variant and read 1 of 6 on a run whose five comments were all correct.
-- Rows recorded before the harness stopped writing into the work tree were measured on a tree that also held the previous run's transcript and findings. A model that read it could see a review of the same diff — one said "already reviewed by someone else" and stopped — so a pre-fix row that looks unusually good is a row to re-measure, not a result.
+- A row is only a result if the harness kept the work tree clean: a tree that also holds an earlier run's transcript and findings can be read by the model, and a run that stops because it thinks the diff was already reviewed is measuring contamination. Treat an unusually good row as one to re-measure.
 - `contextBudget` is **64k for every row**, and `maxTokens` is named on every row: a row measured at a different budget is not comparable.
 - Two to five runs per row. Identical settings span one to two defects, so a single run cannot rank two models.
 - Wall time compares only within one endpoint. A 4060 Ti at IQ2 and an NPU at higher precision are not the same machine.

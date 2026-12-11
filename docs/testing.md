@@ -1,6 +1,41 @@
-# Tests
+# Testing
 
-What is worth a test, and what is not.
+How to run the suite, and what is worth a test.
+
+## Running it
+
+```bash
+npm test                                   # everything
+node --test test/fence.test.mjs            # the fences, for real - needs bwrap or runsc
+```
+
+Four tests skip where the runtime is missing: the two fence suites and the relay round trip exist only on a host with a
+sandbox, and one unix-socket test skips on Windows. `npm test` on a laptop therefore reports passes and skips, and the
+skips are the sandbox tests rather than a gap.
+
+Inside the service image, where both sandbox tests can run:
+
+```bash
+docker run --rm --user 0 --cap-add SYS_ADMIN --cap-add SYS_PTRACE \
+  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+  --entrypoint node -v "$PWD:/repo:ro" -w /repo ai-review-service:local \
+  --test test/fence.test.mjs test/nonet.test.mjs
+```
+
+## What each file covers
+
+| file | what it holds |
+|---|---|
+| `test/fence.test.mjs` | each fence started for real: workspace writable, `io` not, a path outside unreadable, no network by default |
+| `test/nonet.test.mjs` | the mode reaching both fences, the relay round trip, the launcher inside the fence, the deployment setting |
+| `test/service.test.mjs` | the poller's decisions, the ledger, the admin API, the settings validation |
+| `test/workflow.test.mjs` | one review end to end against a stand-in client, and the reporting contract |
+| `test/post.test.mjs`, `test/post-e2e.test.mjs` | anchoring, floors, dedupe, sanitisers, and one poster run with nothing mocked |
+| `test/config.test.mjs` | `.ai-review.json` validation, the prompt's contract |
+| `test/outcome.test.mjs` | `reported` / `clean` / `stalled` from an event stream |
+| `test/rules.test.mjs`, `test/watch.test.mjs`, `test/loader.test.mjs`, `test/prose.test.mjs`, `test/turncap.test.mjs` | rules, the event watcher, backend loaders, prose, the budget |
+
+## What is worth a test, and what is not
 
 ## Worth it
 

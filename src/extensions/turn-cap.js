@@ -51,7 +51,7 @@ export default function (pi) {
     const overTime = budgetMinutes > 0 && minutes >= budgetMinutes;
     // The first nudge is the suggestion; the second, at twice the cap, says plainly that the pass is being wasted.
     const overTurns = turn >= cap * (nudges + 1);
-    if (!overTurns && !overTime) return;
+    if (!overTurns && !overTime && !overContext) return;
     // Two reminders and then silence. `overTime` stays true on every turn after the budget, so without this the extension
     // queued a message per turn, and in print mode a queued message is another prompt: the run could not end while the
     // reminders kept arriving. Measured: finish_review at turn 55, then 62 turns of reminder churn, every one of them the

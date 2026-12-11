@@ -148,7 +148,8 @@ export function gvisorBundle({
   writeFileSync(join(bundleDir, "config.json"), JSON.stringify(spec, null, 2));
   // --host-uds=open is what makes the unix socket reachable at all: gVisor refuses a connect to a host socket by policy
   // (--host-uds defaults to none) and says so in its log. open is connect-only - the sandbox still cannot create or bind a
-  // host socket - which is the whole permission a proxy this process owns needs. Never create or all.
+  // host socket - but it is not per-socket: it allows connecting to every host socket the container can see, and there is no
+  // per-path allowlist in gVisor. Never create or all.
   //
   // Three other flags are not policy, they are what "nested inside a container" means, and each was measured failing without it:
   //

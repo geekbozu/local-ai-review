@@ -66,7 +66,8 @@ This action does not install it: a step that installs a sandbox runs outside the
 --dev /dev --proc /proc
 --unshare-pid --die-with-parent --clearenv --cap-drop ALL
 --unshare-net --unshare-user                  no interface but its own loopback
---bind "<run io>/model.sock"                  one unix socket, the only route out
+--host-uds=open                               connect to host sockets - every one the container can see
+--bind "<run io>/model.sock"                  the one this design needs
 ```
 
 With no network the agent reaches the model through a relay on the sandbox's own loopback, which pipes to that

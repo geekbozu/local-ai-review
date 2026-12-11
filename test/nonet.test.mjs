@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "node:http";
@@ -50,14 +50,14 @@ test("the mode is a deployment setting with a safe default", async () => {
 // Skipped on Windows, which has no unix sockets.
 test("the relay carries a request from its loopback to the parent's socket", { skip: win && "AF_UNIX is not on Windows" }, async () => {
   const { startKeyProxy } = await import("../src/steps/proxy.mjs");
-  const { createServer } = await import("node:net");
+  const { createServer: createHttpServer } = await import("node:http");
   const { spawn } = await import("node:child_process");
   const dir = mkdtempSync(join(tmpdir(), "relay-"));
   const sock = join(dir, "model.sock");
 
   // Upstream stands in for the model endpoint: the proxy must reach it and hold the key while doing so.
   let seen = null;
-  const upstream = createServer((req, res) => {
+  const upstream = createHttpServer((req, res) => {
     seen = req.headers.authorization;
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ ok: true }));
@@ -90,4 +90,35 @@ test("the relay carries a request from its loopback to the parent's socket", { s
   upstream.close();
   assert.equal(JSON.parse(body).ok, true, "the request made it through both hops");
   assert.equal(seen, "Bearer real-key", "and the key was added outside the sandbox");
+});
+
+// The P0 both reviewers found: the relay has to be started BY the fence, not before it. A relay started first listens in this
+// process's network namespace, and the sandbox's own loopback then has nothing on it - every review would die at its first
+// model call while the fence tests passed, because those start the relay inside the probe.
+test("the relay is the fence's argv, so it runs inside the sandbox", async () => {
+  const { sandboxArgv, gvisorBundle } = await import("../src/steps/fence.mjs");
+  const { relayLaunch } = await import("../src/steps/relay.mjs");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+
+  const dir = mkdtempSync(join(tmpdir(), "launch-"));
+  const launch = relayLaunch({
+    node: "/usr/bin/node",
+    relay: "/app/src/steps/relay.mjs",
+    sockPath: join(dir, "model.sock"),
+    port: 47821,
+    logFile: join(dir, "relay.log"),
+    argv: ["pi", "--print"],
+  });
+  const inner = ["/bin/sh", "-c", launch];
+
+  const bwrap = sandboxArgv({ argv: inner, workspace: dir, noNetwork: true });
+  assert.deepEqual(bwrap.argv.slice(-3), inner, "bubblewrap runs the launcher, which starts the relay inside it");
+  assert.ok(bwrap.argv.indexOf("--unshare-net") < bwrap.argv.indexOf("/bin/sh"), "and the namespace is unshared first");
+
+  const gvisor = gvisorBundle({ argv: inner, workspace: dir, io: dir, bundleDir: join(dir, "bundle"), noNetwork: true });
+  const spec = JSON.parse(readFileSync(join(dir, "bundle", "config.json"), "utf8"));
+  assert.deepEqual(spec.process.args, inner, "the bundle's process is the launcher, so runsc starts it in the sandbox");
+  assert.ok(gvisor.argv.includes("--network=none"));
 });

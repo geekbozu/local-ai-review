@@ -18,6 +18,7 @@ import { renderTranscript } from "./lib/transcript.mjs";
 import { resolveExecutable } from "./steps/sandbox.mjs";
 import { bwrapAvailable, gvisorBundle, runscAvailable, sandboxArgv } from "./steps/fence.mjs";
 import { startKeyProxy } from "./steps/proxy.mjs";
+import { relayLaunch } from "./steps/relay.mjs";
 import { loader as makeLoader } from "./steps/loader.mjs";
 import { seedAgentDir, writeAgentDir } from "./steps/agent-dir.mjs";
 import { runAgent } from "./steps/agent-run.mjs";
@@ -126,6 +127,8 @@ export async function run(options = {}) {
   const modelSocket = noNetwork ? join(ioDir, "model.sock") : null;
   const relayPort = Number(env.AI_REVIEW_RELAY_PORT || 47821);
 
+  // A socket left by an earlier run in a directory that is not cleaned between jobs would fail the listen with EADDRINUSE.
+  if (modelSocket) rmSync(modelSocket, { force: true });
   const proxy = await startKeyProxy({
     target: baseUrl,
     realKey: env[apiKeyEnv],
@@ -343,6 +346,25 @@ export async function run(options = {}) {
   // One seam, two fences. gVisor (runsc) gives the agent its own kernel and a root that holds only the workspace and the
   // run's io; bubblewrap gives it a mount namespace with /data masked. Either one refuses rather than running with less:
   // an agent unfenced inside a container that holds the App key is not a review.
+  // With no network the agent reaches the model through a relay on the sandbox's own loopback. The launcher is the FENCE's
+  // argv - not a wrapper around it - because the sandbox is what gives the relay that loopback: a relay started outside the
+  // fence would listen in this process's network namespace, where the agent cannot follow it. It waits a bounded second for
+  // the relay to be alive, so a socket it cannot reach fails here rather than at the first model call.
+  const inner = noNetwork
+    ? [
+        "/bin/sh",
+        "-c",
+        relayLaunch({
+          node: process.execPath,
+          relay: fileURLToPath(new URL("./steps/relay.mjs", import.meta.url)),
+          sockPath: modelSocket,
+          port: relayPort,
+          logFile: join(agentDir, "relay.log"),
+          argv: [...piArgv, ...args],
+        }),
+      ]
+    : [...piArgv, ...args];
+
   let child;
   if (boundary === "gvisor" && sandbox) {
     if (!runscAvailable(env.AI_REVIEW_RUNSC || "runsc")) {
@@ -352,11 +374,12 @@ export async function run(options = {}) {
       );
     }
     child = gvisorBundle({
-      argv: [...piArgv, ...args],
+      argv: inner,
       workspace,
       io: ioDir,
-      // The two files, not the directory: a writable io would let the agent replace the event stream.
-      writable: [findingsFile, agentDir],
+      // The two files, not the directory: a writable io would let the agent replace the event stream. The model socket is
+      // bound in explicitly - it sits in the run's io, and the sandbox reaches it only through this bind.
+      writable: [findingsFile, agentDir, ...(modelSocket ? [modelSocket] : [])],
       envForChild: childEnv,
       bundleDir: join(agentDir, "gvisor-bundle"),
       runscPath: env.AI_REVIEW_RUNSC || "runsc",
@@ -368,32 +391,16 @@ export async function run(options = {}) {
     }
     child = sandboxArgv({
       hide: hides,
-      argv: [...piArgv, ...args],
+      argv: inner,
       workspace,
-      writable: [agentDir, findingsFile],
+      // The socket is inside /data, which this fence masks, so it has to be bound back in with the other files.
+      writable: [agentDir, findingsFile, ...(modelSocket ? [modelSocket] : [])],
       envForChild: childEnv,
       noNetwork,
     });
   } else {
     // boundary: none. A development machine, announced at start.
-    child = { file: piArgv[0], argv: piArgv.slice(1).concat(args) };
-  }
-  // With no network the child reaches the model through a relay on the sandbox's own loopback, which pipes to the unix
-  // socket this process listens on. The launcher waits a bounded second for the relay to be alive: if it exited - because the
-  // socket is unreachable, which is what a missing --host-uds looks like - the review fails here instead of at the first
-  // model call, and the sandbox's loopback is the only address the agent ever sees.
-  if (noNetwork) {
-    const quoted = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
-    const relay = fileURLToPath(new URL("./steps/relay.mjs", import.meta.url));
-    const launch = [
-      // Its output goes to a file rather than the inherited pipe: a background process that holds the run's stdout open keeps
-      // the service waiting on it, and a relay that dies leaves its reason in the run's directory.
-      `${quoted(process.execPath)} ${quoted(relay)} ${quoted(modelSocket)} ${relayPort} >${quoted(join(agentDir, "relay.log"))} 2>&1 &`,
-      "R=$!",
-      "for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $R 2>/dev/null || exit 1; sleep 0.1; done",
-      `exec ${quoted(child.file)} ${child.argv.map(quoted).join(" ")}`,
-    ].join("; ");
-    child = { file: "/bin/sh", argv: ["-c", launch] };
+    child = { file: inner[0], argv: inner.slice(1) };
   }
   const childArgv = [child.file, ...child.argv];
 

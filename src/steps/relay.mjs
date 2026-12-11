@@ -6,6 +6,23 @@
 import { connect } from "node:net";
 import { createServer } from "node:net";
 
+// The shell that starts this relay and then execs the agent. It is the FENCE's argv, not a wrapper around the fence: the
+// sandbox is what gives the relay its loopback, so a relay started outside it would listen where the agent cannot reach.
+export function relayLaunch({ node, relay, sockPath, port, logFile, argv }) {
+  const q = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
+  return [
+    // Its output goes to a file rather than the inherited pipe: a background process holding the run's stdout open keeps the
+    // service waiting on it, and a relay that dies leaves its reason in the run's directory.
+    `${q(node)} ${q(relay)} ${q(sockPath)} ${port} >${q(logFile)} 2>&1 &`,
+    "R=$!",
+    "for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $R 2>/dev/null || exit 1; sleep 0.1; done",
+    `exec ${argv.map(q).join(" ")}`,
+  ].join("; ");
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) main();
+
+async function main() {
 const [sockPath, portArg] = process.argv.slice(2);
 const port = Number(portArg);
 if (!sockPath || !Number.isInteger(port) || port <= 0) {
@@ -43,3 +60,4 @@ server.on("error", (err) => {
   process.exit(1);
 });
 server.listen(port, "127.0.0.1");
+}

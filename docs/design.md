@@ -39,7 +39,7 @@ that holds the credential.**
 | D5 | **Confidence 0–10 with bands**, and a floor the poster enforces | Severity alone was unstable: one unchanged defect came back high, medium and low. A number with a rubric can be compared to a threshold |
 | D6 | One review, `COMMENT`, with all its comments; re-runs skip what a marker says is already posted | One call for N threads, and `COMMENT` cannot approve or block |
 | D7 | Advisory (`continue-on-error`), in **its own workflow** | A model's opinion must not stop a merge, and CI's `cancel-in-progress` would kill a long review with the run |
-| D8 | The agent runs in **bubblewrap**; a missing sandbox fails the job | A boundary the OS enforces, not one a prompt describes |
+| D8 | The agent runs behind a sandbox - bubblewrap, or `runsc` for its process alone; a missing one fails the job | A boundary the OS enforces, not one a prompt describes |
 | D9 | The endpoint key lives in a **loopback proxy**, never in the child | Anything in the agent's environment is readable by anything it runs |
 | D10 | The poster reads the diff and the floors from a **frozen copy resolved against the base ref** | `.git` lives in the tree the agent may write; a policy read from the working tree is a policy the pull request wrote |
 | D11 | **Opt-in is a config file**; no file, no review | Legible in a diff, next to the decision being reviewed |

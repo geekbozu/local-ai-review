@@ -147,8 +147,9 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
   const timeout = Number(settings.reviewTimeoutMinutes || 0) * 60000 || undefined;
   const run = async ({ argv, env, cwd, aiUid }) => {
     try {
-      // Runs as root; review.mjs drops the uid for `pi` alone, so everything this process holds - the endpoint key in its
-      // environment, the frozen policy - stays out of a same-uid child's /proc.
+      // The child is fenced, not a different uid: an unprivileged process cannot change uid, so what keeps the endpoint key
+      // and the frozen policy out of the agent's reach is the sandbox - masked /data, its own /proc, and in socket mode no
+      // network at all.
       return await spawn(argv[0], argv.slice(1), { env, cwd, timeout, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" });
     } catch (err) {
       // No containers to clean up: the review is a child process, and agent-run kills its own grandchildren.

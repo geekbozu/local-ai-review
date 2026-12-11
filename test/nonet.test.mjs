@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "node:http";
@@ -178,4 +178,32 @@ test("a deployment cannot ask for no fence, and must name whose code it reviews"
 
   write({ owners: [], allowAnyInstallation: true });
   assert.equal(loadSettings(dir).allowAnyInstallation, true, "and saying it in those words is allowed");
+});
+
+// The launcher is a shell script, and the shell is the only thing that can say whether it is one. Joined with "; " the first
+// line read "… &; R=$!", which is a syntax error in every shell, so the whole mode was a review that never started - and the
+// tests that asserted its shape were happy, because shape is not syntax.
+test("the launcher is a shell script a shell accepts, and it runs what follows", { skip: process.platform === "win32" && !existsSync("/bin/sh") && "no sh" }, async () => {
+  const { relayLaunch } = await import("../src/steps/relay.mjs");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { execFileSync } = await import("node:child_process");
+
+  const dir = mkdtempSync(join(tmpdir(), "launch-sh-"));
+  // A relay that outlives the launcher's one-second readiness check, so the exec is reached.
+  const relay = join(dir, "relay.mjs");
+  writeFileSync(relay, "setTimeout(() => {}, 1500);\n");
+  const launch = relayLaunch({
+    node: process.execPath,
+    relay,
+    sockPath: join(dir, "model.sock"),
+    port: 47821,
+    logFile: join(dir, "relay.log"),
+    argv: [process.execPath, "-e", "console.log('AGENT_OK')"],
+  });
+
+  execFileSync("sh", ["-n", "-c", launch], { stdio: "pipe" });
+  const out = execFileSync("sh", ["-c", launch], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15000 });
+  assert.match(out, /AGENT_OK/, "the shell parsed the script and reached the exec");
 });

@@ -107,6 +107,7 @@ test("bwrap with no network: the relay reaches the socket, this container does n
   await new Promise((done) => admin.listen(0, "127.0.0.1", done));
 
   const relay = fileURLToPath(new URL("../src/steps/relay.mjs", import.meta.url));
+  const node = process.execPath;
 
   // Probes as files, not `node -e` strings: a shell-quoted one-liner carrying CRLF escapes and a token is how two previous
   // probes reported failures that were their own. These carry no quoting at all.
@@ -135,18 +136,21 @@ setTimeout(() => { console.log("ADMIN_UNREACHABLE", "timeout"); process.exit(0);
 `,
   );
 
-  const probe = [
-    // The relay's output goes to a file, not the inherited pipe: a background process holding stdout open keeps the harness
-    // waiting on the pipe long after the sandbox's work is done.
-    `node ${relay} ${sock} 47822 >/tmp/relay.log 2>&1 &`,
-    "R=$!",
-    "for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $R 2>/dev/null || exit 1; sleep 0.1; done",
-    `node ${relayCheck}`,
-    `node ${adminCheck}`,
-  ].join("\n");
+  // The product's launcher, not a hand-written copy: the copy was a shell script that parsed, so this test passed while the
+  // real one handed the shell "… &; R=$!".
+  const { relayLaunch } = await import("../src/steps/relay.mjs");
+  const launch = relayLaunch({
+    node: process.execPath,
+    relay,
+    sockPath: sock,
+    port: 47822,
+    // A writable path: the io bind is read-only except its named files, and the launcher redirects here before it starts.
+    logFile: join(ws, "relay.log"),
+    argv: ["/bin/sh", "-c", `${node} ${relayCheck}\n${node} ${adminCheck}`],
+  });
 
   const { file, argv } = sandboxArgv({
-    argv: ["/bin/sh", "-c", probe],
+    argv: ["/bin/sh", "-c", launch],
     workspace: ws,
     writable: [sock],
     envForChild: { PATH: ["/usr/local/bin", "/usr/bin", "/bin"].join(":"), HOME: "/tmp" },

@@ -17,7 +17,9 @@ export function relayLaunch({ node, relay, sockPath, port, logFile, argv }) {
     "R=$!",
     "for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $R 2>/dev/null || exit 1; sleep 0.1; done",
     `exec ${argv.map(q).join(" ")}`,
-  ].join("; ");
+    // Newlines, not semicolons: the first line ends in `&`, and `&;` is a syntax error in every shell. Joined with "; " this
+    // read as "node relay &; R=$!" and the whole no-network mode was a review that never started.
+  ].join("\n");
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) main();

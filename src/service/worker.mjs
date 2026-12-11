@@ -243,7 +243,6 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
         if (item.request) {
           writeFileSync(join(staged.io, "request.md"), String(item.request.body || "").slice(0, 8000));
         }
-        mkdirSync(join(staged.io, "frozen"), { recursive: true });
         // Frozen once, before the agent can touch anything.
         freeze(staged);
         // Everything the agent must write belongs to it, and nothing else does.

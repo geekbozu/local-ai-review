@@ -18,10 +18,3 @@ export function resolveExecutable(name, path = process.env.PATH || "") {
   }
   return name;
 }
-
-
-// Root is read-only; the workspace and a per-job directory are writable; the action's own checkout is hidden rather
-// than forbidden; the environment is cleared and rebuilt from the whitelist below.
-
-// The endpoint key must not exist inside the sandbox: with `bash` available, anything in the environment is readable by
-// whatever the model was talked into running. This holds the key, listens on loopback, and accepts one per-run token.

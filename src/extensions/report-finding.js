@@ -19,6 +19,9 @@
 
 import { writeFileSync } from "node:fs";
 import { FINDING_TOOLS, alreadyFinishedResult, closedResult, finishedResult } from "./tool-names.mjs";
+// `typebox` is host-provided: pi maps it for extensions, and its packages doc says explicitly not to list it in dependencies (a
+// physical copy bypasses that mapping). The devDependency in package.json exists for the suite, which imports this file outside
+// pi. A review that reports a missing npm install in the image is measuring a tree without the host's module mapping.
 import { Type } from "typebox";
 
 const SEVERITY = Type.Union(

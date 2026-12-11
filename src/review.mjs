@@ -272,7 +272,6 @@ export async function run(options = {}) {
       console.error(`[ai-review] cannot prepare ${file}: ${err.message}`);
     }
   }
-  const tempDir = dirname(findingsFile);
   const piArgv = options.clientArgv || [resolveExecutable(env.PI_BIN || "pi")];
   const piBin = piArgv[0];
   // The whole environment the child gets. `--clearenv` means this list is all there is: no PATH from this process, no

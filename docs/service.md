@@ -152,7 +152,7 @@ and keeps it in the browser.
 | `GET /health` | liveness, and how many rows are done / running / retrying / blocked / dry |
 | `GET /state` | the ledger |
 | `GET /config` | the effective settings, each backend key replaced by `hasKey` |
-| `GET/PUT /repos` | the watched repositories |
+| `PUT /repos` | replace the watched repositories. Reads come from `GET /config` |
 | `PATCH /config` | defaults; refuses `app` and the image |
 | `POST /review` | `{"repo":"owner/name","pr":12}` — one review through the same path a poll uses |
 | `GET /sessions` | stored traces, newest first |

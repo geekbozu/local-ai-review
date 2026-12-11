@@ -3,8 +3,7 @@
 // One worker, because one model box serves one request at a time. That is a property of the hardware, not a preference:
 // two reviews at once do not halve the wall time, they corrupt both.
 
-import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { loadSettings, configFingerprint } from "./settings.mjs";
 import { github } from "./github.mjs";

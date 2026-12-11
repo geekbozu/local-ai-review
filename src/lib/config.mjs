@@ -84,9 +84,7 @@ export function defaultConfig() {
   return { ...DEFAULTS, modelSettings: { ...DEFAULTS.modelSettings } };
 }
 
-const warned = new Set();
-
-export function loadConfig(dir = process.cwd()) {
+export function loadConfig(dir = process.cwd(), { warn = true } = {}) {
   const path = `${dir}/${CONFIG_FILE}`;
   if (!existsSync(path)) return null;
 
@@ -97,14 +95,14 @@ export function loadConfig(dir = process.cwd()) {
     throw new Error(`${CONFIG_FILE} is not valid JSON: ${err.message}`);
   }
 
-  return validate(raw, path);
+  return validate(raw, path, { warn });
 }
 
 // The poster reads the configuration from a commit, never from the working tree. The agent can write files, and the
 // severity floor that decides what gets posted must not be one of them: an injected agent that raises the floor to
 // `critical` suppresses its own findings. A PR's config change takes effect when it is merged, which is also when it
 // would take effect for rules.
-export function loadConfigFromRef(ref, dir = process.cwd()) {
+export function loadConfigFromRef(ref, dir = process.cwd(), { warn = true } = {}) {
   let text;
   try {
     text = execFileSync("git", ["-C", dir, "show", `${ref}:${CONFIG_FILE}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -119,25 +117,22 @@ export function loadConfigFromRef(ref, dir = process.cwd()) {
     throw new Error(`${ref}:${CONFIG_FILE} is not valid JSON: ${err.message}`);
   }
 
-  return validate(raw, `${ref}:${CONFIG_FILE}`);
+  return validate(raw, `${ref}:${CONFIG_FILE}`, { warn });
 }
 
 // Loader: which backend to make ready before the agent runs. Only the kind is configuration — the host is the
 // deployment's `base-url`, because a configuration file is written by the pull request under review, and a host in it
 // would point this code at a server of the branch's choosing with the endpoint key attached.
-function validate(raw, path) {
+function validate(raw, path, { warn = true } = {}) {
   // Nested objects merge field by field: a repo that sets only `temperature` keeps every other default, which is
   // the difference between a config file and a trap.
   // Known keys only, never the raw object: a key this file does not name is a key nothing reads, and a checkout that sets
   // one (a fence, a loader, a cap from an older release) must not have it carried into the run as if it meant something.
   const known = new Set([...Object.keys(DEFAULTS), "enabled"]);
   const unknown = Object.keys(raw).filter((key) => !known.has(key));
-  // Once per file per process: the review and the service both load it, and a run that logs the same line twice teaches a
-  // reader to skip it.
-  if (unknown.length && !warned.has(path)) {
-    warned.add(path);
-    console.error(`${path}: ignoring unknown key(s) ${unknown.join(", ")}`);
-  }
+  // The deployment loads this file first and reports it; the review child loads the same file again in its own process, where a
+  // module-level guard cannot reach, and asks for silence instead. A warning a reader learns to skip is worse than one line.
+  if (warn && unknown.length) console.error(`${path}: ignoring unknown key(s) ${unknown.join(", ")}`);
   const config = { path };
   // The one key whose default is a policy rather than a value: a file exists to opt in, and `enabled: false` opts out while
   // keeping the file so the workflow's presence is unchanged.

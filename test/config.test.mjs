@@ -316,7 +316,7 @@ test("the fence and the loader come from the deployment, not the checkout", asyn
   assert.throws(() => planFence({ ...paths, boundary: "none" }), /boundary must be "gvisor" or "bwrap"/);
 
   // The loader kind comes from the deployment's backend, and a repository block naming one gets nothing.
-  const config = loadConfig(repoWith({ loader: { kind: "tiiny" } }));
+  const config = loadConfig(repoWith({ loader: { kind: "tiiny" } }), { warn: false });
   assert.equal(config.loader, undefined, "a loader in a pull request's config is not carried");
 });
 
@@ -364,9 +364,9 @@ test("the documented defaults are the shipped defaults", () => {
 });
 
 // The whitelist drops what the schema does not have, which is right and silent - and silence is how a typo runs at a default
-// for months. It says so once per file, and the key is not carried: `rules` was in this repository's own config long after the
-// key was removed, warning twice per review because the service and the review both load it.
-test("an unknown key is reported once and not carried", () => {
+// for months. It says so when asked to; a caller that has already reported the same file - the review child, whose parent
+// loaded it to freeze the posting policy - asks for silence, because a module-level guard cannot cross a process boundary.
+test("an unknown key is reported when asked, and not carried", () => {
   const dir = mkdtempSync(join(tmpdir(), "unknown-"));
   writeFileSync(join(dir, CONFIG_FILE), JSON.stringify({ rules: ["README.md"], maxTurn: 30, severityFloor: "medium" }));
 
@@ -378,11 +378,11 @@ test("an unknown key is reported once and not carried", () => {
     assert.equal(config.rules, undefined, "a key the schema does not have is not carried into the run");
     assert.equal(config.maxTurn, undefined, "including a typo of one it does have");
     assert.equal(config.severityFloor, "medium", "the keys it does have still apply");
-    loadConfig(dir);
+    loadConfig(dir, { warn: false });
   } finally {
     console.error = real;
   }
 
-  assert.equal(said.length, 1, `one line per file, not one per load: ${JSON.stringify(said)}`);
+  assert.equal(said.length, 1, `one line when asked, none when told to be quiet: ${JSON.stringify(said)}`);
   assert.match(said[0], /ignoring unknown key\(s\) rules, maxTurn/);
 });

@@ -21,7 +21,7 @@ const tempRepo = () => {
   git("init", "-q", "-b", "main");
   git("config", "user.email", "t@example.com");
   git("config", "user.name", "t");
-  writeFileSync(join(repo, ".ai-review.json"), JSON.stringify({ rules: [], model: "test/model" }));
+  writeFileSync(join(repo, ".ai-review.json"), JSON.stringify({ model: "test/model" }));
   writeFileSync(join(repo, "a.txt"), "one" + NL);
   git("add", "-A");
   git("commit", "-qm", "base");

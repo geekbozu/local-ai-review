@@ -56,12 +56,16 @@ export async function run(options = {}) {
   // changes the rules, the instructions or the budget must not be reviewed under its own version.
   // process.cwd(), not the workspace constant: this runs before that is read, and the checkout is the cwd in both the
   // action and the service.
-  const fromRef = env.AI_REVIEW_CONFIG_REF ? loadConfigFromRef(env.AI_REVIEW_CONFIG_REF, process.cwd()) : null;
+  // Silent when the deployment named the base commit: that process loaded the same file to freeze the posting policy and already
+  // reported what it could not use. With no deployment (the eval harness) this process is the only one loading it, so it speaks.
+  const fromRef = env.AI_REVIEW_CONFIG_REF
+    ? loadConfigFromRef(env.AI_REVIEW_CONFIG_REF, process.cwd(), { warn: false })
+    : null;
   // When a base commit is named, the checkout's own .ai-review.json is the pull request's copy and must never be read:
   // `fromRef || loadConfig()` meant that a base branch without a config file silently promoted the PR's file to policy -
   // its instructions into the reviewer's prompt, its rules over the tree, its severity floor over the findings. With no
   // config at the base, the defaults are the answer.
-  const fileConfig = env.AI_REVIEW_CONFIG_REF ? fromRef : loadConfig();
+  const fileConfig = env.AI_REVIEW_CONFIG_REF ? fromRef : loadConfig(process.cwd(), { warn: true });
   // A file that says `enabled: false` is an opt-out, and an opt-out is not an absent file: the service reviews a repository
   // it was told to watch even when the base commit has no config, so reading the two as one made the opt-out inert there.
   if (fileConfig && fileConfig.enabled === false) {

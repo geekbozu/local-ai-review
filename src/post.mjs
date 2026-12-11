@@ -3,7 +3,7 @@
 // The poster — resolve the frozen policy, read the findings, ask who we are, skip what is already there, post once.
 // The decisions about *what* is postable live in lib/posting.mjs.
 
-import { appendFileSync, readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { parseDiff } from "./lib/diff.mjs";
@@ -207,9 +207,6 @@ async function main() {
     reviewed: sha,
   };
   console.log(JSON.stringify(report));
-  if (process.env.GITHUB_STEP_SUMMARY) {
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${body}\n\n\`\`\`json\n${JSON.stringify(report, null, 2)}\n\`\`\`\n`);
-  }
 }
 
 import { pathToFileURL } from "node:url";

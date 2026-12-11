@@ -3,7 +3,7 @@
 // Nothing here knows which repository it is in.
 
 import { spawn, execFileSync } from "node:child_process";
-import { writeFileSync, readFileSync, existsSync, rmSync, lstatSync, mkdirSync, readdirSync, cpSync, appendFileSync } from "node:fs";
+import { writeFileSync, readFileSync, existsSync, rmSync, lstatSync, mkdirSync, readdirSync, cpSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, delimiter } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -518,32 +518,6 @@ export async function run(options = {}) {
   const coverage = openedFiles(eventsFile, { root: workspace });
   const opened = coverage.opened;
   const turns = coverage.turns;
-
-  if (env.GITHUB_STEP_SUMMARY) {
-    // appendFileSync is imported at the top already.
-    appendFileSync(
-      env.GITHUB_STEP_SUMMARY,
-      [
-        "## AI review",
-        "",
-        "| | |",
-        "|---|---|",
-        "| Model | `" + model + "` |",
-        "| Thinking | `" + config.thinking + "` |",
-        "| Wall time | " + result.seconds + "s |",
-        "| Model load | " + (loadMs ? Math.round(loadMs / 1000) + "s (" + loaderNote + ")" : "none") + " |",
-        "| Turns | " + turns + " of " + config.maxTurns + " |",
-        "| Findings | " + findings + " |",
-        "| Outcome | " + result.outcome + (ending.prose ? ` (${ending.prose} turn(s) wrote a call as prose)` : "") +
-          (ending.truncated ? ` (${ending.truncated} turn(s) at the output ceiling)` : "") + " |",
-        "| Files changed | " + touched.length + " |",
-        "| Rules | " + (config.rules.length ? "from the working tree" : "none declared") + " |",
-        "| Trace | `ai-review-run` artefact: `transcript.md` to read, `events.jsonl` for the evidence, `prompt.txt` for what it was told |",
-        "",
-        "",
-      ].join(String.fromCharCode(10)),
-    );
-  }
 
   // Nothing the run created should outlive it. The proxy is unref'd, so it cannot hold the process open — that was the
   // difference between a review that finishes and a process that hangs until it is killed — and the per-run agent dir is

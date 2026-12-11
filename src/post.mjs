@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { parseDiff } from "./lib/diff.mjs";
 import { openedFiles } from "./lib/coverage.mjs";
 import { loadConfig, loadConfigFromRef } from "./lib/config.mjs";
-import { ANCHOR, anchorBody, anchorEntries, buildReview, existingMarkers, loadFindings, wasReported, summarise } from "./lib/posting.mjs";
+import { ANCHOR, anchorBody, anchorEntries, anchorTotal, buildReview, existingMarkers, loadFindings, wasReported, summarise } from "./lib/posting.mjs";
 
 
 async function api(path, init = {}) {
@@ -175,9 +175,12 @@ async function main() {
   );
   const earlier = anchorEntries(anchorNow?.body);
   // A commit appears once: a re-review of the same commit replaces its row, because a commit is what was reviewed and
-  // two rows for it would say the same thing twice.
+  // two rows for it would say the same thing twice. The total comes from the marker, so the cap on visible rows does not
+  // make the count wrong.
+  const isNew = !earlier.some((e) => String(e.sha).slice(0, 7) === sha);
   const entries = [{ sha, result: row }, ...earlier.filter((e) => String(e.sha).slice(0, 7) !== sha)];
-  const anchorText = anchorBody({ entries });
+  const total = Math.max(anchorTotal(anchorNow?.body, earlier) + (isNew ? 1 : 0), entries.length);
+  const anchorText = anchorBody({ entries, total });
   if (anchorNow) {
     if (anchorNow.body !== anchorText) {
       await api(`/repos/${repo}/issues/comments/${anchorNow.id}`, { method: "PATCH", body: JSON.stringify({ body: anchorText }) });

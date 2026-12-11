@@ -294,20 +294,22 @@ export function summarise({ posted, unplaced = [], dropped, turns, clamped = 0 }
 // review of the same commit replaces its row rather than adding a second one.
 export const ANCHOR = "ai-review-anchor";
 
-export function anchorBody({ entries, cap = 10 }) {
+export function anchorBody({ entries, cap = 10, total = entries.length }) {
   const recent = entries.slice(0, cap);
   const lines = [
-    // The marker is how the next run finds this comment again. The login check is separate: the marker alone would let
-    // a pull request author point the bot at a comment of their own.
-    `<!-- ai-review:${ANCHOR} -->`,
-    `**AI review** — ${entries.length} review${entries.length === 1 ? "" : "s"}, last at \`${recent[0]?.sha || "?"}\``,
+    // The marker is how the next run finds this comment again, and it carries the count of reviews this table has ever held:
+    // the rows are capped for readability, so the rows alone cannot say how many there were. The login check is separate: the
+    // marker alone would let a pull request author point the bot at a comment of their own.
+    `<!-- ai-review:${ANCHOR} total=${total} -->`,
+    `**AI review** — ${total} review${total === 1 ? "" : "s"}, last at \`${recent[0]?.sha || "?"}\``,
     "",
     "| commit | result |",
     "|---|---|",
     ...recent.map((e) => `| \`${inline(e.sha, 40)}\` | ${inline(e.result, 60).replace(/\|/g, "\\|")} |`),
   ];
-  if (entries.length > cap) {
-    lines.push("", `<sub>${entries.length - cap} earlier review${entries.length - cap === 1 ? "" : "s"} not shown.</sub>`);
+  const hidden = total - recent.length;
+  if (hidden > 0) {
+    lines.push("", `<sub>${hidden} earlier review${hidden === 1 ? "" : "s"} not shown.</sub>`);
   }
   lines.push("", "<sub>advisory only — this never blocks a merge</sub>");
   return lines.join("\n");
@@ -316,4 +318,10 @@ export function anchorBody({ entries, cap = 10 }) {
 // Read the table back out. The anchor is the state: the service keeps no second copy of the history.
 export function anchorEntries(body) {
   return [...String(body || "").matchAll(/^\| `([0-9a-f]{7,40})` \| (.+?) \|$/gm)].map((m) => ({ sha: m[1], result: m[2] }));
+}
+
+// How many reviews this table has held, which is more than the rows it shows once the cap is reached.
+export function anchorTotal(body, rows = anchorEntries(body)) {
+  const marked = String(body || "").match(new RegExp(`ai-review:${ANCHOR} total=(\\d+)`));
+  return marked ? Math.max(Number(marked[1]), rows.length) : rows.length;
 }

@@ -124,7 +124,7 @@ test("post.mjs posts one review with its inline comment, and an anchor that says
     assert.equal(requests.posted.comments[0].path, "src/scores.ts");
     assert.match(requests.posted.body, /AI review: 1 inline comment/);
 
-    assert.match(requests.created, /<!-- ai-review:ai-review-anchor -->/, "the anchor was created");
+    assert.match(requests.created, /<!-- ai-review:ai-review-anchor total=1 -->/, "the anchor was created, with its count");
     assert.match(requests.created, /^\| `9c7c3a1` \| 1 inline comment \|$/m);
 
     const report = JSON.parse(out.trim().split("\n").pop());

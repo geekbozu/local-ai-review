@@ -542,3 +542,21 @@ test("ten wrong tokens lock an address out, and a lockout expiry restores it", a
     server.close();
   }
 });
+
+// A force-push starts its own ladder: `retry` tried to express that by comparing the sha, but `start` had already overwritten
+// it, so the old attempt count came along and a pull request that had failed seven times was one attempt from `failed` on a
+// commit nobody had tried yet.
+test("a new commit starts its own retry ladder", () => {
+  const ledger = freshLedger();
+  for (let i = 0; i < 7; i += 1) {
+    ledger.start("o/r", 7, "aaaaaaa");
+    ledger.retry("o/r", 7, "aaaaaaa", "the box was busy");
+  }
+  assert.equal(ledger.get("o/r", 7).attempts, 7, "seven attempts at the first commit");
+
+  ledger.start("o/r", 7, "bbbbbbb");
+  ledger.retry("o/r", 7, "bbbbbbb", "the box was busy");
+  assert.equal(ledger.get("o/r", 7).attempts, 1, "the force-push starts at one, not at eight");
+  assert.equal(ledger.get("o/r", 7).sha, "bbbbbbb");
+  assert.equal(ledger.get("o/r", 7).state, "retry", "and it is not already failed");
+});

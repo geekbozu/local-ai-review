@@ -561,6 +561,9 @@ document.addEventListener("click", async (event) => {
   if (!target) return;
 
   if (target.dataset.filter) {
+    // The chips live outside #auth, so they are clickable before a token has produced any state. Filtering nothing is not an
+    // error, but rendering before the first load is: there is no data to render.
+    if (!state.loadedAt) return toast("enter a token to load the review state");
     state.filter = target.dataset.filter;
     for (const chip of document.querySelectorAll("#filters .chip")) chip.setAttribute("aria-pressed", String(chip.dataset.filter === state.filter));
     return render();

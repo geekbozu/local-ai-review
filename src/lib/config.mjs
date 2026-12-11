@@ -69,13 +69,8 @@ const DEFAULTS = {
     reasoning: true, // does the template accept a thinking/reasoning parameter at all
     thinkingFormat: "openai", // how it is spelled: openai | qwen-chat-template | chat-template | none
   },
-  // Character cap on a single tool result. A backstop against one whole-file read owning the run, not a reading policy.
-  // Above `read`'s own ceiling (2000 lines / 50 KB), because below it this cut legitimate whole-file reads: the only
-  // truncation in a measured run was DEFERRED.md, a 59 KB ledger, trimmed to 39 KB. At 64k this fires only on `bash`
-  // output — a recursive grep, a whole-file cat — which is what the backstop is for.
   // Wall clock in minutes, 0 = off. Effort is allocated by the turn budget; this is for a genuinely wedged run.
   timeBudgetMinutes: 0,
-    // environment, because a variable can switch a sandbox off and a config file cannot.
 };
 
 // A repository with no config: an unattended review would treat that as "not opted in", but the service was told which repositories to

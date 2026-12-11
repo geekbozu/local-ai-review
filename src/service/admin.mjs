@@ -172,7 +172,13 @@ export function admin({ getSettings, dir, reload, ledger, force, log = console.e
       for (const entry of entries) {
         const meta = readMetaFile(join(runsDir, entry, "io"));
         if (!meta.repo) continue;
-        runs[entry] = { ...meta, at: statSync(join(runsDir, entry)).mtime.toISOString() };
+        // A run that finishes between the listing and this stat deletes its own folder; that is the normal end of a review,
+        // not an error, and an uncaught ENOENT here takes the request with it.
+        try {
+          runs[entry] = { ...meta, at: statSync(join(runsDir, entry)).mtime.toISOString() };
+        } catch (err) {
+          if (err.code !== "ENOENT") throw err;
+        }
       }
       return reply(res, 200, listSessions({ workdir: getSettings().workdir, runs }));
     }

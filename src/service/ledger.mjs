@@ -39,9 +39,11 @@ export function ledger(file) {
       return Boolean(row && row.sha === sha && row.state === "done");
     },
     start(repo, pr, sha) {
-      // The attempt count survives a new attempt, or the ladder resets to one every time and a failing pull request is
-      // retried forever at the first interval.
-      const attempts = Number(rows[key(repo, pr)]?.attempts || 0);
+      // The attempt count survives another attempt at the same commit, or the ladder resets to one every time and a failing
+      // pull request is retried forever at the first interval. A *new* commit starts its own ladder: `retry` tries to express
+      // that by comparing shas, but this overwrote the sha first, so a force-push inherited the old count and never reset.
+      const previous = rows[key(repo, pr)];
+      const attempts = previous?.sha === sha ? Number(previous.attempts || 0) : 0;
       rows[key(repo, pr)] = { sha, state: "running", attempts, at: new Date().toISOString() };
       save();
     },

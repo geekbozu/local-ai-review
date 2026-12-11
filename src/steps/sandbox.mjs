@@ -1,11 +1,8 @@
-// The sandbox: what the OS enforces around the agent.
-//
-// Not a guard that reads commands — a mount the agent cannot argue with. Required: a runner without bubblewrap is
-// misconfigured, and a green run that quietly dropped its boundary is worse than a red one.
+// Finding the client binary. The sandbox itself lives in `fence.mjs`; what is left here is the one lookup that has to work
+// before a fence can be built: `pi` may be on PATH or given as a path, and a missing one is an error, not a fallback.
 
-import { execFileSync } from "node:child_process";
-import { existsSync, accessSync, constants } from "node:fs";
-import { join, dirname, delimiter } from "node:path";
+import { accessSync, constants } from "node:fs";
+import { join, delimiter } from "node:path";
 
 export function resolveExecutable(name, path = process.env.PATH || "") {
   if (name.includes("/")) return name;

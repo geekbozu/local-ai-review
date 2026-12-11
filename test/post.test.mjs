@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseDiff, resolveQuote, touchedPaths } from "../src/lib/diff.mjs";
-import { anchorBody, anchorEntries, buildReview, existingMarkers, similar, summarise, wasReported } from "../src/lib/posting.mjs";
+import { anchorBody, anchorEntries, anchorTotal, buildReview, existingMarkers, similar, summarise, wasReported } from "../src/lib/posting.mjs";
 
 const DIFF = `diff --git a/src/services/scores.ts b/src/services/scores.ts
 index 1111111..2222222 100644
@@ -532,7 +532,8 @@ test("the anchor is one comment, keyed by commit, newest first, capped", () => {
     { sha: "840d1dc", result: "2 inline comments, 1 outside" },
   ];
   const text = anchorBody({ entries });
-  assert.match(text, /<!-- ai-review:ai-review-anchor -->/, "the marker is how the next run finds it");
+  assert.match(text, /<!-- ai-review:ai-review-anchor total=3 -->/, "the marker is how the next run finds it, and it counts");
+  assert.match(text, /\| `c93865e` \| clean \|/);
   assert.match(text, /3 reviews, last at `c93865e`/);
   assert.match(text, /^\| `c93865e` \| clean \|$/m);
   assert.match(text, /^\| `840d1dc` \| 2 inline comments, 1 outside \|$/m);
@@ -560,7 +561,7 @@ test("the anchor stays readable however long the pull request lives", () => {
   const entries = Array.from({ length: 13 }, (_, i) => ({ sha: `aaaaaa${i}`, result: "clean" }));
   const text = anchorBody({ entries });
   assert.equal(anchorEntries(text).length, 10, "ten rows");
-  assert.match(text, /3 earlier reviews not shown/);
+  assert.match(text, /3 earlier reviews not shown/, "the count of hidden rows comes from the total, not from the visible rows");
 });
 
 // `ignore` was documented, validated and then never read: a repository's list of paths not to comment on had no effect, and a
@@ -585,4 +586,19 @@ test("a path in the repository's ignore list is not commented on", async () => {
 
   const kept = buildReview({ findings: [finding("kept")], diff, ignore: ["src/other/*"] });
   assert.equal(kept.posted.length, 1, "a path outside the list is commented on");
+});
+
+// The anchor shows ten rows and is the only copy of the history, so its count cannot come from the rows: after eleven reviews
+// the header said "11 reviews" forever and "1 earlier review not shown" stayed at one. The marker carries the total now.
+test("the anchor's count survives the cap on visible rows", () => {
+  const rows = Array.from({ length: 25 }, (_, i) => ({ sha: (i + 1).toString(16).padStart(7, "0"), result: "clean" }));
+  const text = anchorBody({ entries: rows.slice(0, 10), total: 25 });
+
+  assert.match(text, /\*\*AI review\*\* — 25 reviews/, "the header reports every review, not the ten it displays");
+  assert.match(text, /15 earlier reviews not shown/, "and the hidden count is the difference");
+
+  // Read back: the total is in the marker, the rows are the rows.
+  assert.equal(anchorEntries(text).length, 10, "ten rows are carried forward");
+  assert.equal(anchorTotal(text), 25, "and the total is recovered from the marker");
+  assert.equal(anchorTotal(anchorBody({ entries: rows.slice(0, 3) })), 3, "a short history needs no marker arithmetic");
 });

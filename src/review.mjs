@@ -571,7 +571,7 @@ export async function run(options = {}) {
 
 // Failures this run cannot fix: the device is down, the model is not loaded, the network dropped, or the client ran out
 // of patience. A red X for one of these is a claim about the review that is not true -- and it trains a reader to ignore
-// red, which is how a real failure gets missed. The workflow decides what to do with "skipped"; the action only says so.
+// red, which is how a real failure gets missed. The worker decides what to do with a skip; this only says so.
 const ENVIRONMENTAL = [
   /is not loaded/i,
   /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|EAI_AGAIN|ETIMEDOUT|ECONNRESET/i,
@@ -616,13 +616,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const message = err?.message || String(err);
     if (skippable(err)) {
       const reason = message.replace(/\s+/g, " ").trim().slice(0, 300);
-      // An output is how the workflow turns this into a stated skip rather than a silent green.
-      if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `skip=true
-skip-reason=${reason}
-`);
-      console.error(`::notice::AI review skipped, outside the action's control: ${reason}`);
-      // A skip is not a review. The action keeps exit 0 so CI stays green with a stated notice; the service needs to know,
-      // because a container whose model was down must not go on to run the poster.
+      console.error(`[ai-review] skipped, outside this run's control: ${reason}`);
+      // A skip is not a review, and it exits 0 because nothing here is broken. The worker reads the outcome file instead: a
+      // model that was down must not go on to run the poster.
       try {
         writeFileSync(process.env.AI_REVIEW_OUTCOME, JSON.stringify({ skipped: reason }) + "\n");
       } catch {}

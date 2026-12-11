@@ -29,7 +29,7 @@ export const DEFAULTS = {
   reviewTimeoutMinutes: 120,
   // A review is not allowed to hold the queue forever. SmallTide spends 60-90 s per turn on this repository and the turn
   // cap alone permits ninety minutes; measured: a two-file review was still reading at 13 turns and 11 minutes when it
-  // was stopped by hand. 0 leaves it to the action's own default.
+  // was stopped by hand. 0 leaves it to the review's own default.
   timeBudgetMinutes: 0,
   // What network the agent gets. "socket" gives it no interface at all and one unix socket as its only route out, which is
   // also what keeps the admin API unreachable from code written by a stranger. "full" shares this container's network, which

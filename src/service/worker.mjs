@@ -8,7 +8,7 @@
 // uid from this process in every one of them.
 //
 // Review and post are two processes, because the review must not hold a posting credential. A model that never answers
-// makes review.mjs exit 0 as a skip (that is how the action keeps a dead box from failing CI), so a skip has to be read
+// makes review.mjs exit 0 as a skip (a dead box is not a broken review), so a skip has to be read
 // from the outcome file rather than inferred from an exit code — the poster runs only when the outcome says a review
 // happened, and it is the only process given a GitHub token.
 

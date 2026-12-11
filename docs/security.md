@@ -103,8 +103,6 @@ list, not for pinning.
 
 - **The model can be convinced.** These properties bound what a convinced model can do, not whether it can be.
 - **A read-only mount is still readable.** A world-readable file the fence does not mask remains readable.
-- **Rules come from the pull request's checkout**, so a pull request can write rules that steer its own review. The
-  harness enforces what is posted; it does not stop a rule from being read. [Deferred](deferred.md) has the fix.
 - **The posted body is a bounded exfiltration channel.** Nothing stops a convinced agent pasting a file into a finding
   body up to the cap. What the sandbox removes is the credential worth stealing and the beacon.
 - **`agentNetwork: "full"` is a real trade**, and the token is the whole of what stands behind the admin API there.

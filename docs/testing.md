@@ -33,7 +33,7 @@ docker run --rm --user 0 --cap-add SYS_ADMIN --cap-add SYS_PTRACE \
 | `test/post.test.mjs`, `test/post-e2e.test.mjs` | anchoring, floors, dedupe, sanitisers, and one poster run with nothing mocked |
 | `test/config.test.mjs` | `.ai-review.json` validation, the prompt's contract |
 | `test/outcome.test.mjs` | `reported` / `clean` / `stalled` from an event stream |
-| `test/rules.test.mjs`, `test/watch.test.mjs`, `test/loader.test.mjs`, `test/prose.test.mjs`, `test/turncap.test.mjs` | rules, the event watcher, backend loaders, prose, the budget |
+| `test/watch.test.mjs`, `test/loader.test.mjs`, `test/prose.test.mjs`, `test/turncap.test.mjs` | the event watcher, backend loaders, prose, the budget |
 
 ## What is worth a test, and what is not
 

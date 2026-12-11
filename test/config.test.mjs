@@ -20,7 +20,6 @@ test("no config file means not opted in", () => {
 test("an empty object is enough to opt in, with defaults", () => {
   const config = loadConfig(repoWith({}));
   assert.ok(config);
-  assert.deepEqual(config.rules, []);
   assert.equal(config.severityFloor, "low");
   assert.equal(config.maxTurns, 60);
 });
@@ -30,8 +29,7 @@ test("enabled: false is an opt-out that keeps the file", () => {
 });
 
 test("declared values win over defaults", () => {
-  const config = loadConfig(repoWith({ rules: ["REVIEW.md"], severityFloor: "high", maxTurns: 40, thinking: "off" }));
-  assert.deepEqual(config.rules, ["REVIEW.md"]);
+  const config = loadConfig(repoWith({ severityFloor: "high", maxTurns: 40, thinking: "off" }));
   assert.equal(config.severityFloor, "high");
   assert.equal(config.maxTurns, 40);
   assert.equal(config.thinking, "off");
@@ -39,7 +37,6 @@ test("declared values win over defaults", () => {
 
 test("bad config fails loudly rather than silently reviewing nothing", () => {
   assert.throws(() => loadConfig(repoWith("{ not json")), /not valid JSON/);
-  assert.throws(() => loadConfig(repoWith({ rules: "REVIEW.md" })), /rules must be an array/);
   assert.throws(() => loadConfig(repoWith({ severityFloor: "blocker" })), /severityFloor/);
   assert.throws(() => loadConfig(repoWith({ thinking: "mediumish" })), /thinking/);
   assert.throws(() => loadConfig(repoWith({ maxTurns: 0 })), /maxTurns/);
@@ -163,7 +160,7 @@ test("a repository can supply instructions, and they land in the prompt", async 
   const config = loadConfig(dir);
   assert.deepEqual(config.instructions, ["Do not review the vendored action."]);
 
-  const prompt = buildPrompt({ rules: "", baseRef: "origin/main", touched: ["a.ts"], instructions: config.instructions });
+  const prompt = buildPrompt({ baseRef: "origin/main", touched: ["a.ts"], instructions: config.instructions });
   assert.match(prompt, /## Repository/);
   assert.match(prompt, /Do not review the vendored action\./);
 });
@@ -180,7 +177,7 @@ test("instructions must be non-empty strings", async () => {
 
 test("the generic prompt names no runner path", async () => {
   const { buildPrompt } = await import("../src/lib/prompt.mjs");
-  const prompt = buildPrompt({ rules: "", baseRef: "origin/main", touched: ["a.ts"] });
+  const prompt = buildPrompt({ baseRef: "origin/main", touched: ["a.ts"] });
   assert.doesNotMatch(prompt, /_work\/_actions/, "runner layout belongs to the repository's config, not here");
   assert.match(prompt, /git diff -U10 origin\/main\.\.\.HEAD/, "the diff is a command, not a payload");
 });
@@ -319,7 +316,7 @@ test("no code reads a fence choice out of repository config", () => {
 // (chatTemplateKwargs.preserve_thinking is off). The trace that showed this re-thought six findings three times each.
 test("the prompt files each finding as it is confirmed, not at the end", async () => {
   const { buildPrompt } = await import("../src/lib/prompt.mjs");
-  const prompt = buildPrompt({ rules: "", baseRef: "origin/main", touched: ["a.ts"], stats: { total: { added: 1, removed: 0 }, perFile: [] } });
+  const prompt = buildPrompt({ baseRef: "origin/main", touched: ["a.ts"], stats: { total: { added: 1, removed: 0 }, perFile: [] } });
 
   assert.match(prompt, /as soon as you have confirmed it/);
   assert.ok(!/Report once, at the end/.test(prompt), "the instruction that made the model carry findings is gone");

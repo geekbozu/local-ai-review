@@ -10,7 +10,6 @@ import { execFileSync } from "node:child_process";
 export const CONFIG_FILE = ".ai-review.json";
 
 const DEFAULTS = {
-  rules: [], // paths or globs, relative to the repo root, read from the base ref
   ignore: [], // paths the review should not comment on
   // Repo-specific risk patterns (regular expressions, case-insensitive). The built-in defaults are domain
   // words only; anything naming a layout belongs here, in the repository that has that layout.
@@ -138,7 +137,6 @@ function validate(raw, path) {
   if (config.enabled === false) return null;
 
 
-  if (!Array.isArray(config.rules)) throw new Error(`${CONFIG_FILE}: rules must be an array of paths or globs`);
   if (!Array.isArray(config.ignore)) throw new Error(`${CONFIG_FILE}: ignore must be an array of paths or globs`);
   if (!Array.isArray(config.instructions) || config.instructions.some((i) => typeof i !== "string" || !i.trim())) {
     throw new Error(`${CONFIG_FILE}: instructions must be an array of non-empty strings`);
@@ -208,8 +206,8 @@ function validate(raw, path) {
   return config;
 }
 
-// Globs are deliberately tiny: `**` and `*` only. A dependency for brace expansion or negation would be the
-// largest thing in this repo, and the alternative — listing rule files explicitly — is always available.
+// Globs are deliberately tiny: `**` and `*` only. A dependency for brace expansion or negation would be the largest thing
+// in this repo, and the alternative — listing the paths explicitly — is always available.
 //
 // Escaped and expanded in one pass on purpose: substituting `**` first and `*` after rewrites the `.*` that the
 // first substitution inserted, which silently turned `Docs/**` into `Docs/.[^/]*`.
@@ -243,7 +241,3 @@ export function matchesAny(path, globs) {
   });
 }
 
-// A rule file with `paths:` frontmatter applies only to matching files; one without applies to the whole review.
-// This is the same test pi-rules applies, so the reviewer and the coding agent judge by the same selection.
-// Not called by the review: the rule matching that matters happens in the pinned pi-rules extension, against the base
-// ref. This exists so a test can assert the two agree, and it is only ever correct for the commit that is pinned.

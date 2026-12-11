@@ -27,9 +27,8 @@ export function writeAgentDir({ model, baseUrl, apiKeyEnv, settings }) {
 
   // A model with no thinking parameter gets no compatibility shim: sending reasoning_effort to a template that does not
   // read it is ignored at best. The wire format is the repo's choice — see modelSettings.thinkingFormat.
-  // supportsMidConvoSystemMessages is load-bearing, not cosmetic: pi-rules injects rules as a mid-conversation system
-  // message, and without this the adapter folds it into the *leading* prompt, rewriting every token after the fold and
-  // dropping the prefix cache to single-digit percentages. Measured in this repo's own tooling.
+  // supportsMidConvoSystemMessages is load-bearing, not cosmetic: a mid-conversation system message is otherwise folded into
+  // the *leading* prompt, which rewrites every token after the fold and drops the prefix cache to single-digit percentages.
   const compat = {
     ...(settings.reasoning && settings.thinkingFormat !== "none" ? { thinkingFormat: settings.thinkingFormat } : {}),
     // Validated in config.mjs since the beginning and never written here, so a repository that set it got nothing: the

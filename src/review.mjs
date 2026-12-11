@@ -23,8 +23,6 @@ import { loader as makeLoader } from "./steps/loader.mjs";
 import { seedAgentDir, writeAgentDir } from "./steps/agent-dir.mjs";
 import { runAgent } from "./steps/agent-run.mjs";
 
-// Pinned by commit: pi fetches it once, and a checkout of that commit is never refetched on later runs.
-const PI_RULES = process.env.PI_RULES || "git:github.com/code-yeongyu/pi-rules@96b65ff340de262e4fd7c09b191b97b5f3e67a19";
 import { riskHints } from "./lib/triage.mjs";
 
 // A checkout this process owns can be owned by someone else when a previous run chowned it, and git then refuses with
@@ -165,7 +163,6 @@ export async function run(options = {}) {
     console.error(`[ai-review] ${loaderNote} · ${model} ready in ${Math.round(loadMs / 1000)} s`);
   }
 
-  // The extension loads and matches the rules; this only makes sure it reads the base branch's copy of them.
   // Freeze what the poster will judge by, before the agent has run. `.git` lives in the workspace, and the workspace is
   // the one tree the sandbox may write: an agent that moves `origin/main` can otherwise choose both the diff its quotes
   // anchor to and the floor that decides what posts. This directory is outside every bind, so the child can read it and
@@ -194,11 +191,6 @@ export async function run(options = {}) {
     }),
   );
 
-  // Rules are not pinned to the base. The restore only rewrote files in a checkout the agent can write, and pi-rules
-  // re-reads them after every tool result: a pull request could put its own rule text back and be judged by it. A measure
-  // that holds only until the model runs a command is worse than none, because it reads like a guarantee. What the review
-  // follows is the repository as it is, and the PR's rule changes are in the diff like any other change. Open issue: rules
-  // want to be dynamic *and* outside the agent's reach, which pi-rules cannot express today - see docs/deferred.md.
   // Risk hints order the agent's attention; they do not scale its effort. Thoroughness is uniform, the budget is
   // one number, and what is bounded is the work rather than how much any particular line deserves.
   const hints = riskHints(touched, config.riskHints || []);
@@ -218,7 +210,7 @@ export async function run(options = {}) {
   console.error(
     `[ai-review] model ${model} (from ${config.model ? "config" : "the deployment"}) Â· ` +
       `${touched.length} file(s), ${hints.highRisk.length} in a high-risk area — budget ${config.maxTurns} turns — ` +
-      "rules: read from the working tree, not pinned",
+      "rules: not read",
   );
 
   // A per-job copy of the shared cache, never the cache itself: a writable shared directory is how the next run ends up
@@ -292,10 +284,8 @@ export async function run(options = {}) {
     "-e", join(extDir, "report-finding.js"),
     "-e", join(extDir, "turn-cap.js"),
     "-e", join(extDir, "no-progress.js"),
-    // pi-rules is the loader: it matches each rule's paths against the file being worked on and injects what applies,
-    // at agent start and after every tool result. Given as a package spec rather than a path, so pi installs and caches
-    // it; pinned to a commit, which pi never refetches once checked out.
-    ...(PI_RULES ? ["-e", PI_RULES] : []),
+    // Rules are not loaded: nothing reads them yet, so nothing pretends to. The plugin that would is being rewritten, and it
+    // has to work in a sandbox with no network - see docs/deferred.md.
     "--model", `local/${model}`,
   ];
 

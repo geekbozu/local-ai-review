@@ -3,24 +3,17 @@
 Open issues, dated. Each one is a real defect or a decision that is not made yet, kept here so the code can stay
 honest about what it does not do.
 
-## 2026-12-07 — rules are dynamic, and reachable by the pull request that they judge
+## 2026-12-12 — rules are not read at all
 
-pi-rules discovers rules from fixed paths in the working tree (`.pi/rules/`, `.claude/rules/`, `AGENTS.md`, …)
-plus the user home, and its only configuration is disable / mode / widget / size caps: no custom directory, no
-way to ignore the built-in ones. The precedence rule makes the obvious workaround useless — the closest
-directory wins, so the checkout's rules beat anything placed in the user home.
+Repositories keep their standards in rule files (`AGENTS.md`, `.pi/rules/**`, `.claude/rules/**`), and those were injected
+into the review by a third-party extension loaded from git. A git package has to be fetched, and the agent's sandbox now has
+no network, so the extension was removed rather than kept as a package that quietly failed to load.
 
-The harness enforces the parts that decide what is posted (the severity floor, the confidence gate, the filing
-contract), so a rule cannot loosen the review. It can still steer it: the agent reads rule text from the
-checkout it is reviewing.
+What a rewrite has to solve, in order: it works with no network; it reads rules from a path the agent cannot write, because
+pi-rules re-reads them after every tool result and a pull request could otherwise put its own text back and be judged by it;
+and it matches paths and globs the same way for every review.
 
-What is wanted: teams keep naming their standards dynamically, and the agent cannot edit what judges it. That
-means a small rules plugin of our own — load the rule files from a path outside the checkout, match paths and
-globs, inject the same way pi-rules does — at which point a pull request's rule *changes* are reviewable as a
-diff like anything else.
-
-Until then: the review follows the repository as it is, and a rule file changed by the pull request is part of
-the change.
+Until then, a review follows the change and the harness's own prompt, and the repository's standards are not part of it.
 
 ## 2026-12-11 — a review cannot install anything
 

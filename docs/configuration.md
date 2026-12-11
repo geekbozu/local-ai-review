@@ -6,11 +6,10 @@ deployment's `service.json` and environment do not, and they win wherever the tw
 ## Repository: `.ai-review.json`
 
 The file is the opt-in: no file, no review. It is read from the **base commit**, not the working tree, so a pull request
-cannot change the rules it is judged by.
+cannot change the floors it is judged by.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `rules` | `["AGENTS.md", ".pi/rules/**/*.md"]` | Rule files the agent reads |
 | `ignore` | `[]` | Paths the review will not comment on |
 | `instructions` | `[]` | Lines appended to the prompt verbatim |
 | `riskHints` | `[]` | Regexes that order attention; they do not scale effort |
@@ -96,7 +95,7 @@ the backend keys, and the admin token are never in it.
 
 1. **The deployment** decides the fence, the backend addresses, the admin surface, and the model when a repository does
    not name one.
-2. **The repository** decides its own floors, rules, instructions, sampling and limits — read from the base commit, so a
+2. **The repository** decides its own floors, instructions, sampling and limits — read from the base commit, so a
    pull request cannot raise its own severity floor or lower its own confidence gate.
 3. **Defaults** describe a reviewer, not your hardware. A device that needs minutes per turn sets `providerTimeoutMs` and
    `contextBudget`; a looping model sets `temperature`, `presencePenalty`, `frequencyPenalty` and `dryMultiplier`; a model

@@ -62,7 +62,7 @@ the turn count and the trace. A writable `io` would let a review report on files
 Neither mode runs as root: the container is an unprivileged user, and an unprivileged process cannot change uid anyway.
 What holds instead is the sandbox — no capability, no writable path but the binds above, and `/data` out of reach.
 
-`boundary: "none"` exists for a development machine. It says so at start, and nothing fences the agent.
+There is no unfenced boundary. An agent without a fence is a test seam — `run({ sandbox: false })` — and a deployment cannot reach it.
 
 ## The agent's network
 

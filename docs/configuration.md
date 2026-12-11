@@ -23,7 +23,6 @@ cannot change the rules it is judged by.
 | `model` | — | Model id, as `backend/model`; the deployment's model is the fallback |
 | `thinking` | `"low"` | `off` / `minimal` / `low` / `medium` / `high` / `xhigh` |
 | `modelSettings` | see below | Everything the model call needs |
-| `loader` | `{"kind":"none"}` | How to make the backend ready before a review: `none`, `tiiny`, `llama-swap` |
 
 `modelSettings` defaults: `contextWindow 262144`, `maxTokens 65536`, `temperature 0.6`, `topP 0.95`, `topK 20`, `minP 0`,
 `presencePenalty 0`, `frequencyPenalty 0`, `dryMultiplier 0`, `dryAllowedLength 0`, `repeatPenalty 1`, `reasoning true`,
@@ -46,13 +45,14 @@ is running.
 | `pollSeconds` | `120` | How often to list |
 | `maxAgeMinutes` | `720` | A pull request older than this is dropped rather than reviewed late |
 | `app` | `{"id":null,"keyFile":"/data/app.pem"}` | The GitHub App's numeric id and its private key |
-| `owners` | `[]` | Installations this service serves. Empty means any installation |
+| `owners` | **required** | The accounts whose installations this service serves. GitHub has no per-App install allowlist, so this is required rather than defaulted |
+| `allowAnyInstallation` | `false` | Serve every installation, including strangers who install the App. Must be set in those words |
 | `trust.sameRepo` | `true` | Skip pull requests from forks |
 | `trust.authors` | `[]` | Limit reviews to these logins; empty reviews everyone |
 | `backends` | `{}` | Where models live, see below |
 | `defaultBackend` | `null` | Answers for a bare model name |
 | `model` | `null` | The model this deployment reviews with |
-| `boundary` | `"gvisor"` | `gvisor`, `bwrap` or `none` — what holds the agent |
+| `boundary` | `"gvisor"` | `gvisor` or `bwrap` — what holds the agent. There is no unfenced value; that is a test seam |
 | `agentNetwork` | `"socket"` | `socket` (no interface, one unix socket out) or `full` (this container's network) |
 | `runscPath` | `"runsc"` | Where the runsc binary is, usually a host mount |
 | `dryRun` | `false` | Review, record `dry`, post nothing |
@@ -87,7 +87,6 @@ reports `hasKey` instead.
 | Variable | Required | Meaning |
 |---|---|---|
 | `AI_REVIEW_ADMIN_TOKEN` | when `admin.port` is set | The bearer token for the page and API. A port without one is a startup error |
-| `AI_REVIEW_RUNSC` | no | Overrides `runscPath` for this process |
 
 The review child receives a short whitelist and nothing else: its own `PATH` and `HOME`, the findings file, the turn and
 time budgets, the boundary name, the relay port, and a per-run token standing where the model key would be. The App key,

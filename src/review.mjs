@@ -107,7 +107,7 @@ export async function run(options = {}) {
   }
   // The deployment states the boundary it provided: "container" when this process already runs under gVisor, "bwrap" when
   // bubblewrap is the fence, "none" on a development machine.
-  const declared = ["none", "bwrap", "gvisor"].includes(deployment?.sandbox) ? deployment.sandbox : null;
+  const declared = ["bwrap", "gvisor"].includes(deployment?.sandbox) ? deployment.sandbox : null;
   // The fence is the deployment's word, or the action's default. It is never the repository's: `.ai-review.json` is written
   // by the pull request under review, and a pull request must not choose the thing that contains it.
   const boundary = declared || "bwrap";
@@ -152,7 +152,7 @@ export async function run(options = {}) {
   let loaderNote = "none";
   if (!options.dry) {
     // The service states its own hardware; a repository cannot name a loader the deployment does not run.
-    const backend = makeLoader({ kind: env.AI_REVIEW_LOADER || config.loader?.kind, baseUrl, key: env[apiKeyEnv] });
+    const backend = makeLoader({ kind: env.AI_REVIEW_LOADER, baseUrl, key: env[apiKeyEnv] });
     loaderNote = backend.describe();
     const loadStarted = Date.now();
     try {
@@ -401,7 +401,8 @@ export async function run(options = {}) {
       noNetwork,
     });
   } else {
-    // boundary: none. A development machine, announced at start.
+    // No fence was asked for. Only a test can arrive here: `run({ sandbox: false })` is a function argument, and settings
+    // has no value that reaches it.
     child = { file: inner[0], argv: inner.slice(1) };
   }
   const childArgv = [child.file, ...child.argv];

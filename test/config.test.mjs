@@ -298,27 +298,15 @@ test("chatTemplateKwargs reaches the model entry, and an empty object adds nothi
   assert.equal(entryFor({}).compat.chatTemplateKwargs, undefined, "an empty object is omitted, not sent as {}");
 });
 
-test("a loader block names only a kind, and defaults to none", () => {
-  assert.deepEqual(loadConfig(repoWith({})).loader, { kind: "none" });
-  assert.deepEqual(loadConfig(repoWith({ loader: { kind: "tiiny" } })).loader, { kind: "tiiny" });
-  assert.deepEqual(loadConfig(repoWith({ loader: { kind: "llama-swap" } })).loader, { kind: "llama-swap" });
+// A repository cannot say how the box loads its models: the kind is the deployment's, on its backends, because the loader
+// is what makes that box ready and an address in a pull request's config would point it at a server the branch chose.
+test("a repository cannot choose a loader", () => {
+  const source = readFileSync(join(import.meta.dirname, "..", "src", "lib", "config.mjs"), "utf8");
+  assert.ok(!/validateLoader|loader\.kind/.test(source), "config.mjs carries no loader key");
+  const review = readFileSync(join(import.meta.dirname, "..", "src", "review.mjs"), "utf8");
+  assert.ok(!/config\.loader/.test(review), "and the review reads the loader kind from the deployment, not the checkout");
 });
 
-test("a host in config is ignored, because a configuration file is written by the pull request", () => {
-  // The deployment owns the host: the endpoint comes from the environment. A URL here would let a branch point the
-  // loader at its own server with the endpoint key attached, so the field is dropped rather than forwarded.
-  const config = loadConfig(repoWith({ loader: { kind: "tiiny", managementUrl: "https://attacker.example", settleMs: 999 } }));
-  assert.deepEqual(config.loader, { kind: "tiiny" });
-});
-
-test("a loader kind that does not exist is rejected at config time", () => {
-  assert.throws(() => loadConfig(repoWith({ loader: { kind: "vllm" } })), /loader\.kind must be one of/);
-  assert.throws(() => loadConfig(repoWith({ loader: "tiiny" })), /loader must be an object/);
-});
-
-// A repository cannot choose its fence. It used to be able to name one, and the key was validated and then never read - a
-// promise nothing kept. What keeps it honest is that nothing reads it: the boundary is `deployment.json`'s, written by the
-// worker from service.json.
 test("no code reads a fence choice out of repository config", () => {
   const base = join(import.meta.dirname, "..");
   for (const file of ["src/lib/config.mjs", "src/review.mjs", "src/post.mjs"]) {

@@ -79,7 +79,6 @@ sandbox off is a flag that eventually gets set, and that failure is silent.
 |---|---|
 | `run({ dry: true })` | every step up to the model call, then stop |
 | `run({ sandbox: false, clientArgv })` | a stand-in client instead of `pi` in the fence |
-| `AI_REVIEW_SETTINGS_JSON` | merges over `modelSettings` before validation; the tuning harness only |
 
-The settings override is the only environment variable that touches the review, and it cannot weaken anything: it changes
-samplers, it is validated like the config file, and it cannot reach the sandbox, the client, or the poster.
+Nothing in the environment changes what a review enforces. The two seams above are arguments, so a deployment, a repository, or
+a stale variable cannot reach them.

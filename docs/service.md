@@ -40,7 +40,7 @@ docker run --rm -v /srv/ai-review/data:/data \
 
 ## The fence
 
-`boundary` in `service.json` decides what holds the agent. It is the deployment's word: a repository's `.ai-review.json`
+`boundary` in `service.json` decides what holds the agent: `gvisor` or `bwrap`, and there is no third value. It is the deployment's word: a repository's `.ai-review.json`
 cannot lower it, because that file arrives with the pull request being reviewed.
 
 ### `gvisor` — the default
@@ -73,11 +73,7 @@ a host without `runsc`, and it needs:
 `SYS_ADMIN` is what bubblewrap builds its namespaces with. That is a lot of privilege on a container that runs pull
 request code, which is exactly why it is not the default.
 
-### `none`
-
-The agent is a child of this process. A development machine, and it says so at start.
-
-Either real fence refuses rather than reviewing unfenced: no bubblewrap, or a `runsc` that cannot be executed, fails the
+Either fence refuses rather than reviewing unfenced: no bubblewrap, or a `runsc` that cannot be executed, fails the
 review.
 
 ## The agent's network
@@ -206,6 +202,7 @@ the GitHub listing cache only validates it.
 | `admin.port needs a token` | `AI_REVIEW_ADMIN_TOKEN` is unset |
 | `app.id must be the GitHub App's numeric id` | the slug was used instead of the number |
 | `boundary is "gvisor", so runsc must be runnable at …` | `runsc` is not mounted, or `runscPath` points nowhere |
+| `owners must name at least one account` | `owners` is empty; name the accounts, or set `allowAnyInstallation: true` deliberately |
 | reviews fail at the first model call, `relay.log` says `cannot reach …/model.sock` | `runsc` refused the socket: check `--host-uds` is reaching the sandbox, and that the run's `io` is writable |
 | reviews retry forever with "no model" | the backend is down; the know-nothing state is `blocked`, the rest is the ladder |
 | a review posts nothing and the session shows one turn | the agent stalled; the row retries |

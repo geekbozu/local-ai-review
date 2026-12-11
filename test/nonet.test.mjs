@@ -36,7 +36,7 @@ test("the mode is a deployment setting with a safe default", async () => {
   const dir = mkdtempSync(join(tmpdir(), "settings-"));
   const file = join(dir, "service.json");
   const { writeFileSync } = await import("node:fs");
-  const base = { app: { id: 1 }, owners: [], repos: ["o/r"], backends: { swap: { type: "llama-swap", baseUrl: "http://127.0.0.1:1/v1", key: "k" } }, default: { model: "swap/m" } };
+  const base = { app: { id: 1 }, owners: ["someone"], repos: ["o/r"], backends: { swap: { type: "llama-swap", baseUrl: "http://127.0.0.1:1/v1", key: "k" } }, default: { model: "swap/m" } };
 
   writeFileSync(file, JSON.stringify(base));
   assert.equal(loadSettings(dir).agentNetwork, "socket");
@@ -132,7 +132,7 @@ test("the state directory is where service.json is, and cannot be moved by a key
   const { join } = await import("node:path");
 
   const dir = mkdtempSync(join(tmpdir(), "workdir-"));
-  const base = { app: { id: 1 }, owners: [], repos: ["o/r"], backends: { swap: { type: "llama-swap", baseUrl: "http://127.0.0.1:1/v1", key: "k" } }, default: { model: "swap/m" } };
+  const base = { app: { id: 1 }, owners: ["someone"], repos: ["o/r"], backends: { swap: { type: "llama-swap", baseUrl: "http://127.0.0.1:1/v1", key: "k" } }, default: { model: "swap/m" } };
   writeFileSync(join(dir, "service.json"), JSON.stringify(base));
   assert.equal(loadSettings(dir).workdir, dir, "the directory it was loaded from");
 
@@ -149,7 +149,7 @@ test("the settings path comes from the caller, not the environment", async () =>
   const { join } = await import("node:path");
 
   const dir = mkdtempSync(join(tmpdir(), "path-"));
-  writeFileSync(join(dir, "service.json"), JSON.stringify({ app: { id: 1 }, owners: [], repos: ["o/r"], backends: { s: { type: "none", baseUrl: "http://127.0.0.1:1/v1" } }, default: { model: "s/m" } }));
+  writeFileSync(join(dir, "service.json"), JSON.stringify({ app: { id: 1 }, owners: ["someone"], repos: ["o/r"], backends: { s: { type: "none", baseUrl: "http://127.0.0.1:1/v1" } }, default: { model: "s/m" } }));
 
   process.env.AI_REVIEW_DATA = "/tmp/somewhere-else";
   try {
@@ -157,4 +157,25 @@ test("the settings path comes from the caller, not the environment", async () =>
   } finally {
     delete process.env.AI_REVIEW_DATA;
   }
+});
+
+// Two things are not tolerance and therefore not settings: an unfenced review, and serving every installation by default.
+test("a deployment cannot ask for no fence, and must name whose code it reviews", async () => {
+  const { loadSettings } = await import("../src/service/settings.mjs");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+
+  const dir = mkdtempSync(join(tmpdir(), "strict-"));
+  const base = { repos: ["o/r"], app: { id: 1 }, owners: ["someone"], backends: { s: { type: "none", baseUrl: "http://127.0.0.1:1/v1" } }, default: { model: "s/m" } };
+  const write = (s) => writeFileSync(join(dir, "service.json"), JSON.stringify({ ...base, ...s }));
+
+  write({ boundary: "none" });
+  assert.throws(() => loadSettings(dir), /boundary must be "gvisor" or "bwrap"/, "no fence is a seam, not a setting");
+
+  write({ owners: [] });
+  assert.throws(() => loadSettings(dir), /owners must name at least one account/, "serving anyone is not the default");
+
+  write({ owners: [], allowAnyInstallation: true });
+  assert.equal(loadSettings(dir).allowAnyInstallation, true, "and saying it in those words is allowed");
 });

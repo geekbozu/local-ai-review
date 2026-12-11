@@ -96,7 +96,7 @@ test("a busy box retries the same commit instead of forgetting it", () => {
 
 test("settings refuse a config that cannot work", () => {
   const dir = mkdtempSync(join(tmpdir(), "svc-"));
-  const write = (s) => writeFileSync(join(dir, "service.json"), JSON.stringify(s));
+  const write = (s) => writeFileSync(join(dir, "service.json"), JSON.stringify({ owners: ["someone"], ...s }));
   write({ repos: ["geek/repo"], app: { id: 1 } });
   assert.ok(loadSettings(dir).pollSeconds, "a valid config loads with defaults");
 
@@ -110,7 +110,7 @@ test("settings refuse a config that cannot work", () => {
 
 test("the admin port needs a token from the environment, and refuses to start without one", () => {
   const dir = mkdtempSync(join(tmpdir(), "svc-admin-"));
-  const write = (s) => writeFileSync(join(dir, "service.json"), JSON.stringify(s));
+  const write = (s) => writeFileSync(join(dir, "service.json"), JSON.stringify({ owners: ["someone"], ...s }));
   const previous = process.env.AI_REVIEW_ADMIN_TOKEN;
   delete process.env.AI_REVIEW_ADMIN_TOKEN;
   try {
@@ -241,7 +241,7 @@ test("a model naming a backend that is not configured fails to resolve, and says
 test("settings refuse a default model whose backend is missing, at startup", async () => {
   const { loadSettings } = await import("../src/service/settings.mjs");
   const dir = mkdtempSync(join(tmpdir(), "svc-backends-"));
-  const write = (s) => writeFileSync(join(dir, "service.json"), JSON.stringify({ repos: ["geek/repo"], app: { id: 1 }, ...s }));
+  const write = (s) => writeFileSync(join(dir, "service.json"), JSON.stringify({ repos: ["geek/repo"], app: { id: 1 }, owners: ["someone"], ...s }));
   write({ model: "typo/qwen4", backends: { swap: { type: "llama-swap", baseUrl: "x" } } });
   assert.throws(() => loadSettings(dir), /names backend "typo"/);
   write({ defaultBackend: "nope", backends: { swap: { type: "llama-swap", baseUrl: "x" } } });
@@ -330,6 +330,7 @@ test("the config file is written only when it would load, and a backend key surv
   const base = {
     repos: ["geek/repo"],
     app: { id: 1 },
+    owners: ["someone"],
     backends: { swap: { type: "llama-swap", baseUrl: "https://swap.example.internal/v1", key: "sk-live" } },
     model: "swap/qwen4",
     defaultBackend: "swap",
@@ -357,7 +358,7 @@ test("the admin API serves the page, the configuration, and refuses an edit it c
   const dir = mkdtempSync(join(tmpdir(), "svc-admin-"));
   writeFileSync(
     join(dir, "service.json"),
-    JSON.stringify({ repos: ["geek/repo"], app: { id: 1 }, backends: { swap: { type: "llama-swap", baseUrl: "https://swap.example.internal/v1" } }, model: "swap/qwen4", defaultBackend: "swap" }),
+    JSON.stringify({ repos: ["geek/repo"], app: { id: 1 }, owners: ["someone"], backends: { swap: { type: "llama-swap", baseUrl: "https://swap.example.internal/v1" } }, model: "swap/qwen4", defaultBackend: "swap" }),
   );
   const { loadSettings } = await import("../src/service/settings.mjs");
   let settings = loadSettings(dir);

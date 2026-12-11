@@ -6,7 +6,6 @@
 
 import { readFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { kinds as LOADER_KINDS } from "../steps/loader.mjs";
 
 export const CONFIG_FILE = ".ai-review.json";
 
@@ -127,16 +126,6 @@ export function loadConfigFromRef(ref, dir = process.cwd()) {
 // Loader: which backend to make ready before the agent runs. Only the kind is configuration — the host is the
 // deployment's `base-url`, because a configuration file is written by the pull request under review, and a host in it
 // would point this code at a server of the branch's choosing with the endpoint key attached.
-function validateLoader(raw, path) {
-  if (raw === undefined) return { kind: "none" };
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error(`${path}: loader must be an object`);
-  if (!LOADER_KINDS.includes(raw.kind)) {
-    throw new Error(`${path}: loader.kind must be one of ${LOADER_KINDS.join(", ")}; got ${JSON.stringify(raw.kind)}`);
-  }
-  // Anything else in the block is ignored rather than forwarded: there is nothing else it may say.
-  return { kind: raw.kind };
-}
-
 function validate(raw, path) {
   // Nested objects merge field by field: a repo that sets only `temperature` keeps every other default, which is
   // the difference between a config file and a trap.
@@ -144,7 +133,6 @@ function validate(raw, path) {
     ...DEFAULTS,
     ...raw,
     modelSettings: { ...DEFAULTS.modelSettings, ...(raw.modelSettings || {}) },
-    loader: validateLoader(raw.loader, path),
     path,
   };
   if (config.enabled === false) return null;

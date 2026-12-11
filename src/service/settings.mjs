@@ -44,7 +44,8 @@ export const DEFAULTS = {
   //           /data in its world to mask, no capability to grant, its own network. Needs runsc on the host.
   //   bwrap   bubblewrap inside this container. Needs SYS_ADMIN, SYS_PTRACE and unconfined seccomp; works everywhere
   //           those are permitted, which is the common case for a service container.
-  //   none    a development machine. Says so once at start, and nothing fences the agent.
+  //   There is no third value: an unfenced review is a capability, not a tolerance, and the dev seam for it is a function
+  //   argument the deployment cannot reach.
   boundary: "gvisor",
   // Where the ledger, the run folders, sessions and logs live. Not a setting: it is the directory this process loaded
   // service.json from, because a second answer can disagree with the mount, and the fence masks exactly one path.
@@ -57,6 +58,8 @@ export const DEFAULTS = {
   // Accounts whose installation this service will serve: your user and your orgs. Empty means any installation, which is
   // what GitHub offers by default and what most deployments should narrow.
   owners: [],
+  // Serves every installation that installs the App. Explicit because the default - serve who I named - is the safe one.
+  allowAnyInstallation: false,
   trust: { sameRepo: true, authors: [] },
 };
 
@@ -129,6 +132,14 @@ function validate(s, file) {
   if (!Array.isArray(s.owners) || s.owners.some((o) => typeof o !== "string" || !o.trim())) {
     throw new Error(`${file}: owners must be an array of account logins`);
   }
+  // GitHub has no per-App install allowlist: an App that can be installed anywhere will be installed by strangers. Naming the
+  // accounts is the safe value and is therefore required; serving anyone is possible and has to be said in those words.
+  if (!s.owners.length && s.allowAnyInstallation !== true) {
+    throw new Error(
+      `${file}: owners must name at least one account. To serve every installation, which means anyone who can install ` +
+        `the App, set allowAnyInstallation: true`,
+    );
+  }
   if (!Array.isArray(s.trust.authors) || s.trust.authors.some((a) => typeof a !== "string" || !a.trim())) {
     throw new Error(`${file}: trust.authors must be an array of logins`);
   }
@@ -145,8 +156,11 @@ function validate(s, file) {
   // The App's numeric id, not its slug: a token is minted with it as the JWT issuer, so a null one fails at the first API
   // call as "A JSON web token could not be decoded" instead of here.
   if (!Number.isInteger(s.app.id) || s.app.id <= 0) throw new Error(`${file}: app.id must be the GitHub App's numeric id`);
-  if (!["none", "bwrap", "gvisor"].includes(s.boundary)) {
-    throw new Error(`${file}: boundary must be none, bwrap or gvisor`);
+  // Not "none": an unfenced review is a development seam (`run({ sandbox: false })`), which a deployment cannot reach.
+  if (!["gvisor", "bwrap"].includes(s.boundary)) {
+    throw new Error(
+      `${file}: boundary must be "gvisor" or "bwrap"; got ${JSON.stringify(s.boundary)}`,
+    );
   }
   // The token is the environment's, and a port without one is not a port: startup fails rather than serving open.
   s.admin.token = process.env.AI_REVIEW_ADMIN_TOKEN || null;

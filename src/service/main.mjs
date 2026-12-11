@@ -278,7 +278,7 @@ export async function main({ log = console.error, once = false, data = "/data" }
       const rotation = queue.length ? tick % queue.length : 0;
       const ordered = [...queue.slice(rotation), ...queue.slice(0, rotation)];
       for (const item of ordered) {
-        if (!ledger.due(repo, item.pr)) {
+        if (!ledger.due(repo, item.pr, item.sha)) {
           log(`[poll] ${repo}#${item.pr}: waiting out a retry backoff`);
           continue;
         }

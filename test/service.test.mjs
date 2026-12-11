@@ -655,3 +655,19 @@ test("a new backend can be added without a key, and only a move needs one again"
     "moving it does",
   );
 });
+
+// A row that exhausted its eight attempts was skipped on every later poll, force-push included: `due` answered "not now" for
+// `failed` without looking at the commit, so the ladder reset in `start` could never run. The attempt count belongs to a commit.
+test("a failed row becomes work again when the commit changes", () => {
+  const ledger = freshLedger();
+  ledger.start("o/r", 7, "aaaaaaa");
+  for (let i = 0; i < 8; i += 1) {
+    ledger.start("o/r", 7, "aaaaaaa");
+    ledger.retry("o/r", 7, "aaaaaaa", "the box was busy");
+  }
+  assert.equal(ledger.get("o/r", 7).state, "failed", "eight attempts is the end of the ladder");
+
+  assert.equal(ledger.due("o/r", 7, "aaaaaaa"), false, "the same commit is not retried again");
+  assert.equal(ledger.due("o/r", 7, "bbbbbbb"), true, "a new commit is new work");
+  assert.equal(ledger.due("o/r", 8, "ccccccc"), true, "and a pull request with no row is always due");
+});

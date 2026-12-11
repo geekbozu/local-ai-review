@@ -91,11 +91,13 @@ export function ledger(file) {
       save();
     },
 
-    // A row that is waiting out its backoff, or has given up, is not work to do this tick.
-    due(repo, pr) {
+    // A row that is waiting out its backoff, or has given up, is not work to do this tick - unless the commit changed. A row
+    // that exhausted its attempts was skipped forever, force-push included, so the ladder's own reset could never run: the
+    // attempt count belongs to a commit, and a new commit is new work.
+    due(repo, pr, sha) {
       const row = rows[key(repo, pr)];
       if (!row) return true;
-      if (row.state === "failed") return false;
+      if (row.state === "failed") return row.sha !== sha;
       if (row.state === "retry" && row.nextAt && Date.parse(row.nextAt) > Date.now()) return false;
       return true;
     },

@@ -294,7 +294,7 @@ export function summarise({ posted, unplaced = [], dropped, turns, clamped = 0 }
 // review of the same commit replaces its row rather than adding a second one.
 export const ANCHOR = "ai-review-anchor";
 
-export function anchorBody({ entries, cap = 10, total = entries.length }) {
+export function anchorBody({ entries, cap = 10, total = entries.length, below = [] }) {
   const recent = entries.slice(0, cap);
   const lines = [
     // The marker is how the next run finds this comment again, and it carries the count of reviews this table has ever held:
@@ -307,6 +307,25 @@ export function anchorBody({ entries, cap = 10, total = entries.length }) {
     "|---|---|",
     ...recent.map((e) => `| \`${inline(e.sha, 40)}\` | ${inline(e.result, 60).replace(/\|/g, "\\|")} |`),
   ];
+  // What was found and not posted. The anchor is edited in place, so this is the one channel that can say it without adding a
+  // comment per push - a review cannot be edited, and one review per commit saying "1 finding not posted" is the wall of bot
+  // comments the anchor exists to prevent.
+  if (below.length) {
+    lines.push(
+      "",
+      `<details><summary>${below.length} below the floor</summary>`,
+      "",
+      ...below.slice(0, 5).map((d) => {
+        const sev = d.severity ? `**${inline(d.severity, 40)}** ` : "";
+        const where = d.path ? `\`${inline(d.path, 200)}\` ` : "";
+        return `- ${sev}${where}${inline(d.body || "", 300)}`;
+      }),
+      below.length > 5 ? `- …and ${below.length - 5} more` : "",
+      "",
+      "</details>",
+    );
+  }
+
   const hidden = total - recent.length;
   if (hidden > 0) {
     lines.push("", `<sub>${hidden} earlier review${hidden === 1 ? "" : "s"} not shown.</sub>`);
@@ -321,12 +340,37 @@ export function anchorEntries(body) {
   // next write escapes the escape, so each review added a backslash to any result that contained one.
   return [...String(body || "").matchAll(/^\| `([0-9a-f]{7,40})` \| (.+?) \|$/gm)].map((m) => ({
     sha: m[1],
-    result: m[2].replace(/\\\|/g, "|"),
+    // Both escapes `inline()` adds to a table cell: a pipe for the table, and `@` so a result cannot mention anyone. Reading
+    // back only one of them re-escaped the other on every write.
+    result: m[2].replace(/\\\|/g, "|").replace(/\\@/g, "@"),
   }));
 }
 
 // How many reviews this table has held, which is more than the rows it shows once the cap is reached.
+// The row that says what this commit's review found. `outsideAlreadyReported` counts findings the summary already carries from an
+// earlier run: they were found, and a re-run that suppresses the duplicate must not rewrite the row as "clean".
+export function anchorRow({ fresh = 0, skipped = 0, dropped = 0, outside = 0, outsideAlreadyReported = 0 }) {
+  const found = fresh + skipped + dropped + outsideAlreadyReported;
+  const result = [
+    fresh ? `${fresh} inline comment${fresh === 1 ? "" : "s"}` : null,
+    skipped ? `${skipped} already posted` : null,
+    dropped ? `${dropped} below the floor` : null,
+    outside + outsideAlreadyReported ? `${outside + outsideAlreadyReported} outside` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return { found, result, row: found || outside ? result : "clean" };
+}
+
+// Ours by name, and nothing if we cannot name ourselves: every identity check in this file fails closed, because a review body
+// carries the only copy of an outside-the-diff finding and a stranger's identical words must not suppress it.
+export const oursOnly = (reviews, me) => (me ? reviews.filter((r) => r.user?.login === me) : []);
+
 export function anchorTotal(body, rows = anchorEntries(body)) {
-  const marked = String(body || "").match(new RegExp(`ai-review:${ANCHOR} total=(\\d+)`));
-  return marked ? Math.max(Number(marked[1]), rows.length) : rows.length;
+  const text = String(body || "");
+  const marked = text.match(new RegExp(`ai-review:${ANCHOR} total=(\\d+)`));
+  // The count lives in the marker, but an anchor written before it existed still says its total in the header. Reading that as a
+  // fallback is what stops the number going backwards the first time a new deployment updates an old comment.
+  const header = text.match(/\*\*AI review\*\* — (\d+) review/);
+  return Math.max(marked ? Number(marked[1]) : 0, header ? Number(header[1]) : 0, rows.length);
 }

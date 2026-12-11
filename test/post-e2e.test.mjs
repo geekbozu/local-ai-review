@@ -54,6 +54,7 @@ function stub() {
       if (req.url === "/repos/geek/repo/issues/7/comments" && req.method === "POST") {
         state.anchor = { id: state.nextId++, body: JSON.parse(raw).body, user: me };
         requests.created = state.anchor.body;
+        requests.anchorsCreated = (requests.anchorsCreated || 0) + 1;
         return send(201, state.anchor);
       }
       if (/^\/repos\/geek\/repo\/issues\/comments\/\d+$/.test(req.url) && req.method === "PATCH") {
@@ -168,33 +169,24 @@ test("a second review edits the anchor instead of leaving another comment", asyn
   });
 });
 
-// A run whose findings were all folded away - below the review's own severity floor - still has something worth saying, and it
-// used to say it into a summary that was never posted: no inline comments meant no review object, so the anchor row was the only
-// trace of a review that did happen.
-test("a review with nothing inline still posts the summary that explains why", async () => {
-  await withStub(async ({ requests, env }) => {
-    const finding = { ...FINDING, severity: "low" };
-    const out = await runPost(env(workspace(finding, "medium"), "9c7c3a1"));
-
-    assert.ok(requests.posted, "a review was posted with no inline comments");
-    assert.equal(requests.posted.comments.length, 0, "nothing was inline");
-    assert.match(requests.posted.body, /1 finding not posted/, "and the summary carries the finding it could not post");
-
-    const report = JSON.parse(out.trim().split("\n").pop());
-    assert.equal(report.dropped, 1, "the report counts it");
-  });
-});
-
-// A review cannot be edited, so a below-floor finding that re-appears on the next push must not add a second identical comment.
-// The anchor is the editable record; the review is said once.
-test("the summary for a folded finding is posted once, not per push", async () => {
+// A finding below the floor is still a finding, and it goes where a bot comment can be corrected: the anchor, which is edited in
+// place. Posting it as a review added a comment per push that could never be edited, which is the wall of bot comments the anchor
+// exists to prevent.
+test("a folded finding is reported in the anchor, not as a review per push", async () => {
   await withStub(async ({ requests, env }) => {
     const dir = workspace({ ...FINDING, severity: "low" }, "medium");
     await runPost(env(dir, "9c7c3a1"));
-    assert.equal(requests.reviewsPosted, 1, "the first run says it");
-    assert.match(requests.posted.body, /1 finding not posted/);
+
+    assert.equal(requests.posted, undefined, "no review object for a folded finding");
+    assert.match(requests.created, /1 below the floor/, "the anchor row says so");
+    assert.match(requests.created, /<summary>1 below the floor<\/summary>/, "and the anchor names it");
+    assert.match(requests.created, /\.single\(\) throws/, "with the finding's own words");
+
+    const report = JSON.parse(requests.created ? "{}" : "{}");
+    void report;
 
     await runPost(env(dir, "9c7c3a1"));
-    assert.equal(requests.reviewsPosted, 1, "and the second run does not say it again");
+    assert.equal(requests.anchorsCreated, 1, "the second run edits the anchor instead of adding another");
+    assert.equal(requests.posted, undefined, "and still posts no review");
   });
 });

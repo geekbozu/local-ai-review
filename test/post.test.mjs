@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseDiff, resolveQuote, touchedPaths } from "../src/lib/diff.mjs";
-import { anchorBody, anchorEntries, anchorTotal, buildReview, existingMarkers, similar, summarise, wasReported } from "../src/lib/posting.mjs";
+import { anchorBody, anchorEntries, anchorRow, anchorTotal, buildReview, existingMarkers, similar, summarise, wasReported } from "../src/lib/posting.mjs";
 
 const DIFF = `diff --git a/src/services/scores.ts b/src/services/scores.ts
 index 1111111..2222222 100644
@@ -613,4 +613,50 @@ test("a result containing a pipe survives the anchor round trip unchanged", () =
   const second = anchorBody({ entries: read });
   assert.equal(anchorEntries(second)[0].result, "clean | advisory", "and a second write does not escape the escape");
   assert.equal((second.match(/\\\\\|/g) || []).length, (first.match(/\\\\\|/g) || []).length, "the table has the same escapes");
+});
+
+// The row is what a commit's review claims. An outside-the-diff finding that an earlier run already reported was still found, and
+// a re-run that suppresses the duplicate must not rewrite the row as "clean".
+test("an already-reported outside finding still counts as found", () => {
+  const first = anchorRow({ outside: 1 });
+  assert.equal(first.row, "1 outside", "the first run says what it found");
+
+  const again = anchorRow({ outside: 0, outsideAlreadyReported: 1 });
+  assert.equal(again.row, "1 outside", "a re-run that suppresses the duplicate says the same thing");
+  assert.equal(anchorRow({}).row, "clean", "and a run that found nothing says clean");
+  assert.equal(anchorRow({ fresh: 2, dropped: 1 }).row, "2 inline comments, 1 below the floor");
+});
+
+// An anchor written before the count marker existed carries its total in the header. Reading only the marker let the number go
+// backwards the first time a new deployment updated an old comment.
+test("an anchor without a count marker keeps the count in its header", () => {
+  const legacy = [
+    "<!-- ai-review:ai-review-anchor -->",
+    "**AI review** — 12 reviews, last at `c93865e`",
+    "",
+    "| commit | result |",
+    "|---|---|",
+    ...Array.from({ length: 10 }, (_, i) => "| `" + (i + 1).toString(16).padStart(7, "0") + "` | clean |"),
+  ].join("\n");
+  assert.equal(anchorTotal(legacy), 12, "the header's count is read when the marker has none");
+  assert.equal(anchorTotal(anchorBody({ entries: anchorEntries(legacy), total: 13 })), 13, "and a written marker wins");
+});
+
+// `inline()` escapes `@` as well as the pipe; reading back only the pipe grew a backslash per write on any cell with an address.
+test("a result containing a mention survives the round trip unchanged", () => {
+  const first = anchorBody({ entries: [{ sha: "c93865e", result: "clean @someone" }] });
+  assert.equal(anchorEntries(first)[0].result, "clean @someone");
+  assert.equal(anchorEntries(anchorBody({ entries: anchorEntries(first) }))[0].result, "clean @someone");
+});
+
+// Every identity check in the poster fails closed, and this one is the newest: a stranger's review body carrying the same words
+// must not be read as a record of our having said it, because that body is the only copy of an outside-the-diff finding.
+test("reviews that are not ours are not a record of anything", async () => {
+  const { oursOnly } = await import("../src/lib/posting.mjs");
+  const reviews = [
+    { body: "AI review: 1 outside.", user: { login: "geekreviewbot[bot]" } },
+    { body: "AI review: 1 outside.", user: { login: "someone-else" } },
+  ];
+  assert.equal(oursOnly(reviews, "geekreviewbot[bot]").length, 1, "ours when we can name ourselves");
+  assert.deepEqual(oursOnly(reviews, null), [], "and nothing at all when we cannot");
 });

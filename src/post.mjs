@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { parseDiff } from "./lib/diff.mjs";
 import { openedFiles } from "./lib/coverage.mjs";
 import { loadConfig, loadConfigFromRef } from "./lib/config.mjs";
-import { ANCHOR, anchorBody, anchorEntries, anchorTotal, buildReview, existingMarkers, loadFindings, wasReported, summarise } from "./lib/posting.mjs";
+import { ANCHOR, anchorBody, anchorEntries, anchorRow, anchorTotal, buildReview, existingMarkers, loadFindings, oursOnly, wasReported, summarise } from "./lib/posting.mjs";
 
 
 async function api(path, init = {}) {
@@ -112,12 +112,18 @@ async function main() {
     if (batch.length < 100) break;
   }
   // Review bodies are where outside-the-change findings live, so their markers have to be read back as well or the same
-  // paragraph is posted on every run. One page is enough: the paragraph repeats, it does not accumulate.
-  const priorReviews = await api(`/repos/${repo}/pulls/${pr}/reviews?per_page=100`)
-    .then((r) => (Array.isArray(r) ? r : []))
-    .catch(() => []);
+  // paragraph is posted on every run. Paginated for the same reason the comments are: reviews are listed oldest first, so on a
+  // busy pull request the recent ones - the ones carrying the markers - are past the first page.
+  const priorReviews = [];
+  for (let page = 1; page <= 5; page += 1) {
+    const batch = await api(`/repos/${repo}/pulls/${pr}/reviews?per_page=100&page=${page}`).catch(() => []);
+    if (!Array.isArray(batch) || !batch.length) break;
+    priorReviews.push(...batch);
+    if (batch.length < 100) break;
+  }
+  const ours = oursOnly(priorReviews, me);
   const existing = existingMarkers(
-    [...seenComments, ...priorReviews.filter((r) => !me || r.user?.login === me).map((r) => ({ body: r.body, user: r.user }))],
+    [...seenComments, ...ours.map((r) => ({ body: r.body, user: r.user }))],
     { login: me },
   );
   const outside = unplaced.filter((u) => !wasReported(existing, u.marker, u.body));
@@ -150,19 +156,17 @@ async function main() {
   // Seven characters, because the table is read by people. Both sides are shortened before they are compared, or a
   // full sha and its own short form would be two rows for one commit.
   const sha = String(full).slice(0, 7);
-  // What the review *found*, not what survived the filters. A finding dropped for being below the severity floor was
-  // still found: the run that filed two low findings against a medium floor posted nothing and was recorded as "clean",
-  // which is a claim about the code that the reviewer did not make. Same for one suppressed as already posted.
-  const found = fresh.length + skipped + dropped.length;
-  const result = [
-    fresh.length ? `${fresh.length} inline comment${fresh.length === 1 ? "" : "s"}` : null,
-    skipped ? `${skipped} already posted` : null,
-    dropped.length ? `${dropped.length} below the floor` : null,
-    outside.length ? `${outside.length} outside` : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
-  const row = found || outside.length ? result : "clean";
+  // What the review *found*, not what survived the filters. A finding dropped for being below the severity floor was still
+  // found, and so was one the summary already carries from an earlier run: a re-run that suppresses the duplicate must not
+  // rewrite the row as "clean".
+  const belowFloor = dropped.filter((d) => String(d.reason || "").startsWith("below "));
+  const { result, row } = anchorRow({
+    fresh: fresh.length,
+    skipped,
+    dropped: dropped.length,
+    outside: outside.length,
+    outsideAlreadyReported: unplaced.length - outside.length,
+  });
   const issueComments = [];
   for (let page = 1; page <= 5; page += 1) {
     const batch = await api(`/repos/${repo}/issues/${pr}/comments?per_page=100&page=${page}`);
@@ -182,7 +186,7 @@ async function main() {
   const isNew = !earlier.some((e) => String(e.sha).slice(0, 7) === sha);
   const entries = [{ sha, result: row }, ...earlier.filter((e) => String(e.sha).slice(0, 7) !== sha)];
   const total = Math.max(anchorTotal(anchorNow?.body, earlier) + (isNew ? 1 : 0), entries.length);
-  const anchorText = anchorBody({ entries, total });
+  const anchorText = anchorBody({ entries, total, below: belowFloor });
   if (!me) {
     // Fail closed rather than duplicate: an unidentified run cannot tell its own comment from a stranger's, and one anchor per
     // run is worse than none.
@@ -197,18 +201,10 @@ async function main() {
 
   // The inline comments ride on a review, and a review is one object per POST — so the summary goes up first and the
   // comments follow. Otherwise the comment that summarises the pass sits below every line it summarises.
-  // The summary carries what the inline channel cannot: findings the diff cannot hold, and the count of those below the floor.
-  // A run whose findings were all folded away used to post nothing but the anchor row, so the one sentence explaining why there
-  // were no comments was written and discarded.
-  // What is below the floor is a finding, but it is not news on every push: a review cannot be edited, so a gate that counts it
-  // would add an identical comment per commit - the wall of bot comments the anchor exists to prevent. A review with this exact
-  // body already on the pull request means it has been said.
-  const droppedFindings = dropped.filter((d) => String(d.reason || "").startsWith("below "));
-  // Ours only: a stranger's review with the same words is not a record of our having said it.
-  const alreadySaid = priorReviews.some(
-    (r) => (!me || r.user?.login === me) && String(r.body || "").trim() === body.trim(),
-  );
-  if (!alreadySaid && (comments.length || outside.length || droppedFindings.length)) {
+  // The summary carries what the inline channel cannot: findings the diff cannot hold. What is below the floor goes in the
+  // anchor instead - a review cannot be edited, so a gate that counted folded findings would add a comment per push, and this
+  // service answers to a bot that posts too much far more than to one that posts too little.
+  if (comments.length || outside.length) {
     await api(`/repos/${repo}/pulls/${pr}/reviews`, {
       method: "POST",
       body: JSON.stringify({ event: "COMMENT", body, comments }),
@@ -223,7 +219,7 @@ async function main() {
     clamped,
     dropped: dropped.length,
     turns,
-    anchor: anchorNow ? "updated" : "created",
+    anchor: !me ? "skipped" : anchorNow ? "updated" : "created",
     reviewed: sha,
   };
   console.log(JSON.stringify(report));

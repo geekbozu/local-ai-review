@@ -26,6 +26,10 @@ const PROBE = [
 // is checking. /var/tmp is where a container keeps one that outlives the mask.
 const base = process.env.FENCE_TEST_DIR || (existsSync("/var/tmp") ? "/var/tmp" : tmpdir());
 
+// The parent holds a secret the child must not see. Without this the ENV_CLEAR leg proves nothing, because the variable it
+// looks for never existed in either process.
+process.env.PARENT_SECRET = "the-parent-held-this";
+
 function fixture() {
   const dir = mkdtempSync(join(base, "fence-run-"));
   const ws = join(dir, "work");

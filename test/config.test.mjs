@@ -191,7 +191,7 @@ test("model settings can be tuned per repo, and the rest of the defaults survive
   const dir = mkdtempSync(join(tmpdir(), "ai-review-model-"));
   writeFileSync(
     join(dir, ".ai-review.json"),
-    JSON.stringify({ modelSettings: { temperature: 0.2, contextWindow: 131072, reasoning: false, thinkingFormat: "none" }, resultChars: 20000, timeBudgetMinutes: 15 }),
+    JSON.stringify({ modelSettings: { temperature: 0.2, contextWindow: 131072, reasoning: false, thinkingFormat: "none" }, timeBudgetMinutes: 15 }),
   );
 
   const config = loadConfig(dir);
@@ -201,7 +201,6 @@ test("model settings can be tuned per repo, and the rest of the defaults survive
   assert.equal(config.modelSettings.thinkingFormat, "none");
   assert.equal(config.modelSettings.topK, 20, "an unset field keeps its default");
   assert.equal(config.modelSettings.maxTokens, 0, "0 means the window; a repo that sets one keeps it");
-  assert.equal(config.resultChars, 20000);
   assert.equal(config.timeBudgetMinutes, 15);
 });
 

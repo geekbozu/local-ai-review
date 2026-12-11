@@ -36,7 +36,7 @@ export async function main({ log = console.error, once = false, data = "/data" }
   }
 
   const ledger = openLedger(join(settings.workdir, "ledger.json"));
-  let gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, log });
+  let gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, allowAnyInstallation: settings.allowAnyInstallation, log });
   const tokenFor = (repo) => gh.tokenFor(repo);
   let run = worker({ settings, tokenFor, loginFor: () => gh.botLogin(), log });
 
@@ -52,7 +52,7 @@ export async function main({ log = console.error, once = false, data = "/data" }
       settings.app.id !== previous.app.id ||
       settings.app.keyFile !== previous.app.keyFile ||
       String(settings.owners) !== String(previous.owners);
-    if (appChanged) gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, log });
+    if (appChanged) gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, allowAnyInstallation: settings.allowAnyInstallation, log });
     run = worker({ settings, tokenFor, loginFor: () => gh.botLogin(), log });
     return settings;
   };

@@ -562,3 +562,27 @@ test("the anchor stays readable however long the pull request lives", () => {
   assert.equal(anchorEntries(text).length, 10, "ten rows");
   assert.match(text, /3 earlier reviews not shown/);
 });
+
+// `ignore` was documented, validated and then never read: a repository's list of paths not to comment on had no effect, and a
+// test that only checked the key parses would have missed it. This builds a review with the list set and one comment in it.
+test("a path in the repository's ignore list is not commented on", async () => {
+  const { buildReview } = await import("../src/lib/posting.mjs");
+  const diff = [
+    "diff --git a/src/services/scores.ts b/src/services/scores.ts",
+    "--- a/src/services/scores.ts",
+    "+++ b/src/services/scores.ts",
+    "@@ -1,2 +1,3 @@",
+    " const a = 1;",
+    "+const b = 2;",
+    " const c = 3;",
+    "",
+  ].join("\n");
+  const finding = (name) => ({ name, path: "src/services/scores.ts", line: 2, severity: "high", confidence: 9, body: "b" });
+
+  const review = buildReview({ findings: [finding("ignored")], diff, ignore: ["src/services/*"] });
+  assert.equal(review.posted.length, 0, "nothing is commented on under an ignored path");
+  assert.equal(review.dropped[0]?.reason, "ignored path", "and it says why");
+
+  const kept = buildReview({ findings: [finding("kept")], diff, ignore: ["src/other/*"] });
+  assert.equal(kept.posted.length, 1, "a path outside the list is commented on");
+});

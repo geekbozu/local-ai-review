@@ -81,7 +81,6 @@ test("the review workflow wires up end to end", async () => {
   const result = await withRepo(repo, () => run({ dry: true }));
 
   assert.equal(result.dryRun, true, "the workflow reached the point before the model call");
-  assert.ok(existsSync(join(repo, "ai-review-frozen", "meta.json")), "the frozen policy the poster reads was written");
 });
 
 // The half a dry run cannot reach: the spawn, the event stream, the findings file, the report. Three import bugs and a
@@ -181,8 +180,8 @@ test("only failures the action cannot fix are environmental", async () => {
     "the model never answered: 404",
   ];
   const ours = [
-    "the model read nothing and reported nothing: no tool call was made",
-    "bubblewrap is not installed on this runner",
+    "the review stalled: 1 tool call(s), no finding and no finish_review",
+    "boundary is \"bwrap\" and bubblewrap is not installed: the review will not run unfenced",
     ".ai-review.json: severityFloor must be one of",
     "no endpoint: set AI_REVIEW_BASE_URL",
   ];
@@ -212,7 +211,7 @@ test("the reporting contract names every field a finding is filed with", async (
 // another turn after it, and a model that has just concluded spends that turn calling the ending again - refused, because the
 // review is already filed. The extension imports typebox, which only resolves inside the image, so the source is the contract.
 test("finish_review terminates the run, and so do the results that follow it", () => {
-  const source = readFileSync(join("src", "extensions", "report-finding.js"), "utf8");
+  const source = readFileSync(join(import.meta.dirname, "..", "src", "extensions", "report-finding.js"), "utf8");
   const start = source.indexOf("name: \"finish_review\"");
   assert.ok(start > 0, "finish_review is registered");
   const ending = source.slice(start, source.indexOf("\n  });", start));

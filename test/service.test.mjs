@@ -478,13 +478,12 @@ test("the gvisor fence maps this process's uid into the sandbox", async () => {
 test("block() records the row it was asked to record", () => {
   const ledger = freshLedger();
   ledger.block("o/r", 7, "abc123", "no model", "qwen4|16k");
-  assert.deepEqual(ledger.blocked("o/r", 7), {
-    sha: "abc123",
-    state: "blocked",
-    reason: "no model",
-    key: "qwen4|16k",
-    at: ledger.blocked("o/r", 7).at,
-  });
+  const row = ledger.blocked("o/r", 7);
+  assert.equal(row.sha, "abc123");
+  assert.equal(row.state, "blocked");
+  assert.equal(row.reason, "no model");
+  assert.equal(row.key, "qwen4|16k", "the fingerprint the block is keyed by");
+  assert.match(row.at, /^\d{4}-\d{2}-\d{2}T/, "and when it happened");
 
   ledger.start("o/r", 7, "def456");
   assert.equal(ledger.get("o/r", 7).state, "running", "and the ladder still works after it");

@@ -76,7 +76,6 @@ export function reviewCommand({ settings, staged, item, resolved, boundary, aiUi
     AI_REVIEW_EVENTS: join(staged.io, "events.jsonl"),
     AI_REVIEW_PROMPT: join(staged.io, "prompt.txt"),
     AI_REVIEW_TRANSCRIPT: join(staged.io, "transcript.md"),
-    AI_REVIEW_FROZEN: join(staged.io, "frozen"),
     PI_CODING_AGENT_DIR: join(staged.io, "pi-cache"),
     ...(settings.timeBudgetMinutes ? { AI_REVIEW_TIME_BUDGET_MIN: String(settings.timeBudgetMinutes) } : {}),
     // Where this deployment keeps runsc. Mounted from the host, so the path is configuration rather than a version baked

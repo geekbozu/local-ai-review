@@ -31,3 +31,21 @@ test("a run under budget is not steered at all", async () => {
   await quiet.turn_end({ message: { usage: {} } });
   assert.equal(sent.length, 0);
 });
+
+// The token bound was in the same class as a settings key nothing read: validated in config, forwarded to the child, read by
+// this extension - and never exercised, so the branch that steers on context could have been dead and no test noticed.
+process.env.AI_REVIEW_CONTEXT_BUDGET = "1000";
+const contextSent = [];
+const contextHandlers = {};
+const { default: contextCap } = await import("../src/extensions/turn-cap.js?context-bound");
+contextCap({ on: (name, handler) => (contextHandlers[name] = handler), sendUserMessage: (text) => contextSent.push(text) });
+
+test("a turn over the context budget is what stops it", async () => {
+  await contextHandlers.turn_end({ message: { usage: { input: 900, cacheRead: 200, output: 10 } } });
+  assert.equal(contextSent.length, 1, "the usage crossed the budget, so the wrap-up is steered");
+  assert.match(contextSent[0], /Wrap up/);
+
+  await contextHandlers.turn_end({ message: { usage: { input: 900, cacheRead: 200, output: 10 } } });
+  await contextHandlers.turn_end({ message: { usage: { input: 900, cacheRead: 200, output: 10 } } });
+  assert.equal(contextSent.length, 2, "and the nudge cap holds here too");
+});

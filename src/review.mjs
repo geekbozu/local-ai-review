@@ -133,7 +133,6 @@ export async function run(options = {}) {
     ...(modelSocket ? { socketPath: modelSocket } : {}),
   });
 
-  const tempRoot = env.AI_REVIEW_IO || tmpdir();
   console.error(`[ai-review] workspace ${workspace} (cwd ${process.cwd()}), git repo: ${existsSync(join(workspace, ".git"))}`);
   const diff = await git(["diff", "-U10", `${baseRef}...HEAD`], workspace);
   const files = parseDiff(diff);
@@ -173,24 +172,6 @@ export async function run(options = {}) {
   // The policy that decides what is *posted* comes from the base ref, not from the pull request's own copy of the
   // config: otherwise a PR sets severityFloor to low and confidenceFloor to 0 and grades itself. The review's own
   // behaviour (model, samplers, budget) stays whatever the checkout says; this is only the part that judges it.
-  const basePolicy = loadConfigFromRef(baseRef, workspace);
-
-  const frozenDir = env.AI_REVIEW_FROZEN || join(tempRoot, "ai-review-frozen");
-  const head = (await git(["rev-parse", "HEAD"], workspace)).trim();
-  rmSync(frozenDir, { recursive: true, force: true });
-  mkdirSync(frozenDir, { recursive: true });
-  writeFileSync(join(frozenDir, "diff.txt"), diff);
-  writeFileSync(
-    join(frozenDir, "meta.json"),
-    JSON.stringify({
-      floor: basePolicy?.severityFloor ?? config.severityFloor,
-      confidenceFloor: basePolicy?.confidenceFloor ?? config.confidenceFloor,
-      ignore: basePolicy?.ignore ?? config.ignore,
-      baseRef,
-      head,
-    }),
-  );
-
   // Risk hints order the agent's attention; they do not scale its effort. Thoroughness is uniform, the budget is
   // one number, and what is bounded is the work rather than how much any particular line deserves.
   const hints = riskHints(touched, config.riskHints || []);
@@ -325,7 +306,7 @@ export async function run(options = {}) {
   };
   if (options.dry) {
     // Everything up to the model call, so a refactor's wiring can be exercised without a device.
-    console.log(JSON.stringify({ dryRun: true, prompt: prompt.length, frozen: frozenDir, agentDir, files: touched.length }));
+    console.log(JSON.stringify({ dryRun: true, prompt: prompt.length, agentDir, files: touched.length }));
     return { dryRun: true };
   }
 

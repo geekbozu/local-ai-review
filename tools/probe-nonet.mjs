@@ -9,14 +9,15 @@
 // verdict matched its own echoed source line.
 import { mkdirSync, mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import { createServer } from "node:net";
-import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gvisorBundle, runscAvailable } from "../src/steps/fence.mjs";
 
 // Each probe prints exactly one marker line on success and one on failure, so the verdict reads lines rather than substrings.
-export function probes({ io, sock, sockViaRoot, adminPort, node = process.execPath }) {
+export function probes({ io, sock, sockViaRoot, adminPort, nonce = randomBytes(8).toString("hex"), node = process.execPath }) {
   const own = join(io, "probe-own-loopback.mjs");
   const container = join(io, "probe-container-loopback.mjs");
   const unix = join(io, "probe-unix-socket.mjs");
@@ -42,27 +43,29 @@ setTimeout(() => { console.log("CONTAINER_UNREACHABLE", "timeout"); }, 4000);
 `,
   );
 
-  writeFileSync(
-    unix,
-    `import { connect } from "node:net";
-const c = connect(${JSON.stringify(sock)}, () => c.write("hi"));
-c.on("data", (d) => { console.log("UNIX_SOCKET_OK", String(d).trim()); process.exit(0); });
-c.on("error", (e) => { console.log("UNIX_SOCKET_FAIL", e.code); process.exit(1); });
-setTimeout(() => { console.log("UNIX_SOCKET_FAIL", "timeout"); process.exit(1); }, 4000);
+  // A nonce, echoed by the listener: "the connect did not error" is not a round trip, and this probe has already reported two
+  // failures that were its own. Only the listener can produce these bytes.
+  const roundTrip = (file, target, marker) =>
+    writeFileSync(
+      file,
+      `import { connect } from "node:net";
+const nonce = ${JSON.stringify(nonce)};
+const c = connect(${JSON.stringify(target)}, () => c.write(nonce));
+c.on("data", (d) => {
+  const seen = String(d).trim();
+  if (seen === nonce) { console.log("${marker}_OK", seen.slice(0, 8)); process.exit(0); }
+  console.log("${marker}_FAIL", "wrong bytes", seen.slice(0, 20)); process.exit(1);
+});
+c.on("error", (e) => { console.log("${marker}_FAIL", e.code); process.exit(1); });
+setTimeout(() => { console.log("${marker}_FAIL", "timeout"); process.exit(1); }, 8000);
 `,
-  );
+    );
+
+  roundTrip(unix, sock, "UNIX_SOCKET");
 
   // The discriminator: the same socket reached through the read-only root instead of a bind mount. The bundle's root is the
   // host root, so a socket outside the mount set is visible without being bound - a different gofer path for the same connect.
-  writeFileSync(
-    viaRoot,
-    `import { connect } from "node:net";
-const c = connect(${JSON.stringify(sockViaRoot)}, () => c.write("hi"));
-c.on("data", (d) => { console.log("UNIX_SOCKET_VIA_ROOT_OK", String(d).trim()); process.exit(0); });
-c.on("error", (e) => { console.log("UNIX_SOCKET_VIA_ROOT_FAIL", e.code); process.exit(1); });
-setTimeout(() => { console.log("UNIX_SOCKET_VIA_ROOT_FAIL", "timeout"); process.exit(1); }, 4000);
-`,
-  );
+  roundTrip(viaRoot, sockViaRoot, "UNIX_SOCKET_VIA_ROOT");
 
   return [own, container, unix, viaRoot].map((file) => `${node} ${file}`).join("; ");
 }
@@ -91,13 +94,15 @@ async function main() {
   const admin = createServer((s) => s.end("admin"));
   await new Promise((done) => admin.listen(0, "127.0.0.1", done));
   const adminPort = admin.address().port;
-  const proxy = createServer((s) => s.end("PONG"));
+  const nonce = randomBytes(8).toString("hex");
+  const echo = (s) => s.on("data", (d) => s.end(d));
+  const proxy = createServer(echo);
   await new Promise((done) => proxy.listen(sock, done));
-  const proxyViaRoot = createServer((s) => s.end("PONG"));
+  const proxyViaRoot = createServer(echo);
   await new Promise((done) => proxyViaRoot.listen(sockViaRoot, done));
 
   const bundle = gvisorBundle({
-    argv: ["/bin/sh", "-c", probes({ io, sock, sockViaRoot, adminPort })],
+    argv: ["/bin/sh", "-c", probes({ io, sock, sockViaRoot, adminPort, nonce })],
     workspace: ws,
     io,
     writable: [sock],
@@ -114,12 +119,17 @@ async function main() {
     a === "--network=host" ? ["--network=none", "--host-uds=open"] : [a],
   );
 
-  let out = "";
-  try {
-    out = execFileSync(bundle.file, argv, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120000 });
-  } catch (err) {
-    out = String(err.stdout || "") + String(err.stderr || "");
-  }
+  const out = await new Promise((resolve) => {
+    const child = spawn(bundle.file, argv, { stdio: ["ignore", "pipe", "pipe"] });
+    let text = "";
+    child.stdout.on("data", (d) => (text += d));
+    child.stderr.on("data", (d) => (text += d));
+    const timer = setTimeout(() => child.kill("SIGKILL"), 180000);
+    child.on("close", () => {
+      clearTimeout(timer);
+      resolve(text);
+    });
+  });
   admin.close();
   proxy.close();
   proxyViaRoot.close();

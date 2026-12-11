@@ -81,52 +81,48 @@ Without that line the first thing a locked agent does is report the lock as nine
 
 ## Measured
 
-`tools/probe-nonet.mjs` on the apps VM, `runsc` release-20261130.0, bundle with `--network=none`:
+On the apps VM, `runsc` release-20261130.0, kernel 6.12.118, inside the service image:
 
 | claim | result |
 |---|---|
-| the sandbox has a working loopback of its own (the relay needs this) | **works** |
-| this container's loopback is unreachable from inside it | **unreachable** |
-| the sandbox can reach a unix socket on the run's io | **no** |
+| the sandbox has a working loopback of its own (the relay needs this) | works |
+| this container's loopback is unreachable under `--network=none` | unreachable, `ECONNREFUSED` |
+| the sandbox reaches a host unix socket bound into it | works, round trip `UDS_ROUNDTRIP_OK` — **with `--host-uds=open`** |
 
-The third one is a gVisor refusal, and the sandbox says why:
+`--host-uds` defaults to `none`, and gVisor refuses by policy without it:
 
 ```
 Rejecting attempt to connect to unix domain socket from host filesystem:
-  "/var/tmp/probe-nonet-…/io/model.sock". If you want to allow this, set flag --host-uds=open
+  "…/model.sock". If you want to allow this, set flag --host-uds=open
 ```
 
-`--host-uds` is `none` by default with values `none|open|create|all`. `open` is the whole permission
-this design needs - connect only, never bind onto a host path.
+`open` is connect-only. `create` would additionally let the sandbox bind sockets onto host paths and
+`all` is both; neither is needed for a proxy this process owns, so `open` is the whole permission, and
+exposure is the one socket path in the mount set.
 
-Setting it does not make it work. Measured with `--host-uds=open`, then `all`, then with a directory
-bind instead of a single file, then with `--directfs=false`: the connect is accepted and no file
-descriptor comes back - `recv [sockComm] ConnectResp{}` in the runsc log, then a timeout on the
-sandbox side. A control run outside the sandbox over the same rendezvous returned `PONG`, so the
-listener and the path are not the problem. The bridge inside gVisor moves no bytes.
+The fence adds `--host-uds=open` for this boundary only.
 
-That reading is not settled, and the first thing to rule out is our own mount layout: the socket in
-that probe is bound in, so gVisor reaches it **through a bind mount**. The bundle's root is the host
-root read-only, so the same socket at a path outside the mount set is reachable with no bind at all -
-a different gofer path for the same connect. `ConnectResp{}` with no descriptor is exactly what a
-socket on a bind mount would look like from the gofer's side.
+### The probe lied three times, and why
 
-The probe measures both routes for that reason (`unix socket through a bind mount` and
-`through the read-only root`). Only if both fail is it gVisor's, and then the candidates are a DirectFS
-interaction (there is an open report about host uds under DirectFS and `SCM_CREDENTIALS`) or a
-regression in this release.
+`tools/probe-nonet.mjs` reported the unix socket as unreachable twice, both times wrongly, before a
+listener in a child process passed:
 
-The strict mode is therefore **bwrap-only until that is fixed**: bubblewrap runs the host kernel, where
-a unix socket is a unix socket. Under `runsc` the fence refuses rather than reviewing with a network.
+1. the socket path was interpolated into a shell-quoted `node -e` string, became a regex literal, and
+   the verdict matched the marker inside its own echoed source;
+2. the listeners were created in the same single-threaded process that then called `execFileSync` for
+   the sandbox, so for the whole run nothing could `accept()`. `connect()` completed into the kernel
+   backlog, the child saw no error, and a four-second timeout reported a failure that never happened.
+   Own loopback worked for the same reason: both ends were inside the sandbox.
+
+The probe now runs the sandbox asynchronously and requires a nonce echoed only by the listener, so
+"the connect did not error" cannot pass as a round trip. Both lessons are the same one: a measurement
+that contradicts the design is the moment to distrust the instrument, and the instrument here was
+mine.
 
 ## Verification
 
-1. `runsc`: install one older release and re-run the probe. Passing there means regression, and the
-   report writes itself with this repro; also failing means the flag never did what its name says.
-   Until one of those is true, this design does not run under gVisor.
-2. bwrap: `--unshare-net`, `lo` up, relay binds, model answers. The shape is unproven on neither fence
-   only because nobody has run it there yet.
-3. `test/fence.test.mjs`, inside a real sandbox: a TCP listener on the container's loopback is
+1. bwrap: `--unshare-net`, `lo` up, relay binds, model answers. Same shape, host kernel, no flag needed.
+2. `test/fence.test.mjs`, inside a real sandbox: a TCP listener on the container's loopback is
    refused from the fence; the relay reaches `model.sock` and the model answers.
 
 ## Open

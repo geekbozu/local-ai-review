@@ -46,8 +46,13 @@ export function decide({ repo, pulls, ledger, trust, maxAgeMinutes, dryRun = fal
       skip("reviewed in a dry run");
       continue;
     }
-    if (ageMinutes(pull.created_at) > maxAgeMinutes) {
-      skip(`older than ${maxAgeMinutes} minutes`);
+    // A pull request that has been pushed to is current work, however long ago it was opened. The commit guard above already
+    // stops a second review of the same commit, so the age bound is only there to leave alone a pull request nobody has
+    // touched - and measuring that from `created_at` dropped every long-lived branch: this service's own pull request aged out
+    // at twelve hours and stopped being reviewed while it was still being pushed to.
+    const touched = pull.updated_at || pull.created_at;
+    if (ageMinutes(touched) > maxAgeMinutes) {
+      skip(`untouched for ${maxAgeMinutes} minutes`);
       continue;
     }
     queue.push({

@@ -67,7 +67,7 @@ test("drafts, closed and stale PRs are not reviewed", () => {
     maxAgeMinutes: 720,
   });
   assert.equal(queue.length, 0);
-  assert.deepEqual(skipped.map((s) => s.reason), ["draft", "not open", "older than 720 minutes"]);
+  assert.deepEqual(skipped.map((s) => s.reason), ["draft", "not open", "untouched for 720 minutes"]);
 });
 
 test("the same commit is reviewed once; a new commit is new work", () => {
@@ -559,4 +559,28 @@ test("a new commit starts its own retry ladder", () => {
   assert.equal(ledger.get("o/r", 7).attempts, 1, "the force-push starts at one, not at eight");
   assert.equal(ledger.get("o/r", 7).sha, "bbbbbbb");
   assert.equal(ledger.get("o/r", 7).state, "retry", "and it is not already failed");
+});
+
+// The age bound is for pull requests nobody has touched, and it measured the wrong thing: this service's own pull request was
+// opened 37 hours ago, pushed to eight minutes ago, and every poll skipped it as "older than 720 minutes" - so a long-lived
+// branch stops being reviewed while work is still landing on it.
+test("age is measured from the last update, so a long-lived branch is still reviewed", () => {
+  const old = new Date(Date.now() - 37 * 60 * 60 * 1000).toISOString();
+  const fresh = new Date().toISOString();
+
+  const { queue, skipped } = decide({
+    repo: "geek/repo",
+    pulls: [
+      pull({ number: 1, created_at: old, updated_at: fresh }),
+      pull({ number: 2, created_at: old, updated_at: old }),
+      pull({ number: 3, created_at: fresh }),
+    ],
+    ledger: freshLedger(),
+    trust,
+    maxAgeMinutes: 720,
+  });
+
+  assert.deepEqual(queue.map((item) => item.pr), [1, 3], "a push keeps a pull request current, however old it is");
+  assert.equal(skipped.length, 1);
+  assert.equal(skipped[0].reason, "untouched for 720 minutes");
 });

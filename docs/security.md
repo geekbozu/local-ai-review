@@ -65,13 +65,19 @@ This action does not install it: a step that installs a sandbox runs outside the
 --tmpfs /tmp /run /root                       scratch, runtime sockets, the runner's home
 --dev /dev --proc /proc
 --unshare-pid --die-with-parent --clearenv --cap-drop ALL
+--unshare-net --unshare-user                  no interface but its own loopback
+--bind "<run io>/model.sock"                  one unix socket, the only route out
 ```
 
-**No uid drop**, and that is measured rather than preferred: a runner container usually runs as root, and `--unshare-user`
-then maps root to root, so `--uid 1000` lands on the overflow uid and can write nowhere. Dropping privileges needs a
-non-root runner user, which is the runner's decision. What is enforced instead: every capability dropped — so no DAC
-override, no mount, no ptrace across the pid namespace — nothing writable but the binds above, and the paths worth
-reading hidden by a mount.
+With no network the agent reaches the model through a relay on the sandbox's own loopback, which pipes to that
+socket: the key proxy listens there and adds the real key outside. The admin API is on this container's
+loopback, which the sandbox cannot reach.
+
+**No uid drop.** An unprivileged process cannot change uid — `spawn` with another uid throws `EPERM` from a parent
+without privileges — and a runner container that starts as root has `--unshare-user` map root to root, so `--uid 1000`
+lands on the overflow uid and can write nowhere. What holds instead: every capability dropped (no DAC override, no
+mount, no ptrace across the pid namespace), nothing writable but the binds above, and the paths worth reading hidden
+by a mount.
 
 **Network stays.** With no credentials in the child there is nothing left to send that the attacker did not already write.
 It does not cover runner-local services: a self-hosted runner exposes an `ACTIONS_RUNTIME_TOKEN` over a metadata socket.

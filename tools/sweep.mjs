@@ -139,14 +139,11 @@ for (const combo of combos) {
     // The exact config the container gets, computed once and used for both the file and the row: the settings file used
     // to set a budget that the row recorded differently, so a row named a limit the run did not have.
     const effective = {
-      rules: [],
       severityFloor: "low",
       maxTurns: combo.maxTurns || 20,
       contextBudget: combo.contextBudget || 32000,
       providerTimeoutMs: combo.providerTimeoutMs || 900000,
       ...combo.config,
-      // The backend is the action's business now: the sweep says which one, and the action makes it ready.
-      ...(loader === "none" ? {} : { loader: { kind: loader } }),
     };
     writeFileSync(join(target, ".ai-review.json"), JSON.stringify(effective, null, 2));
 
@@ -169,6 +166,10 @@ for (const combo of combos) {
         "-e", `AI_REVIEW_BASE_URL=${process.env.AI_REVIEW_BASE_URL}`,
         "-e", `AI_REVIEW_API_KEY=${process.env.AI_REVIEW_API_KEY}`,
         "-e", `AI_REVIEW_BASE_REF=${base}`,
+        // The loader is the deployment's, and this container is the deployment: `--loader tiiny` used to be written into the
+        // fixture's config as a repository key, which the review no longer reads, so the sweep measured a backend it never made
+        // ready.
+        "-e", `AI_REVIEW_LOADER=${loader}`,
         "-e", "AI_REVIEW_WORKSPACE=/work",
         "-e", "AI_REVIEW_IO=/io",
         "-e", "AI_REVIEW_FINDINGS=/io/findings.jsonl",

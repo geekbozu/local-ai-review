@@ -19,10 +19,10 @@ export const DEFAULTS = {
   defaultBackend: null,
   // The model this deployment reviews with, namespaced or bare. A repository can still name its own in .ai-review.json.
   model: null,
-  // Review, but do not post. The findings land in /data/logs with the transcript, and the ledger records "dry" so the
-  // same commit is still reviewed for real later.
   // The agent trace, kept after a review so "why did it say that" has an answer a week later. Age first, then count.
   sessions: { days: 30, max: 100 },
+  // Review, but do not post. The findings land in /data/logs with the transcript, and the ledger records "dry" so the
+  // same commit is still reviewed for real later.
   dryRun: false,
   // A container that never exits blocks the only worker there is, and a PR controls maxTurns and its own time budget.
   // The bound is the poller's: 0 means no bound, which is only sane when a person is watching.
@@ -92,6 +92,7 @@ export function validateSettings(raw, label = "service.json") {
     app: { ...DEFAULTS.app, ...(raw.app || {}) },
     trust: { ...DEFAULTS.trust, ...(raw.trust || {}) },
     admin: { ...DEFAULTS.admin, ...(raw.admin || {}) },
+    sessions: { ...DEFAULTS.sessions, ...(raw.sessions || {}) },
   };
   validate(settings, label);
   return settings;

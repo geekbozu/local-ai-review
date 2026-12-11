@@ -285,8 +285,6 @@ export async function run(options = {}) {
     AI_REVIEW_MAX_TURNS: String(config.maxTurns),
     AI_REVIEW_TIME_BUDGET_MIN: String(env.AI_REVIEW_TIME_BUDGET_MIN || config.timeBudgetMinutes),
     AI_REVIEW_CONTEXT_BUDGET: String(config.contextBudget),
-    // Recorded by the run, so a row says which isolation produced it.
-    AI_REVIEW_BOUNDARY: boundary,
     // A per-run token the loopback proxy accepts, standing where the real key would be.
     [apiKeyEnv]: proxy.token,
   };

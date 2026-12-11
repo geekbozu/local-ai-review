@@ -207,3 +207,17 @@ test("the launcher is a shell script a shell accepts, and it runs what follows",
   const out = execFileSync("sh", ["-c", launch], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15000 });
   assert.match(out, /AGENT_OK/, "the shell parsed the script and reached the exec");
 });
+
+// A nested settings object merges field by field: `app`, `trust` and `admin` did, `sessions` did not, so an operator setting one
+// retention key and keeping the other's default got "sessions.max must be an integer" instead of a running service.
+test("one retention key can be set without the other", async () => {
+  const { loadSettings } = await import("../src/service/settings.mjs");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+
+  const dir = mkdtempSync(join(tmpdir(), "sessions-"));
+  const base = { app: { id: 1 }, owners: ["someone"], repos: ["o/r"], backends: { s: { type: "none", baseUrl: "http://127.0.0.1:1/v1" } }, default: { model: "s/m" } };
+  writeFileSync(join(dir, "service.json"), JSON.stringify({ ...base, sessions: { days: 7 } }));
+  assert.deepEqual(loadSettings(dir).sessions, { days: 7, max: 100 }, "the unset one keeps its default");
+});

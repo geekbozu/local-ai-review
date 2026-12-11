@@ -27,7 +27,6 @@ git("commit", "-qm", "change");
 writeFileSync(
   join(work, ".ai-review.json"),
   JSON.stringify({
-    rules: [],
     severityFloor: "low",
     model,
     thinking,

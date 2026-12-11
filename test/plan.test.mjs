@@ -165,3 +165,17 @@ test("the extension registers exactly the declared tools, and its ending is term
   assert.equal(late.isError, true, "filing after the end is refused");
   assert.equal(late.terminate, true, "without inviting a retry");
 });
+
+// The gVisor bundle bound the run's io read-only and a comment said bubblewrap did the same. It did not: bubblewrap masked the
+// state directory and bound back the agent dir, the findings file and the socket, so the two fences gave the agent different
+// worlds - the event stream readable under one and gone under the other.
+test("both fences give the agent the run's io, read-only", () => {
+  const fenced = planFence({ ...base, boundary: "bwrap", hides: ["/data"], available: { bwrap: true } });
+  const ro = fenced.argv.flatMap((arg, i) => (arg === "--ro-bind" ? [fenced.argv[i + 1]] : []));
+  assert.ok(ro.includes(paths.io), "bubblewrap binds the run's io read-only");
+
+  const gvisor = planFence({ ...base, boundary: "gvisor", hides: ["/data"], available: { runsc: true } });
+  const spec = JSON.parse(readFileSync(join(paths.agentDir, "gvisor-bundle", "config.json"), "utf8"));
+  const io = spec.mounts.find((m) => m.destination === paths.io);
+  assert.deepEqual(io.options, ["rbind", "ro"], "and so does gVisor");
+});

@@ -129,6 +129,8 @@ export function planFence({
       hide: hides,
       argv,
       workspace,
+      // The run's io, read-only, as the gVisor bundle binds it: the event stream and the outcome are the record of the run.
+      readable: [io],
       // The socket sits in the state directory, which this fence masks, so it is bound back in with the other files.
       writable: writable(modelSocket),
       envForChild,

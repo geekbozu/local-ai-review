@@ -39,7 +39,7 @@ export function runscAvailable(runscPath = "runsc") {
 // bubblewrap, as before: the root is read read-only, the paths to hide are masked after the root bind (bwrap applies mounts
 // in order, so a mask before it is buried), and the workspace is bound last so a checkout under a masked parent stays
 // visible.
-export function sandboxArgv({ argv, workspace, writable = [], envForChild = {}, hide = [], noNetwork = false }) {
+export function sandboxArgv({ argv, workspace, writable = [], readable = [], envForChild = {}, hide = [], noNetwork = false }) {
   const args = [
     // --unshare-user with --unshare-net, not --unshare-net alone: bubblewrap configures the loopback of the namespace it
     // creates, and without a user namespace it fails with "loopback: Failed RTM_NEWADDR: No child processes". With both it
@@ -61,6 +61,9 @@ export function sandboxArgv({ argv, workspace, writable = [], envForChild = {}, 
   for (const [key, value] of Object.entries(envForChild || {})) {
     if (value !== undefined && value !== null) args.push("--setenv", key, String(value));
   }
+  // Paths the agent may read but not write: the run's io, which holds the event stream and the outcome. Read-only, and bound
+  // after the masks so a state directory that is otherwise hidden is still readable where it is meant to be.
+  for (const path of readable) args.push("--ro-bind", path, path);
   // The files the agent may write, bound individually: a writable directory would let it replace the event stream. bwrap
   // refuses a bind whose source does not exist ("Can't find source path"), so a missing findings file fails the whole run with
   // a message about mounts rather than about findings.
@@ -124,9 +127,9 @@ export function gvisorBundle({
       }),
     ],
     linux: {
-      // No network namespace here, and the argv says --network=host for the same reason: the model key never reaches the
-      // agent, it sees a loopback proxy in this process's namespace, so any isolation of the network cuts the agent off from
-      // the only route to a model.
+      // With a network the argv says --network=host: the model key never reaches the agent, it sees a loopback proxy in this
+      // process's namespace, so isolating the network would cut it off from the route to a model. With none, the argv says
+      // --network=none and the only route out is the unix socket bound into this bundle.
       namespaces: [
         // A user namespace is what makes the sandbox unprivileged, and it needs a mapping or runsc cannot set a uid at all:
         // rootless runsc fails with "unable to run a rootless container without userns", and a user namespace with no

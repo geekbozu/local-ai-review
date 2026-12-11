@@ -180,8 +180,8 @@ test("a folded finding is reported in the anchor, not as a review per push", asy
     await runPost(env(dir, "9c7c3a1"));
 
     assert.equal(requests.posted, undefined, "no review object for a folded finding");
-    assert.match(requests.created, /1 below the floor/, "the anchor row says so");
-    assert.match(requests.created, /<summary>1 below the floor<\/summary>/, "and the anchor names it");
+    assert.match(requests.created, /1 not posted/, "the anchor row says so");
+    assert.match(requests.created, /<summary>1 not posted<\/summary>/, "and the anchor names it");
     assert.match(requests.created, /\.single\(\) throws/, "with the finding's own words");
 
     const report = JSON.parse(requests.created ? "{}" : "{}");
@@ -211,5 +211,29 @@ test("a re-run posts nothing new and says the finding is already there", async (
     assert.equal(report.alreadyPresent, 1, "and it says the finding is already there");
     assert.equal(report.anchor, "unchanged", "the anchor was not rewritten");
     void out;
+  });
+});
+
+// `findings.jsonl` is a writable bind, and a hand-written line with a huge body reached the anchor: past GitHub's 65536-character
+// comment limit, the anchor POST threw, and because the anchor was written before the review the inline comments died with it.
+test("a hand-written finding cannot push the anchor past the comment limit", async () => {
+  await withStub(async ({ requests, env }) => {
+    const huge = { ...FINDING, severity: "low", body: "x".repeat(50_000), path: "p".repeat(5_000) };
+    await runPost(env(workspace(huge, "medium"), "9c7c3a1"));
+
+    assert.ok(requests.created, "the anchor was still posted");
+    assert.ok(requests.created.length < 60_000, `the anchor stays under the limit (${requests.created.length} chars)`);
+  });
+});
+
+// A re-review of the same commit in which the model files nothing is not evidence that the commit has no findings: the earlier
+// run's comment is still on the diff, and rewriting the row to "clean" makes the anchor contradict the pull request.
+test("a re-run that files nothing does not retract what the commit's review found", async () => {
+  await withStub(async ({ requests, env, state }) => {
+    await runPost(env(workspace(FINDING), "9c7c3a1"));
+    assert.match(requests.created, /\| `9c7c3a1` \| 1 inline comment \|/);
+
+    await runPost(env(workspace(null), "9c7c3a1"));
+    assert.match(state.anchor.body, /\| `9c7c3a1` \| 1 inline comment \|/, "the row still says what was found");
   });
 });

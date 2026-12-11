@@ -28,19 +28,23 @@ export function loadFindings(file) {
     });
 }
 
-// The identity of a finding for de-duplication: the line it lands on, its severity, and the first quoted line
-// without indentation. Identity used to be the raw quote, which is stricter than the anchor matcher — a run that
-// quoted `"npm:pi-background"` and a run that quoted it with its four leading spaces were two comments on one line.
-// The body is deliberately not in the key: the same defect in different words is the same defect. Severity is,
-// because a re-rating across the floor is a finding that just became visible and should post. Two distinct defects on
-// Two identities, because they answer two questions.
+// The identity of a finding, for de-duplication, and the two questions it has to answer are different.
 //
-// `marker` is what a re-run reads back, so it has to be stable across runs: path, line and severity. It used to hash the
-// body, which meant the same defect re-posted whenever the model reworded it — and the model rewords constantly.
-// `content` is what decides whether two filings inside ONE run are the same finding: the body is part of it, so two
-// different defects on one line both post, while the same finding filed twice does not.
+// `marker` is what a re-run reads back out of a comment, so it has to be stable across runs and must not change when the model
+// rewords: the model rewords constantly, and a body hash meant every reword posted a second comment at the same line. It is
+// path, line, severity and the finding's *name* - the label the model chooses for a defect and replaces by, so a re-filing of the
+// same defect keeps it and a second, different defect at the same line and severity gets its own. Without the name, that second
+// defect would be suppressed with no trace.
+//
+// `content` decides whether two filings inside ONE run are the same finding: the body is part of it, so two different defects on
+// one line both post, while the same finding filed twice does not.
+const label = (f) =>
+  normalise(String(f.name ?? "")).trim() || normalise(String(f.body ?? "").replace(/\s+/g, " ").trim());
 const place = (f, line) =>
-  createHash("sha256").update(`${normalise(f.path)}\u0000${line}\u0000${normalise(f.severity)}`).digest("hex").slice(0, 16);
+  createHash("sha256")
+    .update(`${normalise(f.path)}\u0000${line}\u0000${normalise(f.severity)}\u0000${label(f)}`)
+    .digest("hex")
+    .slice(0, 16);
 const content = (f, line) =>
   createHash("sha256")
     .update(`${normalise(f.path)}\u0000${line}\u0000${normalise(f.severity)}\u0000${normalise(String(f.body ?? "").replace(/\s+/g, " ").trim())}`)
@@ -325,10 +329,13 @@ export function anchorBody({ entries, cap = 10, total = entries.length, below = 
   // comments the anchor exists to prevent. The list is cumulative and keyed by commit, because a finding reported for commit A
   // has no other durable copy: dropping it when B is reviewed loses it silently.
   if (below.length) {
-    const recentBelow = below.slice(0, 6);
+    // Stored whole (bounded), rendered in full only for the first few: the summary counts what is stored, so a count can never
+    // exceed the list behind it.
+    const stored = below.slice(0, 20);
+    const recentBelow = stored.slice(0, 6);
     lines.push(
       "",
-      `<details><summary>${below.length} below the floor</summary>`,
+      `<details><summary>${stored.length} not posted</summary>`,
       "",
       ...recentBelow.map((d) => {
         const sev = d.severity ? `**${inline(d.severity, 40)}** ` : "";
@@ -336,10 +343,10 @@ export function anchorBody({ entries, cap = 10, total = entries.length, below = 
         const why = d.reason ? ` _(${inline(d.reason, 40)})_` : "";
         return `- \`${inline(d.sha || "?", 7)}\` ${sev}${where}${inline(d.body || "", 300)}${why}`;
       }),
-      below.length > recentBelow.length ? `- …and ${below.length - recentBelow.length} more` : "",
+      stored.length > recentBelow.length ? `- …and ${stored.length - recentBelow.length} more` : "",
       "",
       "</details>",
-      `<!-- ai-review:${ANCHOR}:below:${Buffer.from(JSON.stringify(recentBelow)).toString("base64url")} -->`,
+      `<!-- ai-review:${ANCHOR}:below:${Buffer.from(JSON.stringify(stored)).toString("base64url")} -->`,
     );
   }
 
@@ -365,7 +372,8 @@ export function anchorEntries(body) {
 
 // How many reviews this table has held, which is more than the rows it shows once the cap is reached.
 // The row that says what this commit's review found. `outsideAlreadyReported` counts findings the summary already carries from an
-// earlier run: they were found, and a re-run that suppresses the duplicate must not rewrite the row as "clean".
+// earlier run: they were found, and a re-run that suppresses the duplicate must not rewrite the row as "clean". `dropped` is
+// everything below a floor - severity or confidence - because the row is a count of findings that exist, not of one reason.
 export function anchorRow({ fresh = 0, skipped = 0, dropped = 0, outside = 0, outsideAlreadyReported = 0 }) {
   // The row describes the commit's review, not this run: a comment that was already there and one posted now both mean the commit
   // has one inline comment, so a re-run does not rewrite the row into "already posted" and the anchor stays as it was.
@@ -373,12 +381,12 @@ export function anchorRow({ fresh = 0, skipped = 0, dropped = 0, outside = 0, ou
   const found = inline + dropped + outsideAlreadyReported;
   const result = [
     inline ? `${inline} inline comment${inline === 1 ? "" : "s"}` : null,
-    dropped ? `${dropped} below the floor` : null,
+    dropped ? `${dropped} not posted` : null,
     outside + outsideAlreadyReported ? `${outside + outsideAlreadyReported} outside` : null,
   ]
     .filter(Boolean)
     .join(", ");
-  return { found, result, row: found || outside ? result : "clean" };
+  return { row: found || outside ? result : "clean" };
 }
 
 // Ours by name, and nothing if we cannot name ourselves: every identity check in this file fails closed, because a review body

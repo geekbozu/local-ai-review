@@ -76,6 +76,7 @@ test("an unknown path resolves to nothing", () => {
 const findings = [
   {
     path: "src/services/scores.ts",
+    name: "single-throws",
     quote: "  const { data } = await supabase.from('Scores').select('*').eq('audition_id', auditionId).single()",
     severity: "critical",
     confidence: 9,
@@ -195,16 +196,18 @@ test("a re-run does not re-post a reworded finding, and one run still posts two 
   const reworded = buildReview({ findings: [{ ...findings[0], body: "The same defect, in different words." }], diff: DIFF }).posted[0];
   assert.equal(original.marker, reworded.marker, "a reworded finding is the same comment across runs");
 
-  // Two different defects at one place are two comments inside one run — the body is what separates them there.
+  // Two different defects at one place are two comments, and they keep separate markers: a marker that only knows the place and
+  // the severity suppresses the second one on the next run, silently - no comment, no summary, and a row claiming a comment that
+  // is not there. The model names each defect and re-files by that name, so the name is what tells them apart across runs.
   const pair = buildReview({
     findings: [
-      { ...findings[0], body: "the builder is not awaited" },
-      { ...findings[0], body: "the error is discarded" },
+      { ...findings[0], name: "not-awaited", body: "the builder is not awaited" },
+      { ...findings[0], name: "error-discarded", body: "the error is discarded" },
     ],
     diff: DIFF,
   });
   assert.equal(pair.posted.length, 2, "two defects on one line both post");
-  assert.equal(pair.posted[0].marker, pair.posted[1].marker, "and share the place marker a re-run reads back");
+  assert.notEqual(pair.posted[0].marker, pair.posted[1].marker, "and each has its own marker for the next run to read");
 
   // The same finding filed twice in one run is one comment.
   const twice = buildReview({ findings: [findings[0], { ...findings[0] }], diff: DIFF });
@@ -624,7 +627,7 @@ test("an already-reported outside finding still counts as found", () => {
   const again = anchorRow({ outside: 0, outsideAlreadyReported: 1 });
   assert.equal(again.row, "1 outside", "a re-run that suppresses the duplicate says the same thing");
   assert.equal(anchorRow({}).row, "clean", "and a run that found nothing says clean");
-  assert.equal(anchorRow({ fresh: 2, dropped: 1 }).row, "2 inline comments, 1 below the floor");
+  assert.equal(anchorRow({ fresh: 2, dropped: 1 }).row, "2 inline comments, 1 not posted");
 });
 
 // An anchor written before the count marker existed carries its total in the header. Reading only the marker let the number go
@@ -678,6 +681,6 @@ test("the folded findings carry forward, keyed by commit", () => {
 // The row and the list say the same number: a count in the table that the anchor does not show is a claim about the anchor's own
 // contents that the anchor contradicts.
 test("the row counts what the anchor lists", () => {
-  assert.equal(anchorRow({ dropped: 2 }).row, "2 below the floor");
+  assert.equal(anchorRow({ dropped: 2 }).row, "2 not posted");
   assert.equal(anchorRow({ dropped: 0 }).row, "clean", "a drop that is not a finding is not counted");
 });

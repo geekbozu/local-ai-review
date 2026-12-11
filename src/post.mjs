@@ -127,9 +127,9 @@ async function main() {
     { login: me },
   );
   const outside = unplaced.filter((u) => !wasReported(existing, u.marker, u.body));
-  // A marker that already exists is only a duplicate if the words agree — for the inline channel and the summary channel
-  // alike. The marker is a place, and a later run can find a different defect at the same one; suppressing that loses a
-  // real finding with no trace.
+  // The inline channel treats the marker as identity: place, severity and the model's own name for the defect, which a re-filing
+  // keeps and which distinguishes two defects at one line. The summary channel keeps the word comparison, because a body there is
+  // the only copy of an outside-the-diff finding and its marker is not tied to a line.
   // A shared marker is a shared place and severity, and the model rewords constantly: requiring the words to agree too meant a
   // paraphrase of one defect posted a second comment at the same line on every push. The word check stays for the outside
   // channel, where the body is the only copy of the finding and the marker is not tied to a line.
@@ -182,35 +182,39 @@ async function main() {
   // Ours by name, and nothing is adopted if we cannot name ourselves: `existingMarkers` fails closed for the same reason, and a
   // null identity here meant PATCHing a comment a stranger wrote, which is the opposite of what the marker is for.
   // The newest one: issue comments are listed oldest first, and a pull request can accumulate more anchors than one page holds.
-  const anchorNow = me
-    ? [...issueComments].reverse().find((c) => String(c.body || "").includes(`ai-review:${ANCHOR}`) && c.user?.login === me)
-    : null;
-  const earlier = anchorEntries(anchorNow?.body);
+  const anchors = me
+    ? issueComments.filter((c) => String(c.body || "").includes(`ai-review:${ANCHOR}`) && c.user?.login === me)
+    : [];
+  const anchorNow = anchors.length ? anchors[anchors.length - 1] : null;
+  const anchorStale = anchors.slice(0, -1);
+  // Rows and folded findings from every anchor of ours: a second anchor must not hide the first one's history.
+  const earlier = anchors.flatMap((a) => anchorEntries(a.body));
   // A commit appears once: a re-review of the same commit replaces its row, because a commit is what was reviewed and
   // two rows for it would say the same thing twice. The total comes from the marker, so the cap on visible rows does not
   // make the count wrong.
   const isNew = !earlier.some((e) => String(e.sha).slice(0, 7) === sha);
-  const entries = [{ sha, result: row }, ...earlier.filter((e) => String(e.sha).slice(0, 7) !== sha)];
-  const total = Math.max(anchorTotal(anchorNow?.body, earlier) + (isNew ? 1 : 0), entries.length);
+  // A re-run that files nothing is not evidence that the commit has no findings: the earlier run's comment is still on the diff,
+  // so the row keeps saying what was found. Only a run that actually found nothing writes "clean" over a row that did.
+  const previousRow = earlier.find((e) => String(e.sha).slice(0, 7) === sha);
+  const rowForCommit = row === "clean" && previousRow && previousRow.result !== "clean" ? previousRow.result : row;
+  const entries = [{ sha, result: rowForCommit }, ...earlier.filter((e) => String(e.sha).slice(0, 7) !== sha)];
+  const total = Math.max(...anchors.map((a) => anchorTotal(a.body)), earlier.length) + (isNew ? 1 : 0);
   // Keyed by commit and carried forward: the folded list is cumulative, because the review body that would otherwise hold these
   // findings is only posted when there is something inline to say.
+  // Every field capped before it is stored: `findings.jsonl` is a writable bind, and one hand-written line with a 50 KB severity
+  // used to reach the anchor, exceed GitHub's 65536-character comment limit, and - because the anchor was written first - kill the
+  // inline comments and the summary with it.
+  const cap = (value, limit) => String(value ?? "").slice(0, limit);
   const folded = [
-    ...belowFloor.map((d) => ({ sha, reason: d.reason, severity: d.severity, path: d.path, body: d.body })),
-    ...anchorBelow(anchorNow?.body),
+    ...belowFloor.map((d) => ({
+      sha: cap(sha, 7),
+      reason: cap(d.reason, 40),
+      severity: cap(d.severity, 40),
+      path: cap(d.path, 200),
+      body: cap(d.body, 300),
+    })),
+    ...anchors.flatMap((a) => anchorBelow(a.body)),
   ].filter((item, index, all) => all.findIndex((other) => other.sha === item.sha && other.path === item.path && other.body === item.body) === index);
-  const anchorText = anchorBody({ entries, total, below: folded });
-  if (!me) {
-    // Fail closed rather than duplicate: an unidentified run cannot tell its own comment from a stranger's, and one anchor per
-    // run is worse than none.
-    console.error("post: no bot identity, so the anchor was left alone");
-  } else if (anchorNow) {
-    if (anchorNow.body !== anchorText) {
-      await api(`/repos/${repo}/issues/comments/${anchorNow.id}`, { method: "PATCH", body: JSON.stringify({ body: anchorText }) });
-    }
-  } else {
-    await api(`/repos/${repo}/issues/${pr}/comments`, { method: "POST", body: JSON.stringify({ body: anchorText }) });
-  }
-
   // The inline comments ride on a review, and a review is one object per POST — so the summary goes up first and the
   // comments follow. Otherwise the comment that summarises the pass sits below every line it summarises.
   // The summary carries what the inline channel cannot: findings the diff cannot hold. What is below the floor goes in the
@@ -221,6 +225,24 @@ async function main() {
       method: "POST",
       body: JSON.stringify({ event: "COMMENT", body, comments }),
     });
+  }
+
+  const anchorText = anchorBody({ entries, total, below: folded });
+  if (!me) {
+    // Fail closed rather than duplicate: an unidentified run cannot tell its own comment from a stranger's, and one anchor per
+    // run is worse than none.
+    console.error("post: no bot identity, so the anchor was left alone");
+  } else if (anchorNow) {
+    if (anchorNow.body !== anchorText) {
+      await api(`/repos/${repo}/issues/comments/${anchorNow.id}`, { method: "PATCH", body: JSON.stringify({ body: anchorText }) });
+    }
+    // Older anchors of ours are stale - two comments claiming different totals for one pull request is worse than one - and they
+    // are ours to delete, matched by the marker and our own login.
+    for (const stale of anchorStale) {
+      await api(`/repos/${repo}/issues/comments/${stale.id}`, { method: "DELETE" }).catch(() => {});
+    }
+  } else {
+    await api(`/repos/${repo}/issues/${pr}/comments`, { method: "POST", body: JSON.stringify({ body: anchorText }) });
   }
 
   const report = {

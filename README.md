@@ -66,8 +66,8 @@ is reported there too, with its path.
 - **A locked sandbox cannot install anything.** `agentNetwork: "socket"` — the default — gives the agent no network at
   all, so `npm install` and network tests fail; the prompt says so and the agent reports what it could not run.
   `agentNetwork: "full"` is the alternative and shares this container's network.
-- **Rule files come from the pull request's checkout**, so a pull request can write rules that steer its own review.
-  Deliberate, and tracked in [Deferred](docs/deferred.md).
+- **Rules are not read.** A repository's own standards are not injected into the review yet: the plugin that did it needed a git
+  fetch, and the agent has no network. [Deferred](docs/deferred.md) has the constraints the rewrite has to meet.
 - **Retries, not certainties.** A review that fails is retried on a backoff ladder and gives up after eight attempts.
 
 ## More

@@ -152,7 +152,7 @@ export async function main({ log = console.error, once = false, data = "/data" }
   // when it cannot. This only says which one was asked for.
   if (settings.boundary === "gvisor") log("[start] boundary: gVisor (runsc) around the agent");
   else if (settings.boundary === "bwrap") log("[start] boundary: bubblewrap inside this container");
-  else log("[start] boundary: none - the agent runs unfenced. Development only.");
+  else throw new Error(`boundary must be "gvisor" or "bwrap"; got ${JSON.stringify(settings.boundary)}`);
 
   // A listening server keeps the process alive; --once is one tick and an exit, so no API in that mode.
   if (settings.admin.port && !once) admin({ getSettings: () => settings, dir: settings.workdir, reload, ledger, force, log });

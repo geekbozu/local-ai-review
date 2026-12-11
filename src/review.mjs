@@ -114,8 +114,8 @@ export async function run(options = {}) {
       config.thinking = deployment.sampling.thinking;
     }
   }
-  // The deployment states the boundary it provided: "container" when this process already runs under gVisor, "bwrap" when
-  // bubblewrap is the fence, "none" on a development machine.
+  // The deployment states the boundary it provided: "gvisor" when the service invokes runsc for the agent, "bwrap" when
+  // bubblewrap is the fence inside the container. There is no "none": an unfenced run is a test seam, not a setting.
   const declared = ["bwrap", "gvisor"].includes(deployment?.sandbox) ? deployment.sandbox : null;
   // The fence is the deployment's word, or the default. It is never the repository's: `.ai-review.json` is written
   // by the pull request under review, and a pull request must not choose the thing that contains it.

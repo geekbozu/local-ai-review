@@ -3,9 +3,9 @@
 // Stage, review, post, clean — in that order, and the clean happens whatever else did. Each review clones the repository
 // into its own folder and deletes the folder afterwards: nothing outlives a review but the log.
 //
-// The review is a child process of this service. The deployment names the boundary it provides: `container` (gVisor, the
-// default), `bwrap` (bubblewrap inside a plain container), `none` (a development machine). The agent runs as a different
-// uid from this process in every one of them.
+// The review is a child process of this service, fenced by the boundary the deployment names: `gvisor` (runsc around the
+// agent, the default) or `bwrap` (bubblewrap inside this container). The same uid runs both: an unprivileged process cannot
+// change uid, so what separates them is the sandbox.
 //
 // Review and post are two processes, because the review must not hold a posting credential. A model that never answers
 // makes review.mjs exit 0 as a skip (a dead box is not a broken review), so a skip has to be read

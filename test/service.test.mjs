@@ -584,3 +584,22 @@ test("age is measured from the last update, so a long-lived branch is still revi
   assert.equal(skipped.length, 1);
   assert.equal(skipped[0].reason, "untouched for 720 minutes");
 });
+
+// The allowlist compared logins exactly while every other trust rule lowercased them, so `owners: ["Acme"]` refused `acme` - an
+// allowlist that does not allow the account it names.
+test("the owner allowlist compares logins the way GitHub does", async () => {
+  const { ownerAllowed } = await import("../src/service/github.mjs");
+  assert.equal(ownerAllowed({ owners: ["Acme"], account: "acme" }), true, "case does not decide who owns a repository");
+  assert.equal(ownerAllowed({ owners: ["Acme"], account: "acme-corp" }), false, "and a different account is still refused");
+  assert.equal(ownerAllowed({ owners: [], account: "stranger" }), true, "empty owners serves every installation");
+  assert.equal(ownerAllowed({ owners: ["acme"], allowAnyInstallation: true, account: "stranger" }), true, "and the flag means it");
+});
+
+// A setting the client was built with, that the rebuild check does not compare, is a setting that waits for a container restart.
+test("a changed installation policy rebuilds the GitHub client", async () => {
+  const { sameGithubClient } = await import("../src/service/main.mjs");
+  const base = { app: { id: 1, keyFile: "/data/app.pem" }, owners: ["acme"], allowAnyInstallation: false };
+  assert.equal(sameGithubClient(base, { ...base }), true, "an unchanged deployment keeps its cached tokens");
+  assert.equal(sameGithubClient(base, { ...base, allowAnyInstallation: true }), false, "flipping the policy must rebuild it");
+  assert.equal(sameGithubClient(base, { ...base, owners: ["other"] }), false, "and so must a different allowlist");
+});

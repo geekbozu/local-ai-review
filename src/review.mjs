@@ -464,10 +464,9 @@ export async function run(options = {}) {
     rmSync(agentDir, { recursive: true, force: true });
   } catch {}
 
-  // A stalled run is not a review: it ends in thought rather than in finish_review, so nothing it filed was concluded.
-  // Written as a failure because that is the only shape the poster understands, and because a stall has to retry.
-  const outcome = result?.outcome ?? "reported";
-  writeOutcome({ ok: outcome !== "stalled", outcome, ...(outcome === "stalled" ? { reason: "the review stalled" } : {}) });
+  // A stall throws above rather than reaching here, and the worker retries it from the thrown error. What arrives at this line
+  // is a review that concluded, so the outcome file says so.
+  writeOutcome({ ok: true, outcome: result?.outcome ?? "reported" });
   console.log(JSON.stringify({ ...result, config: undefined }));
 
   // Errors that the agent recovered from are reported and not fatal: a review that lost one request and finished is a

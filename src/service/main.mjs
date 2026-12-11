@@ -17,6 +17,17 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // `data` has no default because it is not configuration: the entrypoint below passes the mount, and a test passes its own
 // directory. There is no environment variable and no flag, so nothing in a deployment can point the state anywhere else.
+// What the GitHub client was built from. A value it holds and this does not is a setting the running client never sees, which is
+// how `allowAnyInstallation` was applied on the next container rather than on the next poll.
+export function sameGithubClient(previous, settings) {
+  return (
+    settings.app.id === previous.app.id &&
+    settings.app.keyFile === previous.app.keyFile &&
+    String(settings.owners) === String(previous.owners) &&
+    Boolean(settings.allowAnyInstallation) === Boolean(previous.allowAnyInstallation)
+  );
+}
+
 export async function main({ log = console.error, once = false, data = "/data" } = {}) {
   // The default above is the mount and the only sane deployment value; everything below works from `data`.
   // Read once to fail early on a bad file, then kept current: the admin API edits the file and the loop picks it up on the
@@ -47,12 +58,7 @@ export async function main({ log = console.error, once = false, data = "/data" }
     settings = loadSettings(data);
     // Rebuild the client only when what it holds changed. It caches one installation token per installation, and rebuilding
     // it every tick minted a new token every tick - one needless API call per poll, per installation, forever.
-    const appChanged =
-      !gh ||
-      settings.app.id !== previous.app.id ||
-      settings.app.keyFile !== previous.app.keyFile ||
-      String(settings.owners) !== String(previous.owners);
-    if (appChanged) gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, allowAnyInstallation: settings.allowAnyInstallation, log });
+    if (!gh || !sameGithubClient(previous, settings)) gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, allowAnyInstallation: settings.allowAnyInstallation, log });
     run = worker({ settings, tokenFor, loginFor: () => gh.botLogin(), log });
     return settings;
   };
@@ -148,7 +154,7 @@ export async function main({ log = console.error, once = false, data = "/data" }
   else if (settings.boundary === "bwrap") log("[start] boundary: bubblewrap inside this container");
   else log("[start] boundary: none - the agent runs unfenced. Development only.");
 
-  // A listening server keeps the process alive;  // A listening server keeps the process alive; --once is one tick and an exit, so no API in that mode.
+  // A listening server keeps the process alive; --once is one tick and an exit, so no API in that mode.
   if (settings.admin.port && !once) admin({ getSettings: () => settings, dir: settings.workdir, reload, ledger, force, log });
 
   // A comment that mentions the bot, from somebody the deployment trusts, is a request. Only comments newer than the last

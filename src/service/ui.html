@@ -458,6 +458,9 @@ function activityRow(row) {
 }
 
 function render() {
+  // Every element here reads `health` and `config`. The chips are clickable before a token has loaded anything, and a future
+  // handler will be too, so the guard belongs at the top of the render rather than in each caller.
+  if (!state.health || !state.config) return;
   const { health, config, ledger } = state;
   const rows = Object.entries(ledger).map(([key, v]) => ({ key, pr: Number(key.split("#")[1]), ...v }));
 

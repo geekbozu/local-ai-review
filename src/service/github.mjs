@@ -21,6 +21,14 @@ export function appJwt(appId, privateKey, now = Date.now()) {
   return `${header}.${payload}.${signer.sign(privateKey, "base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
 }
 
+// GitHub logins are case-insensitive: `owners: ["Acme"]` refusing `acme` is an allowlist that does not allow the account it names.
+// Empty owners means every installation, unless the deployment said so explicitly either way.
+export function ownerAllowed({ owners = [], allowAnyInstallation = false, account = "" }) {
+  if (allowAnyInstallation || !owners.length) return true;
+  const allowed = owners.map((owner) => String(owner).toLowerCase());
+  return allowed.includes(String(account).toLowerCase());
+}
+
 export function github({ appId, keyFile, owners = [], allowAnyInstallation = false, log = console.error }) {
   const key = readFileSync(keyFile);
   // One token per installation: a repo in another org belongs to another installation, and that installation's token is
@@ -53,7 +61,7 @@ export function github({ appId, keyFile, owners = [], allowAnyInstallation = fal
     if (!res.ok) throw new Error(`GitHub answered ${res.status} asking for the installation of ${repo}: ${res.body.slice(0, 160)}`);
     const installation = JSON.parse(res.body);
     const account = installation.account?.login ?? "";
-    if (!allowAnyInstallation && owners.length && !owners.includes(account)) {
+    if (!ownerAllowed({ owners, allowAnyInstallation, account })) {
       throw new Error(
         `${repo} belongs to ${account || "an unknown account"}, which is not in owners; refusing to review it`,
       );

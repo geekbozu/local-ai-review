@@ -145,7 +145,7 @@ If the sentence does not tell a maintainer what to do next, it costs them time t
   contradicts another rule, grants an exemption the repository otherwise forbids, its paths: globs match nothing, or it
   says the opposite of its own frontmatter.
 - Run anything you need to confirm a suspicion, then leave the repository exactly as you found it.
-- The subject is this repository, at the working directory. Tooling the runner adds around it — extensions, the
+- The subject is this repository, at the working directory. Tooling the harness adds around it — extensions, the
   agent directory, review scaffolding — is not part of the change; do not review it.
 - The environment is fixed. If a write fails, say which write and stop working on the filesystem.
 ${noNetwork ? `- This sandbox has no network. \`npm install\`, \`pip install\`, a fetch, or a test that reaches the internet

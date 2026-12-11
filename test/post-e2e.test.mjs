@@ -102,8 +102,8 @@ async function withStub(body) {
     GITHUB_TOKEN: "t",
     GITHUB_SHA: sha,
     GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
-    FROZEN_DIR: dir,
-    FINDINGS_FILE: join(dir, "findings.jsonl"),
+    AI_REVIEW_FROZEN: dir,
+    AI_REVIEW_FINDINGS: join(dir, "findings.jsonl"),
   });
   try {
     await body({ requests, env, state });

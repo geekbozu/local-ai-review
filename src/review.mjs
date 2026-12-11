@@ -27,8 +27,8 @@ import { runAgent } from "./steps/agent-run.mjs";
 const PI_RULES = process.env.PI_RULES || "git:github.com/code-yeongyu/pi-rules@96b65ff340de262e4fd7c09b191b97b5f3e67a19";
 import { riskHints } from "./lib/triage.mjs";
 
-// A checkout the runner owns can be owned by someone else when a previous run chowned it, and git then refuses with
-// "detected dubious ownership" â€” which reads as "not a git repository". We are the process that checked this tree out,
+// A checkout this process owns can be owned by someone else when a previous run chowned it, and git then refuses with
+// "detected dubious ownership" — which reads as "not a git repository". We are the process that checked this tree out,
 // so trust it explicitly rather than depend on who owns it.
 const git = (args, dir = process.cwd()) =>
   new Promise((resolve, reject) => {
@@ -44,7 +44,7 @@ const git = (args, dir = process.cwd()) =>
 // afterwards was a JSONL file on a runner that no longer exists. This prints as it goes and the same numbers go to
 // the step summary, so a log answers "was it working" without a re-run.
 
-// The workflow. `options` is the seam tests use â€” a stand-in client, or a dry run that stops before the model. It is a
+// The workflow. `options` is the seam tests use — a stand-in client, or a dry run that stops before the model. It is a
 // function argument and never an environment variable: a flag that can switch the sandbox off is a flag that eventually
 // gets set, and nothing in the environment should be able to do that.
 export async function run(options = {}) {
@@ -52,7 +52,7 @@ export async function run(options = {}) {
   const sandbox = options.sandbox !== false;
 
   // AI_REVIEW_ALLOW_DEFAULTS is the service saying it chose this repository: a repository that never opted in is still
-  // reviewed, with defaults. The action keeps the opt-in, because any repository can add a workflow.
+  // reviewed, with defaults. The opt-in is the repository's own config file.
   // The service names the base commit, so the repository's settings are the ones on the base branch: a pull request that
   // changes the rules, the instructions or the budget must not be reviewed under its own version.
   // process.cwd(), not the workspace constant: this runs before that is read, and the checkout is the cwd in both the
@@ -71,10 +71,10 @@ export async function run(options = {}) {
     return { skipped: "not opted in" };
   }
 
-  const baseRef = env.BASE_REF || "origin/main";
-  // The repo's config wins: a workflow input is a deployment default for every repo that runs the action, while
+  const baseRef = env.AI_REVIEW_BASE_REF || "origin/main";
+  // The repo's config wins: the deployment's model is a default for every repository it serves, while
   // `model` in .ai-review.json is one repository saying "this one". The old order made the config unreachable,
-  // because the workflow always supplies its default and an env var that is always set is not a fallback.
+  // because the deployment always supplies its default and an env var that is always set is not a fallback.
   // A model the service resolved is final: it already turned `swap/qwen4` into a model on a named backend, and the
   // repository's namespaced name would address a place the backend does not know.
   const model = env.AI_REVIEW_MODEL_RESOLVED || config.model || env.AI_REVIEW_MODEL;
@@ -85,11 +85,11 @@ export async function run(options = {}) {
   if (!env[apiKeyEnv]) throw new Error(`${apiKeyEnv} is empty; the endpoint needs a key`);
 
   // What holds the agent in. The launcher is trusted and says so in a file next to the run — the service always writes
-  // one, and a workflow does not — so the choice is configuration rather than an environment variable that can be set by
+  // one, and a deployment does not — so the choice is configuration rather than an environment variable that can be set by
   // accident. A repository can ask for a stricter boundary than it is given, never a looser one.
   const deployment = (() => {
     try {
-      return JSON.parse(readFileSync(join(env.RUNNER_TEMP || "", "deployment.json"), "utf8"));
+      return JSON.parse(readFileSync(join(env.AI_REVIEW_IO || "", "deployment.json"), "utf8"));
     } catch {
       return null;
     }
@@ -114,16 +114,16 @@ export async function run(options = {}) {
   // The fence is checked where it is built, below: each one refuses when it cannot be established.
 
   // The child never sees the endpoint key: it sees a loopback proxy that holds it.
-  // Not process.cwd(): a composite action's working directory is the caller's, and relying on it produced
-  // "git diff ...: warning: Not a git repository" on a run whose checkout had succeeded. GITHUB_WORKSPACE is the
+  // Not process.cwd(): the working directory belongs to whoever spawned this process, and relying on it produced
+  // "git diff ...: warning: Not a git repository" on a run whose checkout had succeeded. AI_REVIEW_WORKSPACE is the
   // checkout, and the line below makes the difference visible when they disagree.
-  const workspace = env.GITHUB_WORKSPACE || process.cwd();
+  const workspace = env.AI_REVIEW_WORKSPACE || process.cwd();
 
   // The agent's network, from the deployment. "socket" gives it no interface at all and one unix socket as its route out;
   // "full" gives it this container's network, which also reaches the admin API. A repository cannot choose, because its
   // config arrives with the pull request being reviewed.
   const noNetwork = String(env.AI_REVIEW_AGENT_NETWORK || "socket") !== "full";
-  const ioDir = env.RUNNER_TEMP || join(workspace, "..", "io");
+  const ioDir = env.AI_REVIEW_IO || join(workspace, "..", "io");
   const modelSocket = noNetwork ? join(ioDir, "model.sock") : null;
   const relayPort = Number(env.AI_REVIEW_RELAY_PORT || 47821);
 
@@ -135,7 +135,7 @@ export async function run(options = {}) {
     ...(modelSocket ? { socketPath: modelSocket } : {}),
   });
 
-  const tempRoot = env.RUNNER_TEMP || tmpdir();
+  const tempRoot = env.AI_REVIEW_IO || tmpdir();
   console.error(`[ai-review] workspace ${workspace} (cwd ${process.cwd()}), git repo: ${existsSync(join(workspace, ".git"))}`);
   const diff = await git(["diff", "-U10", `${baseRef}...HEAD`], workspace);
   const files = parseDiff(diff);
@@ -178,7 +178,7 @@ export async function run(options = {}) {
   // behaviour (model, samplers, budget) stays whatever the checkout says; this is only the part that judges it.
   const basePolicy = loadConfigFromRef(baseRef, workspace);
 
-  const frozenDir = env.FROZEN_DIR || join(tempRoot, "ai-review-frozen");
+  const frozenDir = env.AI_REVIEW_FROZEN || join(tempRoot, "ai-review-frozen");
   const head = (await git(["rev-parse", "HEAD"], workspace)).trim();
   rmSync(frozenDir, { recursive: true, force: true });
   mkdirSync(frozenDir, { recursive: true });
@@ -217,7 +217,7 @@ export async function run(options = {}) {
   });
   console.error(
     `[ai-review] model ${model} (from ${config.model ? "config" : "the action input"}) Â· ` +
-      `${touched.length} file(s), ${hints.highRisk.length} in a high-risk area â€” budget ${config.maxTurns} turns â€” ` +
+      `${touched.length} file(s), ${hints.highRisk.length} in a high-risk area — budget ${config.maxTurns} turns — ` +
       "rules: read from the working tree, not pinned",
   );
 
@@ -255,11 +255,11 @@ export async function run(options = {}) {
   const systemPromptFile = join(agentDir, "reviewer.md");
   writeFileSync(systemPromptFile, prompt);
 
-  const findingsFile = env.FINDINGS_FILE || join(tmpdir(), `ai-review-findings-${process.pid}.jsonl`);
-  const promptFile = env.PROMPT_FILE || join(tmpdir(), `ai-review-prompt-${process.pid}.txt`);
-  const transcriptFile = env.TRANSCRIPT_FILE || join(tmpdir(), `ai-review-transcript-${process.pid}.md`);
+  const findingsFile = env.AI_REVIEW_FINDINGS || join(tmpdir(), `ai-review-findings-${process.pid}.jsonl`);
+  const promptFile = env.AI_REVIEW_PROMPT || join(tmpdir(), `ai-review-prompt-${process.pid}.txt`);
+  const transcriptFile = env.AI_REVIEW_TRANSCRIPT || join(tmpdir(), `ai-review-transcript-${process.pid}.md`);
   writeFileSync(promptFile, prompt);
-  const eventsFile = env.EVENTS_FILE || join(tmpdir(), `ai-review-events-${process.pid}.jsonl`);
+  const eventsFile = env.AI_REVIEW_EVENTS || join(tmpdir(), `ai-review-events-${process.pid}.jsonl`);
 
   const args = [
     "-p",
@@ -269,8 +269,8 @@ export async function run(options = {}) {
     "--no-extensions", // the checkout must not supply executable extensions
     "--thinking", config.thinking,
     // Plain tool names replace the whole selection, and a custom tool that is not named is silently absent.
-    // codemode lets the agent do several lookups in one turn â€” grep a name across four files, filter the result,
-    // then read the two lines that mattered â€” instead of a round trip each. On a device that serves one request at a
+    // codemode lets the agent do several lookups in one turn — grep a name across four files, filter the result,
+    // then read the two lines that mattered — instead of a round trip each. On a device that serves one request at a
     // time, turns are the expensive unit.
     // Only the reporting contract is declared. Every data tool - read, bash, grep, find, ls - is reachable from a
     // codemode script, and a script is one turn. Enabling codemode was not enough: a model with bash in front of it uses
@@ -317,7 +317,7 @@ export async function run(options = {}) {
   const tempDir = dirname(findingsFile);
   const piArgv = options.clientArgv || [resolveExecutable(env.PI_BIN || "pi")];
   const piBin = piArgv[0];
-  // The whole environment the child gets. `--clearenv` means this list is all there is: no PATH from the runner, no
+  // The whole environment the child gets. `--clearenv` means this list is all there is: no PATH from this process, no
   // key, no token, nothing inherited by accident.
   const childEnv = {
     PATH: [dirname(piBin), "/usr/local/sbin", "/usr/local/bin", "/usr/bin", "/bin"].join(delimiter),
@@ -424,7 +424,7 @@ export async function run(options = {}) {
   writeFileSync(transcriptFile, renderTranscript(Buffer.concat(events).toString("utf8").split(String.fromCharCode(10))));
 
   // A run that produces nothing must say why in the log. Without this, "0 findings" is indistinguishable from
-  // "the endpoint refused, the model was not loaded, or the model refused" â€” and all three read as a clean review.
+  // "the endpoint refused, the model was not loaded, or the model refused" — and all three read as a clean review.
   const decoded = Buffer.concat(events)
     .toString("utf8")
     .split(String.fromCharCode(10))
@@ -545,9 +545,9 @@ export async function run(options = {}) {
     );
   }
 
-  // Nothing the run created should outlive it. The proxy is unref'd, so it cannot hold the process open â€” that was the
-  // difference between a review that finishes and a job that hangs until it is cancelled â€” and the per-job agent dir is
-  // removed rather than left in the runner's temp for the next job to find.
+  // Nothing the run created should outlive it. The proxy is unref'd, so it cannot hold the process open — that was the
+  // difference between a review that finishes and a process that hangs until it is killed — and the per-run agent dir is
+  // removed rather than left in the temp root for the next run to find.
   try {
     proxy.server.close();
   } catch {}
@@ -567,9 +567,9 @@ export async function run(options = {}) {
 }
 
 // pathToFileURL, not string surgery: a path with a space or a `#` in it makes the hand-built form disagree with
-// import.meta.url, and the runner then silently does nothing. post.mjs has used this form for the same reason.
+// import.meta.url, and a spawn then silently does nothing. post.mjs has used this form for the same reason.
 
-// Failures this action cannot fix: the device is down, the model is not loaded, the network dropped, or the client ran out
+// Failures this run cannot fix: the device is down, the model is not loaded, the network dropped, or the client ran out
 // of patience. A red X for one of these is a claim about the action that is not true -- and it trains a reader to ignore
 // red, which is how a real failure gets missed. The workflow decides what to do with "skipped"; the action only says so.
 const ENVIRONMENTAL = [

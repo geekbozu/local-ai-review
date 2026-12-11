@@ -147,7 +147,7 @@ export async function runAgent({ argv, childEnv = null, eventsFile, transcriptFi
       stopping = true;
       console.error(`[ai-review] ${signal}: stopping the agent and rendering what it had`);
   
-      // Clean up here rather than relying on a later step: a cancelled job races the runner's grace period, and the
+      // Clean up here rather than relying on a later caller: a killed review races the caller's grace period, and the
       // one thing that makes a killed review useful is the transcript of what it managed.
       try {
         child.kill(signal);

@@ -35,13 +35,13 @@ const tempRepo = () => {
 // Paths come from the environment in production; here they point at a temporary repository, and are restored afterwards.
 const withRepo = async (repo, fn) => {
   const keys = [
-    "GITHUB_WORKSPACE",
-    "RUNNER_TEMP",
-    "BASE_REF",
-    "FINDINGS_FILE",
-    "EVENTS_FILE",
-    "PROMPT_FILE",
-    "TRANSCRIPT_FILE",
+    "AI_REVIEW_WORKSPACE",
+    "AI_REVIEW_IO",
+    "AI_REVIEW_BASE_REF",
+    "AI_REVIEW_FINDINGS",
+    "AI_REVIEW_EVENTS",
+    "AI_REVIEW_PROMPT",
+    "AI_REVIEW_TRANSCRIPT",
     "PI_CODING_AGENT_DIR",
     "AI_REVIEW_BASE_URL",
     "AI_REVIEW_API_KEY",
@@ -50,13 +50,13 @@ const withRepo = async (repo, fn) => {
   const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
   const cwd = process.cwd();
   Object.assign(process.env, {
-    GITHUB_WORKSPACE: repo,
-    RUNNER_TEMP: repo,
-    BASE_REF: "origin/main",
-    FINDINGS_FILE: join(repo, "findings.jsonl"),
-    EVENTS_FILE: join(repo, "events.jsonl"),
-    PROMPT_FILE: join(repo, "prompt.txt"),
-    TRANSCRIPT_FILE: join(repo, "transcript.md"),
+    AI_REVIEW_WORKSPACE: repo,
+    AI_REVIEW_IO: repo,
+    AI_REVIEW_BASE_REF: "origin/main",
+    AI_REVIEW_FINDINGS: join(repo, "findings.jsonl"),
+    AI_REVIEW_EVENTS: join(repo, "events.jsonl"),
+    AI_REVIEW_PROMPT: join(repo, "prompt.txt"),
+    AI_REVIEW_TRANSCRIPT: join(repo, "transcript.md"),
     PI_CODING_AGENT_DIR: join(repo, ".pi-cache"),
     AI_REVIEW_BASE_URL: "http://127.0.0.1:9/v1",
     AI_REVIEW_API_KEY: "test",

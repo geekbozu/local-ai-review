@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 export function seedAgentDir() {
   const cache = process.env.PI_CODING_AGENT_DIR;
-  const dir = join(process.env.RUNNER_TEMP || tmpdir(), `ai-review-agent-${process.pid}`);
+  const dir = join(process.env.AI_REVIEW_IO || tmpdir(), `ai-review-agent-${process.pid}`);
   mkdirSync(dir, { recursive: true });
   if (cache && cache !== dir && existsSync(cache)) {
     try {
@@ -21,7 +21,7 @@ export function seedAgentDir() {
 }
 
 export function writeAgentDir({ model, baseUrl, apiKeyEnv, settings }) {
-  // Supplied by the action when the runner keeps a directory between jobs, so pi's `-e` package cache persists.
+  // Set by the worker so pi's `-e` package cache survives between runs on the same host.
   const dir = process.env.PI_CODING_AGENT_DIR || join(tmpdir(), `ai-review-agent-${process.pid}`);
   mkdirSync(dir, { recursive: true });
 

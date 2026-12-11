@@ -7,7 +7,7 @@
 //
 // The defaults are domain words that mean the same thing everywhere — authentication, money, migrations, secrets.
 // Anything that names a layout ("src/services", "functions/", a rules directory) belongs in the repository's own
-// `.ai-review.json` under `riskHints`, because this action is meant to work in a repo it has never seen.
+// `.ai-review.json` under `riskHints`, because this runs against a repository it has never seen.
 
 const DEFAULT_HINTS = [
   /\bmigrations?\b/i,

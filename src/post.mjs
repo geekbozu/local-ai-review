@@ -28,14 +28,14 @@ async function api(path, init = {}) {
   return text ? JSON.parse(text) : null;
 }
 
-// BASE_REF is the complete ref: "origin/main", not "main". Both callers used to disagree about that, which produced
+// AI_REVIEW_BASE_REF is the complete ref: "origin/main", not "main". Both callers used to disagree about that, which produced
 // `origin/origin/main` in a log and nothing else to go on. Fail with the value in the message instead.
 const resolveBase = (ref) => {
   const candidate = ref.includes("/") ? ref : `origin/${ref}`;
   try {
     execFileSync("git", ["rev-parse", "--verify", "--quiet", `${candidate}^{commit}`], { stdio: "ignore" });
   } catch {
-    throw new Error(`BASE_REF "${ref}" does not resolve to a commit. Pass a full ref such as origin/main.`);
+    throw new Error(`AI_REVIEW_BASE_REF "${ref}" does not resolve to a commit. Pass a full ref such as origin/main.`);
   }
   return candidate;
 };
@@ -43,15 +43,15 @@ const resolveBase = (ref) => {
 async function main() {
   const repo = process.env.GITHUB_REPOSITORY;
   const pr = process.env.PR_NUMBER;
-  const base = process.env.BASE_REF || "origin/main";
-  const ws = process.env.GITHUB_WORKSPACE || process.cwd();
-  const findingsFile = process.env.FINDINGS_FILE || "findings.jsonl";
-  const eventsFile = process.env.EVENTS_FILE;
+  const base = process.env.AI_REVIEW_BASE_REF || "origin/main";
+  const ws = process.env.AI_REVIEW_WORKSPACE || process.cwd();
+  const findingsFile = process.env.AI_REVIEW_FINDINGS || "findings.jsonl";
+  const eventsFile = process.env.AI_REVIEW_EVENTS;
   if (!repo || !pr) throw new Error("GITHUB_REPOSITORY and PR_NUMBER are required");
 
   // Frozen by the review step before the agent ran: the diff, and the floor that decides what posts. `.git` is inside
   // the writable tree, so reading either from the checkout would let a write-only agent choose its own grade.
-  const frozenDir = process.env.FROZEN_DIR;
+  const frozenDir = process.env.AI_REVIEW_FROZEN;
   const frozenDiff = frozenDir ? join(frozenDir, "diff.txt") : null;
   const frozenMeta = frozenDir ? join(frozenDir, "meta.json") : null;
   // Fail closed. A frozen directory that was expected and cannot be read means the review never got as far as freezing,

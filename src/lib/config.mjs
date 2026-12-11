@@ -1,5 +1,5 @@
 // Repo-agnostic by construction: everything specific to a repo comes from `.ai-review.json` at its root, and
-// everything specific to a deployment comes from the action's inputs. No path in this file names a repo.
+// everything specific to a deployment comes from its own settings. No path in this file names a repo.
 //
 // No config file means no review. That is the opt-in: a file you can see in a diff, next to the decision to be
 // reviewed, rather than a workflow someone copied by hand.
@@ -36,7 +36,7 @@ const DEFAULTS = {
   // xhigh / high / low / off and defaults to high, so `minimal` and `medium` fall through to its default. The wire format
   // is modelSettings.thinkingFormat, and "openai" sends reasoning_effort, which is the documented control for Qwen4.
   thinking: "high",
-  model: null, // null = the action input decides
+  model: null, // null = the deployment's model decides
   // Everything the model call needs that is a property of the model rather than of the repository's policy. These are
   // the numbers that change when the model changes, so they belong where they can be edited without a release.
   modelSettings: {
@@ -81,7 +81,7 @@ const DEFAULTS = {
   // environment, because a variable can switch a sandbox off and a config file cannot.
 };
 
-// A repository with no config: the action treats that as "not opted in", but the service was told which repositories to
+// A repository with no config: an unattended review would treat that as "not opted in", but the service was told which repositories to
 // watch, so the absence of a file means defaults rather than nothing to do.
 export function defaultConfig() {
   return { ...DEFAULTS, modelSettings: { ...DEFAULTS.modelSettings } };

@@ -34,7 +34,7 @@ const FINDING = {
 // A stand-in GitHub that remembers the anchor, so a second run meets its own comment instead of a clean slate.
 function stub() {
   const requests = [];
-  const state = { anchor: null, nextId: 1, reviews: [] };
+  const state = { anchor: null, nextId: 1, reviews: [], comments: [] };
   const server = createServer((req, res) => {
     requests.push({ method: req.method, url: req.url });
     const send = (status, body) => {
@@ -46,7 +46,7 @@ function stub() {
     req.on("end", () => {
       const me = { login: "geekreviewbot[bot]" };
       if (req.url === "/app") return send(200, { slug: "geekreviewbot" });
-      if (req.url.startsWith("/repos/geek/repo/pulls/7/comments")) return send(200, []);
+      if (req.url.startsWith("/repos/geek/repo/pulls/7/comments") && req.method === "GET") return send(200, state.comments);
       if (req.url.startsWith("/repos/geek/repo/pulls/7/reviews") && req.method === "GET") return send(200, state.reviews);
       if (req.url.startsWith("/repos/geek/repo/issues/7/comments") && req.method === "GET") {
         return send(200, state.anchor ? [state.anchor] : []);
@@ -66,6 +66,8 @@ function stub() {
         requests.posted = JSON.parse(raw);
         requests.reviewsPosted = (requests.reviewsPosted || 0) + 1;
         state.reviews.push({ body: requests.posted.body, user: me });
+        // The inline comments persist too: a re-run meets them, which is the only way the marker de-duplication is exercised.
+        for (const comment of requests.posted.comments || []) state.comments.push({ ...comment, user: me });
         return send(200, { id: 1 });
       }
       return send(404, { message: "Not Found" });
@@ -188,5 +190,26 @@ test("a folded finding is reported in the anchor, not as a review per push", asy
     await runPost(env(dir, "9c7c3a1"));
     assert.equal(requests.anchorsCreated, 1, "the second run edits the anchor instead of adding another");
     assert.equal(requests.posted, undefined, "and still posts no review");
+  });
+});
+
+// A re-run of the same commit meets its own inline comment and must not post it again. The stub returns what it posted now, so
+// this exercises the marker path end to end - the previous version returned no comments, which made the re-run look clean for the
+// wrong reason.
+test("a re-run posts nothing new and says the finding is already there", async () => {
+  await withStub(async ({ requests, env }) => {
+    const dir = workspace(FINDING);
+    const out = await runPost(env(dir, "9c7c3a1"));
+    assert.equal(requests.reviewsPosted, 1, "the first run posts the review");
+
+    const again = await runPost(env(dir, "9c7c3a1"));
+    assert.equal(requests.reviewsPosted, 1, "the second run posts no second review");
+    assert.match(requests.created, /1 inline comment/, "the anchor keeps saying one comment");
+
+    const report = JSON.parse(again.trim().split("\n").pop());
+    assert.equal(report.posted, 0, "nothing new was posted");
+    assert.equal(report.alreadyPresent, 1, "and it says the finding is already there");
+    assert.equal(report.anchor, "unchanged", "the anchor was not rewritten");
+    void out;
   });
 });

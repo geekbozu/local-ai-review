@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { parseDiff } from "./lib/diff.mjs";
 import { openedFiles } from "./lib/coverage.mjs";
 import { loadConfig, loadConfigFromRef } from "./lib/config.mjs";
-import { ANCHOR, anchorBody, anchorEntries, anchorRow, anchorTotal, buildReview, existingMarkers, loadFindings, oursOnly, wasReported, summarise } from "./lib/posting.mjs";
+import { ANCHOR, anchorBelow, anchorBody, anchorEntries, anchorRow, anchorTotal, buildReview, existingMarkers, loadFindings, oursOnly, wasReported, summarise } from "./lib/posting.mjs";
 
 
 async function api(path, init = {}) {
@@ -130,7 +130,10 @@ async function main() {
   // A marker that already exists is only a duplicate if the words agree — for the inline channel and the summary channel
   // alike. The marker is a place, and a later run can find a different defect at the same one; suppressing that loses a
   // real finding with no trace.
-  const fresh = posted.filter((p) => !wasReported(existing, p.marker, p.body));
+  // A shared marker is a shared place and severity, and the model rewords constantly: requiring the words to agree too meant a
+  // paraphrase of one defect posted a second comment at the same line on every push. The word check stays for the outside
+  // channel, where the body is the only copy of the finding and the marker is not tied to a line.
+  const fresh = posted.filter((p) => !existing.has(p.marker));
   const skipped = posted.length - fresh.length;
 
   const clamped = fresh.filter((p) => p.clamped).length;
@@ -159,11 +162,13 @@ async function main() {
   // What the review *found*, not what survived the filters. A finding dropped for being below the severity floor was still
   // found, and so was one the summary already carries from an earlier run: a re-run that suppresses the duplicate must not
   // rewrite the row as "clean".
+  // Only the drops that are findings: an ignored path, a malformed line or a duplicate inside one review is not something the
+  // reader is owed a count of, and counting them made the row claim more than the list showed.
   const belowFloor = dropped.filter((d) => String(d.reason || "").startsWith("below "));
-  const { result, row } = anchorRow({
+  const { row } = anchorRow({
     fresh: fresh.length,
     skipped,
-    dropped: dropped.length,
+    dropped: belowFloor.length,
     outside: outside.length,
     outsideAlreadyReported: unplaced.length - outside.length,
   });
@@ -176,8 +181,9 @@ async function main() {
   }
   // Ours by name, and nothing is adopted if we cannot name ourselves: `existingMarkers` fails closed for the same reason, and a
   // null identity here meant PATCHing a comment a stranger wrote, which is the opposite of what the marker is for.
+  // The newest one: issue comments are listed oldest first, and a pull request can accumulate more anchors than one page holds.
   const anchorNow = me
-    ? issueComments.find((c) => String(c.body || "").includes(`ai-review:${ANCHOR}`) && c.user?.login === me)
+    ? [...issueComments].reverse().find((c) => String(c.body || "").includes(`ai-review:${ANCHOR}`) && c.user?.login === me)
     : null;
   const earlier = anchorEntries(anchorNow?.body);
   // A commit appears once: a re-review of the same commit replaces its row, because a commit is what was reviewed and
@@ -186,11 +192,17 @@ async function main() {
   const isNew = !earlier.some((e) => String(e.sha).slice(0, 7) === sha);
   const entries = [{ sha, result: row }, ...earlier.filter((e) => String(e.sha).slice(0, 7) !== sha)];
   const total = Math.max(anchorTotal(anchorNow?.body, earlier) + (isNew ? 1 : 0), entries.length);
-  const anchorText = anchorBody({ entries, total, below: belowFloor });
+  // Keyed by commit and carried forward: the folded list is cumulative, because the review body that would otherwise hold these
+  // findings is only posted when there is something inline to say.
+  const folded = [
+    ...belowFloor.map((d) => ({ sha, reason: d.reason, severity: d.severity, path: d.path, body: d.body })),
+    ...anchorBelow(anchorNow?.body),
+  ].filter((item, index, all) => all.findIndex((other) => other.sha === item.sha && other.path === item.path && other.body === item.body) === index);
+  const anchorText = anchorBody({ entries, total, below: folded });
   if (!me) {
     // Fail closed rather than duplicate: an unidentified run cannot tell its own comment from a stranger's, and one anchor per
     // run is worse than none.
-    log("post: no bot identity, so the anchor was left alone");
+    console.error("post: no bot identity, so the anchor was left alone");
   } else if (anchorNow) {
     if (anchorNow.body !== anchorText) {
       await api(`/repos/${repo}/issues/comments/${anchorNow.id}`, { method: "PATCH", body: JSON.stringify({ body: anchorText }) });
@@ -219,7 +231,8 @@ async function main() {
     clamped,
     dropped: dropped.length,
     turns,
-    anchor: !me ? "skipped" : anchorNow ? "updated" : "created",
+    anchor: !me ? "skipped" : !anchorNow ? "created" : anchorNow.body === anchorText ? "unchanged" : "updated",
+    identity: me ? "known" : "unknown",
     reviewed: sha,
   };
   console.log(JSON.stringify(report));

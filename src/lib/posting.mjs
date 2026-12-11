@@ -294,6 +294,19 @@ export function summarise({ posted, unplaced = [], dropped, turns, clamped = 0 }
 // review of the same commit replaces its row rather than adding a second one.
 export const ANCHOR = "ai-review-anchor";
 
+// Below-floor findings are stored with the anchor, compactly, so the list survives the run that found them: they have no other
+// durable copy - the review body that would carry them is only posted when there is something inline to say.
+export function anchorBelow(body) {
+  const marked = String(body || "").match(new RegExp(`ai-review:${ANCHOR}:below:([A-Za-z0-9_-]+)`));
+  if (!marked) return [];
+  try {
+    const items = JSON.parse(Buffer.from(marked[1], "base64url").toString("utf8"));
+    return Array.isArray(items) ? items : [];
+  } catch {
+    return [];
+  }
+}
+
 export function anchorBody({ entries, cap = 10, total = entries.length, below = [] }) {
   const recent = entries.slice(0, cap);
   const lines = [
@@ -309,20 +322,24 @@ export function anchorBody({ entries, cap = 10, total = entries.length, below = 
   ];
   // What was found and not posted. The anchor is edited in place, so this is the one channel that can say it without adding a
   // comment per push - a review cannot be edited, and one review per commit saying "1 finding not posted" is the wall of bot
-  // comments the anchor exists to prevent.
+  // comments the anchor exists to prevent. The list is cumulative and keyed by commit, because a finding reported for commit A
+  // has no other durable copy: dropping it when B is reviewed loses it silently.
   if (below.length) {
+    const recentBelow = below.slice(0, 6);
     lines.push(
       "",
       `<details><summary>${below.length} below the floor</summary>`,
       "",
-      ...below.slice(0, 5).map((d) => {
+      ...recentBelow.map((d) => {
         const sev = d.severity ? `**${inline(d.severity, 40)}** ` : "";
         const where = d.path ? `\`${inline(d.path, 200)}\` ` : "";
-        return `- ${sev}${where}${inline(d.body || "", 300)}`;
+        const why = d.reason ? ` _(${inline(d.reason, 40)})_` : "";
+        return `- \`${inline(d.sha || "?", 7)}\` ${sev}${where}${inline(d.body || "", 300)}${why}`;
       }),
-      below.length > 5 ? `- …and ${below.length - 5} more` : "",
+      below.length > recentBelow.length ? `- …and ${below.length - recentBelow.length} more` : "",
       "",
       "</details>",
+      `<!-- ai-review:${ANCHOR}:below:${Buffer.from(JSON.stringify(recentBelow)).toString("base64url")} -->`,
     );
   }
 
@@ -350,10 +367,12 @@ export function anchorEntries(body) {
 // The row that says what this commit's review found. `outsideAlreadyReported` counts findings the summary already carries from an
 // earlier run: they were found, and a re-run that suppresses the duplicate must not rewrite the row as "clean".
 export function anchorRow({ fresh = 0, skipped = 0, dropped = 0, outside = 0, outsideAlreadyReported = 0 }) {
-  const found = fresh + skipped + dropped + outsideAlreadyReported;
+  // The row describes the commit's review, not this run: a comment that was already there and one posted now both mean the commit
+  // has one inline comment, so a re-run does not rewrite the row into "already posted" and the anchor stays as it was.
+  const inline = fresh + skipped;
+  const found = inline + dropped + outsideAlreadyReported;
   const result = [
-    fresh ? `${fresh} inline comment${fresh === 1 ? "" : "s"}` : null,
-    skipped ? `${skipped} already posted` : null,
+    inline ? `${inline} inline comment${inline === 1 ? "" : "s"}` : null,
     dropped ? `${dropped} below the floor` : null,
     outside + outsideAlreadyReported ? `${outside + outsideAlreadyReported} outside` : null,
   ]

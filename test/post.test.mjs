@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseDiff, resolveQuote, touchedPaths } from "../src/lib/diff.mjs";
-import { anchorBody, anchorEntries, anchorRow, anchorTotal, buildReview, existingMarkers, similar, summarise, wasReported } from "../src/lib/posting.mjs";
+import { anchorBelow, anchorBody, anchorEntries, anchorRow, anchorTotal, buildReview, existingMarkers, similar, summarise, wasReported } from "../src/lib/posting.mjs";
 
 const DIFF = `diff --git a/src/services/scores.ts b/src/services/scores.ts
 index 1111111..2222222 100644
@@ -659,4 +659,25 @@ test("reviews that are not ours are not a record of anything", async () => {
   ];
   assert.equal(oursOnly(reviews, "geekreviewbot[bot]").length, 1, "ours when we can name ourselves");
   assert.deepEqual(oursOnly(reviews, null), [], "and nothing at all when we cannot");
+});
+
+// The folded list lives in the anchor and is cumulative: a below-floor finding for commit A has no other durable copy, because the
+// review that would carry it is only posted when there is something inline to say.
+test("the folded findings carry forward, keyed by commit", () => {
+  const a = { sha: "aaaaaaa", reason: "below medium", severity: "low", path: "a.ts", body: "one" };
+  const b = { sha: "bbbbbbb", reason: "below high", severity: "low", path: "b.ts", body: "two" };
+
+  const first = anchorBody({ entries: [{ sha: "aaaaaaa", result: "1 below the floor" }], below: [a] });
+  assert.deepEqual(anchorBelow(first).map((d) => d.sha), ["aaaaaaa"], "one commit's finding is stored");
+
+  const second = anchorBody({ entries: [{ sha: "bbbbbbb", result: "1 below the floor" }], below: [b, ...anchorBelow(first)] });
+  assert.deepEqual(anchorBelow(second).map((d) => d.sha), ["bbbbbbb", "aaaaaaa"], "the next commit adds to the list, it does not replace it");
+  assert.match(second, /1 below the floor/, "and the list is readable");
+});
+
+// The row and the list say the same number: a count in the table that the anchor does not show is a claim about the anchor's own
+// contents that the anchor contradicts.
+test("the row counts what the anchor lists", () => {
+  assert.equal(anchorRow({ dropped: 2 }).row, "2 below the floor");
+  assert.equal(anchorRow({ dropped: 0 }).row, "clean", "a drop that is not a finding is not counted");
 });

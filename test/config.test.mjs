@@ -362,3 +362,27 @@ test("the documented defaults are the shipped defaults", () => {
     assert.ok(key in defaults || key === "enabled", `docs/configuration.md documents ${key}, which config.mjs does not have`);
   }
 });
+
+// The whitelist drops what the schema does not have, which is right and silent - and silence is how a typo runs at a default
+// for months. It says so once per file, and the key is not carried: `rules` was in this repository's own config long after the
+// key was removed, warning twice per review because the service and the review both load it.
+test("an unknown key is reported once and not carried", () => {
+  const dir = mkdtempSync(join(tmpdir(), "unknown-"));
+  writeFileSync(join(dir, CONFIG_FILE), JSON.stringify({ rules: ["README.md"], maxTurn: 30, severityFloor: "medium" }));
+
+  const said = [];
+  const real = console.error;
+  console.error = (...args) => said.push(args.join(" "));
+  try {
+    const config = loadConfig(dir);
+    assert.equal(config.rules, undefined, "a key the schema does not have is not carried into the run");
+    assert.equal(config.maxTurn, undefined, "including a typo of one it does have");
+    assert.equal(config.severityFloor, "medium", "the keys it does have still apply");
+    loadConfig(dir);
+  } finally {
+    console.error = real;
+  }
+
+  assert.equal(said.length, 1, `one line per file, not one per load: ${JSON.stringify(said)}`);
+  assert.match(said[0], /ignoring unknown key\(s\) rules, maxTurn/);
+});

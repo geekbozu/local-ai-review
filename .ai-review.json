@@ -1,8 +1,4 @@
 {
-  "rules": [
-    "README.md",
-    "docs/design.md"
-  ],
   "severityFloor": "medium",
   "thinking": "high"
 }

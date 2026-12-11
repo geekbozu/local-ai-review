@@ -84,6 +84,8 @@ export function defaultConfig() {
   return { ...DEFAULTS, modelSettings: { ...DEFAULTS.modelSettings } };
 }
 
+const warned = new Set();
+
 export function loadConfig(dir = process.cwd()) {
   const path = `${dir}/${CONFIG_FILE}`;
   if (!existsSync(path)) return null;
@@ -130,7 +132,12 @@ function validate(raw, path) {
   // one (a fence, a loader, a cap from an older release) must not have it carried into the run as if it meant something.
   const known = new Set([...Object.keys(DEFAULTS), "enabled"]);
   const unknown = Object.keys(raw).filter((key) => !known.has(key));
-  if (unknown.length) console.error(`${path}: ignoring unknown key(s) ${unknown.join(", ")}`);
+  // Once per file per process: the review and the service both load it, and a run that logs the same line twice teaches a
+  // reader to skip it.
+  if (unknown.length && !warned.has(path)) {
+    warned.add(path);
+    console.error(`${path}: ignoring unknown key(s) ${unknown.join(", ")}`);
+  }
   const config = { path };
   // The one key whose default is a policy rather than a value: a file exists to opt in, and `enabled: false` opts out while
   // keeping the file so the workflow's presence is unchanged.

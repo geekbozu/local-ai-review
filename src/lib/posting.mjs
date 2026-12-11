@@ -1,6 +1,6 @@
 // The posting policy, as pure functions: what a finding becomes, and what is said about the ones that are not posted.
 //
-// Kept apart from the workflow that calls them, because this is the part worth testing and the part where every security
+// Kept apart from the process that calls them, because this is the part worth testing and the part where every security
 // decision lives — floors, anchoring, sanitising, markers.
 
 import { readFileSync } from "node:fs";

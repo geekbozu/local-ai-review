@@ -1,4 +1,4 @@
-// The run. Config decides whether there is a review at all; the action's inputs decide where the model is.
+// The run. Config decides whether there is a review at all; the deployment decides where the model is.
 //
 // Nothing here knows which repository it is in.
 
@@ -44,7 +44,7 @@ const git = (args, dir = process.cwd()) =>
 // afterwards was a JSONL file on a runner that no longer exists. This prints as it goes and the same numbers go to
 // the step summary, so a log answers "was it working" without a re-run.
 
-// The workflow. `options` is the seam tests use — a stand-in client, or a dry run that stops before the model. It is a
+// The run. `options` is the seam tests use — a stand-in client, or a dry run that stops before the model. It is a
 // function argument and never an environment variable: a flag that can switch the sandbox off is a flag that eventually
 // gets set, and nothing in the environment should be able to do that.
 export async function run(options = {}) {
@@ -108,7 +108,7 @@ export async function run(options = {}) {
   // The deployment states the boundary it provided: "container" when this process already runs under gVisor, "bwrap" when
   // bubblewrap is the fence, "none" on a development machine.
   const declared = ["bwrap", "gvisor"].includes(deployment?.sandbox) ? deployment.sandbox : null;
-  // The fence is the deployment's word, or the action's default. It is never the repository's: `.ai-review.json` is written
+  // The fence is the deployment's word, or the default. It is never the repository's: `.ai-review.json` is written
   // by the pull request under review, and a pull request must not choose the thing that contains it.
   const boundary = declared || "bwrap";
   // The fence is checked where it is built, below: each one refuses when it cannot be established.
@@ -216,7 +216,7 @@ export async function run(options = {}) {
     instructions: [...(config.instructions || []), ...requested(env)],
   });
   console.error(
-    `[ai-review] model ${model} (from ${config.model ? "config" : "the action input"}) Â· ` +
+    `[ai-review] model ${model} (from ${config.model ? "config" : "the deployment"}) Â· ` +
       `${touched.length} file(s), ${hints.highRisk.length} in a high-risk area — budget ${config.maxTurns} turns — ` +
       "rules: read from the working tree, not pinned",
   );

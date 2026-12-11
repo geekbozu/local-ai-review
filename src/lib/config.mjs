@@ -2,7 +2,7 @@
 // everything specific to a deployment comes from its own settings. No path in this file names a repo.
 //
 // No config file means no review. That is the opt-in: a file you can see in a diff, next to the decision to be
-// reviewed, rather than a workflow someone copied by hand.
+// reviewed, rather than a separate job somebody wired up by hand.
 
 import { readFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -12,7 +12,7 @@ export const CONFIG_FILE = ".ai-review.json";
 const DEFAULTS = {
   rules: [], // paths or globs, relative to the repo root, read from the base ref
   ignore: [], // paths the review should not comment on
-  // Repo-specific risk patterns (regular expressions, case-insensitive). The action's own defaults are domain
+  // Repo-specific risk patterns (regular expressions, case-insensitive). The built-in defaults are domain
   // words only; anything naming a layout belongs here, in the repository that has that layout.
   riskHints: [],
   // Lines appended to the prompt verbatim. Anything a repository wants the reviewer told that is not a rule

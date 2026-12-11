@@ -1,6 +1,6 @@
 // Posting: what the run found, as one review with inline comments.
 //
-// The workflow — resolve the frozen policy, read the findings, ask who we are, skip what is already there, post once.
+// The poster — resolve the frozen policy, read the findings, ask who we are, skip what is already there, post once.
 // The decisions about *what* is postable live in lib/posting.mjs.
 
 import { appendFileSync, readFileSync, existsSync } from "node:fs";
@@ -144,7 +144,7 @@ async function main() {
     body: text,
   }));
 
-  // One comment per pull request, keyed by commit. `GITHUB_SHA` is set by the action; the service sets it too, and a
+  // One comment per pull request, keyed by commit. `GITHUB_SHA` is set by the worker, and a
   // local run falls back to the checkout.
   const full = process.env.GITHUB_SHA || execFileSync("git", ["-C", ws, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   // Seven characters, because the table is read by people. Both sides are shortened before they are compared, or a

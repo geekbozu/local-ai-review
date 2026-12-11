@@ -99,42 +99,24 @@ test("a whole review runs against a stand-in client", async () => {
   assert.ok(existsSync(join(repo, "transcript.md")), "a transcript was rendered");
 });
 
-// Measured: `finish_review` was registered by the extension and left out of the client's `--tools` list, and pi treats an
-// unnamed custom tool as absent. A real run then spent 26 turns discovering that the tool it was told to call did not
-// exist, and the sweep built on it measured nothing. The two lists are checked against each other here.
-test("every tool the findings extension registers is offered to the client", () => {
-  const root = join(import.meta.dirname, "..");
-  const extension = readFileSync(join(root, "src", "extensions", "report-finding.js"), "utf8");
-  const registered = [...extension.matchAll(/name: "([a-z_]+)",\s*\n\s*label:/g)].map((m) => m[1]);
-  assert.ok(registered.length >= 3, `expected the finding tools, parsed ${JSON.stringify(registered)}`);
-
-  const workflow = readFileSync(join(root, "src", "review.mjs"), "utf8");
-  // The set may be overridden for a sweep, so read the fallback - the value a review runs with by default.
-  const offered = workflow.match(/"--tools",\s*(?:process\.env\.AI_REVIEW_TOOLS\s*\|\|\s*)?"([^"]+)"/)[1].split(",");
-  for (const name of registered) assert.ok(offered.includes(name), `${name} is registered but not offered to the client`);
-
-  // The other direction, which is the same defect with the opposite sign: a name left in --tools after its tool was
-  // deleted is a promise to the client that nothing can keep.
-  const builtin = new Set(["read", "bash", "edit", "write", "grep", "find", "ls", "codemode"]);
-  for (const name of offered) {
-    if (builtin.has(name)) continue;
-    assert.ok(registered.includes(name), `${name} is offered to the client but no extension registers it`);
-  }
+// The composition nothing executed: `run()` in no-network mode builds a shell launcher and starts it. Every test elsewhere
+// pinned the network to "full", and the dry run returns before a child exists, so the string `run()` builds was never handed
+// to a shell - which is how `&;` shipped. This one lets it through, unfenced, with a stand-in client.
+test("a no-network run executes the launcher it builds", { skip: process.platform === "win32" && "no unix sockets on Windows" }, async () => {
+  const repo = tempRepo();
+  const result = await withRepo(repo, () => {
+    process.env.AI_REVIEW_AGENT_NETWORK = "socket";
+    return run({
+      sandbox: false,
+      clientArgv: [process.execPath, join(import.meta.dirname, "fixtures", "fake-pi.mjs")],
+    });
+  });
+  assert.equal(result.findings, 1, "the relay started, the shell exec'd the client, and the review finished");
 });
 
-// The same class of failure one level down: every file in src/extensions/ is copied into the agent's directory, but the
-// `-e` list is hand-written and an extension that is copied and not named is loaded by nothing. New behaviour added as a
-// file would then be absent from every run with no error anywhere.
-test("every extension file is loaded by the client", () => {
-  const root = join(import.meta.dirname, "..");
-  const files = readdirSync(join(root, "src", "extensions")).filter((f) => f.endsWith(".js"));
-  assert.ok(files.length, "expected the extension directory to hold files");
-
-  const workflow = readFileSync(join(root, "src", "review.mjs"), "utf8");
-  for (const file of files) {
-    assert.ok(workflow.includes(`join(extDir, "${file}")`), `src/extensions/${file} is copied but never registered with -e`);
-  }
-});
+// The tool list, the extension list and the terminating result moved to `test/plan.test.mjs`, where they are asserted as
+// the values the product builds rather than as text in three files. The registry check survives here as behaviour: a real
+// run has to reach its ending.
 
 // Measured on gemma: five runs answered with token soup, made no tool call and filed nothing, and passed as a clean
 // review because stopReason was "stop" and nothing errored.
@@ -207,16 +189,3 @@ test("the reporting contract names every field a finding is filed with", async (
 // applies is named by whatever started the process, in the deployment file beside the run — a review must never decide for
 // itself that the runtime it cannot see is a boundary.
 
-// finish_review has to be an ending the harness acts on, not a sentence the model reads. Without `terminate` pi asks for
-// another turn after it, and a model that has just concluded spends that turn calling the ending again - refused, because the
-// review is already filed. The extension imports typebox, which only resolves inside the image, so the source is the contract.
-test("finish_review terminates the run, and so do the results that follow it", () => {
-  const source = readFileSync(join(import.meta.dirname, "..", "src", "extensions", "report-finding.js"), "utf8");
-  const start = source.indexOf("name: \"finish_review\"");
-  assert.ok(start > 0, "finish_review is registered");
-  const ending = source.slice(start, source.indexOf("\n  });", start));
-  assert.match(ending, /terminate: true/, "the ending tells the harness to skip the follow-up turn");
-
-  const closed = source.slice(source.indexOf("const closed = ()"), source.indexOf("pi.registerTool"));
-  assert.match(closed, /terminate: true/, "and a call after the end does not invite a retry");
-});

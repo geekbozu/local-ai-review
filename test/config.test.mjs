@@ -294,21 +294,25 @@ test("chatTemplateKwargs reaches the model entry, and an empty object adds nothi
   assert.equal(entryFor({}).compat.chatTemplateKwargs, undefined, "an empty object is omitted, not sent as {}");
 });
 
-// A repository cannot say how the box loads its models: the kind is the deployment's, on its backends, because the loader
-// is what makes that box ready and an address in a pull request's config would point it at a server the branch chose.
-test("a repository cannot choose a loader", () => {
-  const source = readFileSync(join(import.meta.dirname, "..", "src", "lib", "config.mjs"), "utf8");
-  assert.ok(!/validateLoader|loader\.kind/.test(source), "config.mjs carries no loader key");
-  const review = readFileSync(join(import.meta.dirname, "..", "src", "review.mjs"), "utf8");
-  assert.ok(!/config\.loader/.test(review), "and the review reads the loader kind from the deployment, not the checkout");
-});
+// A repository cannot choose how the box loads its models, nor what contains it. Both are the deployment's, and both are
+// asserted where the decision is made rather than by reading the code: the plan takes no repository config at all, and the
+// loader is a property of the deployment's backend.
+test("the fence and the loader come from the deployment, not the checkout", async () => {
+  const { planFence } = await import("../src/steps/plan.mjs");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "trust-"));
+  const paths = { workspace: dir, io: dir, agentDir: dir, findingsFile: join(dir, "f.jsonl"), argv: ["pi"] };
 
-test("no code reads a fence choice out of repository config", () => {
-  const base = join(import.meta.dirname, "..");
-  for (const file of ["src/lib/config.mjs", "src/review.mjs", "src/post.mjs"]) {
-    const source = readFileSync(join(base, file), "utf8");
-    assert.ok(!/config\.sandbox/.test(source), `${file} does not take a boundary from a pull request`);
-  }
+  // The only fence inputs are the deployment's boundary and the runtime this host has. There is no argument a repository's
+  // config could arrive in - the signature is the guarantee.
+  assert.deepEqual(Object.keys(planFence({ ...paths, boundary: "bwrap", available: { bwrap: true } })).sort(), ["argv", "childEnv", "file"]);
+  assert.throws(() => planFence({ ...paths, boundary: "none" }), /boundary must be "gvisor" or "bwrap"/);
+
+  // The loader kind comes from the deployment's backend, and a repository block naming one gets nothing.
+  const config = loadConfig(repoWith({ loader: { kind: "tiiny" } }));
+  assert.equal(config.loader, undefined, "a loader in a pull request's config is not carried");
 });
 
 // A finding held until the end has to be re-derived every turn, because reasoning is not carried between turns

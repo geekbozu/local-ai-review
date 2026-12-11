@@ -16,7 +16,8 @@ import { parseDiff, touchedPaths, diffStats } from "./lib/diff.mjs";
 import { buildPrompt } from "./lib/prompt.mjs";
 import { renderTranscript } from "./lib/transcript.mjs";
 import { resolveExecutable } from "./steps/sandbox.mjs";
-import { bwrapAvailable, gvisorBundle, runscAvailable, sandboxArgv } from "./steps/fence.mjs";
+import { bwrapAvailable, runscAvailable } from "./steps/fence.mjs";
+import { DEFAULT_TOOLS, agentArgs, innerArgv, planFence } from "./steps/plan.mjs";
 import { startKeyProxy } from "./steps/proxy.mjs";
 import { relayLaunch } from "./steps/relay.mjs";
 import { loader as makeLoader } from "./steps/loader.mjs";
@@ -234,41 +235,16 @@ export async function run(options = {}) {
   writeFileSync(promptFile, prompt);
   const eventsFile = env.AI_REVIEW_EVENTS || join(tmpdir(), `ai-review-events-${process.pid}.jsonl`);
 
-  const args = [
-    "-p",
-    "--mode", "json",
-    "--no-session",
-    "--no-context-files",
-    "--no-extensions", // the checkout must not supply executable extensions
-    "--thinking", config.thinking,
-    // Plain tool names replace the whole selection, and a custom tool that is not named is silently absent.
-    // codemode lets the agent do several lookups in one turn — grep a name across four files, filter the result,
-    // then read the two lines that mattered — instead of a round trip each. On a device that serves one request at a
-    // time, turns are the expensive unit.
-    // Only the reporting contract is declared. Every data tool - read, bash, grep, find, ls - is reachable from a
-    // codemode script, and a script is one turn. Enabling codemode was not enough: a model with bash in front of it uses
-    // bash, and a run of twenty-six one-liners re-prefilled the whole conversation each time. Declaring the script tool
-    // and nothing else is what makes several lookups share a turn.
-    // Overridable so a sweep can compare tool sets without editing this file: AI_REVIEW_TOOLS="read,bash,codemode,..."
-    "--tools", process.env.AI_REVIEW_TOOLS || "read,bash,edit,write,grep,find,ls,codemode,report_finding,list_findings,finish_review",
-    // Standing instructions belong in the system prompt, where they are weighted more heavily than a user message.
-    // The user message is then only the kickoff, and the change's facts are in the system prompt too.
-    "--append-system-prompt", systemPromptFile,
-    // No MCP: the review reaches nothing outside this machine and its model. A consumer's MCP servers would make the
-    // review a path to external systems, which is not what a code review is for.
-    "--no-mcp",
-    // --no-extensions is what stops the checkout supplying executable extensions, and it also disables the built-in
-    // extensions - codemode among them. So `--tools codemode` selected a tool that was not there, silently, and a review
-    // with only codemode declared had no way to read a file at all: measured, that arm made six report_finding calls and
-    // never opened the repository. Loading the built-in by name gives the tool without re-opening the checkout's path.
-    "-e", "builtin:codemode",
-    "-e", join(extDir, "report-finding.js"),
-    "-e", join(extDir, "turn-cap.js"),
-    "-e", join(extDir, "no-progress.js"),
-    // Rules are not loaded: nothing reads them yet, so nothing pretends to. The plugin that would is being rewritten, and it
-    // has to work in a sandbox with no network - see docs/deferred.md.
-    "--model", `local/${model}`,
-  ];
+  // Decided by a function with an argument list, so the tool list and the extension list exist once: a test can compare
+  // what is offered to what is registered, and the two cannot drift.
+  const args = agentArgs({
+    config,
+    extDir,
+    model,
+    systemPromptFile,
+    // A sweep may compare tool sets; nothing else overrides this.
+    ...(env.AI_REVIEW_TOOLS ? { tools: env.AI_REVIEW_TOOLS.split(",").filter(Boolean) } : {}),
+  });
 
   const started = Date.now();
   // The child writes exactly two files: the findings it reports and the notes the budget writes. Create both here, as
@@ -323,68 +299,45 @@ export async function run(options = {}) {
   // argv - not a wrapper around it - because the sandbox is what gives the relay that loopback: a relay started outside the
   // fence would listen in this process's network namespace, where the agent cannot follow it. It waits a bounded second for
   // the relay to be alive, so a socket it cannot reach fails here rather than at the first model call.
-  const inner = noNetwork
-    ? [
-        "/bin/sh",
-        "-c",
-        relayLaunch({
-          node: process.execPath,
-          relay: fileURLToPath(new URL("./steps/relay.mjs", import.meta.url)),
-          sockPath: modelSocket,
-          port: relayPort,
-          logFile: join(agentDir, "relay.log"),
-          argv: [...piArgv, ...args],
-        }),
-      ]
-    : [...piArgv, ...args];
+  const inner = innerArgv({
+    noNetwork,
+    argv: [...piArgv, ...args],
+    node: process.execPath,
+    relay: fileURLToPath(new URL("./steps/relay.mjs", import.meta.url)),
+    sockPath: modelSocket,
+    port: relayPort,
+    logFile: join(agentDir, "relay.log"),
+  });
 
-  let child;
-  if (boundary === "gvisor" && sandbox) {
-    if (!runscAvailable(env.AI_REVIEW_RUNSC || "runsc")) {
-      throw new Error(
-        `boundary is "gvisor", so runsc must be runnable at ${env.AI_REVIEW_RUNSC || "runsc"}: it is the runtime binary that` +
-          ` provides the fence`,
-      );
-    }
-    child = gvisorBundle({
-      argv: inner,
-      workspace,
-      io: ioDir,
-      // The two files, not the directory: a writable io would let the agent replace the event stream. The model socket is
-      // bound in explicitly - it sits in the run's io, and the sandbox reaches it only through this bind.
-      writable: [findingsFile, agentDir, ...(modelSocket ? [modelSocket] : [])],
-      envForChild: childEnv,
-      bundleDir: join(agentDir, "gvisor-bundle"),
-      runscPath: env.AI_REVIEW_RUNSC || "runsc",
-      noNetwork,
-    });
-  } else if (boundary === "bwrap" && sandbox) {
-    if (!bwrapAvailable()) {
-      throw new Error('boundary is "bwrap" and bubblewrap is not installed: the review will not run unfenced');
-    }
-    child = sandboxArgv({
-      hide: hides,
-      argv: inner,
-      workspace,
-      // The socket is inside /data, which this fence masks, so it has to be bound back in with the other files.
-      writable: [agentDir, findingsFile, ...(modelSocket ? [modelSocket] : [])],
-      envForChild: childEnv,
-      noNetwork,
-    });
-  } else {
-    // No fence was asked for. Only a test can arrive here: `run({ sandbox: false })` is a function argument, and settings
-    // has no value that reaches it.
-    child = { file: inner[0], argv: inner.slice(1) };
-  }
+  const runscPath = env.AI_REVIEW_RUNSC || "runsc";
+  // Measured here, decided in `planFence`: the probe is I/O and the decision is not.
+  const available =
+    !sandbox || boundary === "gvisor"
+      ? { runsc: sandbox ? runscAvailable(runscPath) : false }
+      : { bwrap: bwrapAvailable() };
+  const child = planFence({
+    boundary,
+    sandbox,
+    noNetwork,
+    workspace,
+    io: ioDir,
+    agentDir,
+    findingsFile,
+    modelSocket,
+    hides,
+    envForChild: childEnv,
+    argv: inner,
+    available,
+    runscPath,
+  });
+
   const childArgv = [child.file, ...child.argv];
 
   // The agent: the step owns the child's lifetime and returns the raw stream.
   const events = await runAgent({
     argv: childArgv,
-    // Under bwrap the child's environment is set by the sandbox argv (--clearenv and --setenv), so handing it an env here
-    // would be pointless. Under the container boundary there is no bwrap: without this the child got PATH and nothing
-    // else — no model configuration, no findings path — so every review on a gVisor host failed as environmental.
-    childEnv: boundary === "bwrap" && sandbox ? null : childEnv,
+    // The plan says whether the child's environment comes from its argv or from here: bubblewrap sets it with --setenv.
+    childEnv: child.childEnv,
     eventsFile,
     transcriptFile,
     pathEnv: env.PATH,

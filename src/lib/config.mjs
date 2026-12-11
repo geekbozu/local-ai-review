@@ -128,12 +128,19 @@ export function loadConfigFromRef(ref, dir = process.cwd()) {
 function validate(raw, path) {
   // Nested objects merge field by field: a repo that sets only `temperature` keeps every other default, which is
   // the difference between a config file and a trap.
-  const config = {
-    ...DEFAULTS,
-    ...raw,
-    modelSettings: { ...DEFAULTS.modelSettings, ...(raw.modelSettings || {}) },
-    path,
-  };
+  // Known keys only, never the raw object: a key this file does not name is a key nothing reads, and a checkout that sets
+  // one (a fence, a loader, a cap from an older release) must not have it carried into the run as if it meant something.
+  const config = { path };
+  // The one key whose default is a policy rather than a value: a file exists to opt in, and `enabled: false` opts out while
+  // keeping the file so the workflow's presence is unchanged.
+  config.enabled = raw.enabled !== false;
+  for (const key of Object.keys(DEFAULTS)) {
+    if (key === "modelSettings") {
+      config.modelSettings = { ...DEFAULTS.modelSettings, ...(raw.modelSettings || {}) };
+      continue;
+    }
+    config[key] = raw[key] === undefined ? DEFAULTS[key] : raw[key];
+  }
   if (config.enabled === false) return null;
 
 

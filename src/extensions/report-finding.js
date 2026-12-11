@@ -18,6 +18,7 @@
 // model's prose, and the file always reflects the model's current opinion rather than its history.
 
 import { writeFileSync } from "node:fs";
+import { FINDING_TOOLS, alreadyFinishedResult, closedResult, finishedResult } from "./tool-names.mjs";
 import { Type } from "typebox";
 
 const SEVERITY = Type.Union(
@@ -49,16 +50,17 @@ export default function (pi) {
   // terminate, because a refusal is an error and an error invites a retry: a model that called the ending and got "no" will
   // try again, and a run that ends in an argument instead of an ending is spent turns. See finish_review below for the same
   // reason on the success path.
-  const closed = () =>
-    finished
-      ? {
-          content: [{ type: "text", text: "the review is finished: finish_review was already called, so these are the findings that get posted" }],
-          isError: true,
-          terminate: true,
-        }
-      : null;
+  // Every tool this file registers has to be in the list the plan offers to pi, and nothing else may be. A registered tool
+  // that the plan does not name is silently absent; a named tool that is not registered makes the model call nothing.
+  const registered = [];
+  const register = (spec) => {
+    registered.push(spec.name);
+    pi.registerTool(spec);
+  };
 
-  pi.registerTool({
+  const closed = () => (finished ? closedResult() : null);
+
+  register({
     name: "report_finding",
     label: "Report finding",
     description:
@@ -135,7 +137,7 @@ export default function (pi) {
 
   let lists = 0;
 
-  pi.registerTool({
+  register({
     name: "list_findings",
     label: "List findings",
     description:
@@ -160,7 +162,7 @@ export default function (pi) {
   // The ending. Without one, a review that analysed correctly and then stopped mid-thought was indistinguishable from a
   // review that concluded there was nothing to say — both are an empty findings file — and the harness counted the first
   // as the second. `clean` is required rather than optional so the empty case is a claim the harness can check.
-  pi.registerTool({
+  register({
     name: "finish_review",
     label: "Finish review",
     description:
@@ -173,7 +175,7 @@ export default function (pi) {
     }),
     async execute(_toolCallId, params) {
       if (finished) {
-        return { content: [{ type: "text", text: "already finished; the review is filed. Stop here." }], isError: true, terminate: true };
+        return alreadyFinishedResult();
       }
       if (params.clean && items.size) {
         return {
@@ -189,21 +191,16 @@ export default function (pi) {
         };
       }
       finished = true;
-      return {
-        content: [
-          {
-            type: "text",
-            text: params.clean
-              ? "review finished: nothing filed, recorded as a clean review"
-              : `review finished with ${items.size} finding(s) filed`,
-          },
-        ],
-        details: { clean: params.clean, findings: items.size },
-        // The ending, said in the one vocabulary the harness acts on: skip the follow-up turn, so the review cannot keep
-        // talking after it has concluded. A model that files its last finding and calls this now stops on that turn rather
-        // than arguing with an "already finished" error on the next one.
-        terminate: true,
-      };
+      return finishedResult({ clean: params.clean, findings: items.size });
     },
   });
+
+  const missing = FINDING_TOOLS.filter((name) => !registered.includes(name));
+  const extra = registered.filter((name) => !FINDING_TOOLS.includes(name));
+  if (missing.length || extra.length) {
+    throw new Error(
+      `report-finding registers [${registered.join(", ")}] but tool-names declares [${FINDING_TOOLS.join(", ")}]: ` +
+        `${missing.length ? `missing ${missing.join(", ")}` : `undeclared ${extra.join(", ")}`}`,
+    );
+  }
 }

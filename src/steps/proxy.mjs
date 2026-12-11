@@ -6,7 +6,7 @@
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 
-export async function startKeyProxy({ target, realKey }) {
+export async function startKeyProxy({ target, realKey, socketPath = null }) {
   const token = randomBytes(24).toString("hex");
   const base = target.replace(/\/+$/, "");
 
@@ -38,11 +38,14 @@ export async function startKeyProxy({ target, realKey }) {
     }
   });
 
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  if (socketPath) await new Promise((resolve) => server.listen(socketPath, resolve));
+  else await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   // An `http` server keeps the event loop alive, so the whole review finished, printed its summary and then hung until
   // the job was cancelled. Unref'd, it still answers while the child is alive and cannot outlive the work.
   server.unref();
-  return { server, token, baseUrl: `http://127.0.0.1:${server.address().port}` };
+  return socketPath
+    ? { server, token, socketPath }
+    : { server, token, baseUrl: `http://127.0.0.1:${server.address().port}` };
 }
 
 // The shared agent dir holds pi's package cache, so a board pays for it once. It is never handed to the sandbox: a

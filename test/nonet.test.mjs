@@ -1,0 +1,93 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { request } from "node:http";
+
+const win = process.platform === "win32";
+
+// The deployment's mode reaches every fence, and a mode nothing honours is worse than no mode: the agent would keep a
+// network while the setting said otherwise.
+test("both fences are given the mode, and the gvisor one asks for the socket permission", async () => {
+  const { gvisorBundle, sandboxArgv } = await import("../src/steps/fence.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "nonet-"));
+  const args = { argv: ["pi"], workspace: join(dir, "work"), io: join(dir, "io"), bundleDir: join(dir, "bundle") };
+
+  const locked = gvisorBundle({ ...args, noNetwork: true });
+  assert.ok(locked.argv.includes("--network=none"), "no interfaces at all");
+  assert.ok(locked.argv.includes("--host-uds=open"), "and the one socket it may connect to");
+  assert.ok(!locked.argv.includes("--host-uds=all"), "connect-only: never bind or create host sockets");
+
+  const open = gvisorBundle({ ...args, bundleDir: join(dir, "bundle-open") });
+  assert.ok(open.argv.includes("--network=host"), "the default is the container's network");
+  assert.ok(!open.argv.some((a) => a.startsWith("--host-uds")), "and no socket permission it does not need");
+
+  const bwrapLocked = sandboxArgv({ argv: ["pi"], workspace: join(dir, "work"), noNetwork: true });
+  assert.ok(bwrapLocked.argv.includes("--unshare-net"), "bubblewrap's equivalent");
+  assert.ok(bwrapLocked.argv.includes("--unshare-user"), "which needs a user namespace to configure its own loopback");
+  const bwrapOpen = sandboxArgv({ argv: ["pi"], workspace: join(dir, "work") });
+  assert.ok(!bwrapOpen.argv.includes("--unshare-net"), "and nothing else unshared when the agent keeps a network");
+});
+
+test("the mode is a deployment setting with a safe default", async () => {
+  const { loadSettings, DEFAULTS } = await import("../src/service/settings.mjs");
+  assert.equal(DEFAULTS.agentNetwork, "socket", "a deployment that says nothing gets no network");
+  const dir = mkdtempSync(join(tmpdir(), "settings-"));
+  const file = join(dir, "service.json");
+  const { writeFileSync } = await import("node:fs");
+  const base = { app: { id: 1 }, owners: [], repos: ["o/r"], backends: { swap: { type: "llama-swap", baseUrl: "http://127.0.0.1:1/v1", key: "k" } }, default: { model: "swap/m" } };
+
+  writeFileSync(file, JSON.stringify(base));
+  assert.equal(loadSettings(dir).agentNetwork, "socket");
+  writeFileSync(file, JSON.stringify({ ...base, agentNetwork: "full" }));
+  assert.equal(loadSettings(dir).agentNetwork, "full", "the escape exists, and is chosen in words");
+  writeFileSync(file, JSON.stringify({ ...base, agentNetwork: "none" }));
+  assert.throws(() => loadSettings(dir), /agentNetwork must be "socket" or "full"/);
+});
+
+// The route itself: a unix socket the parent serves, a relay on a loopback, and a request that comes back with the body.
+// Skipped on Windows, which has no unix sockets.
+test("the relay carries a request from its loopback to the parent's socket", { skip: win && "AF_UNIX is not on Windows" }, async () => {
+  const { startKeyProxy } = await import("../src/steps/proxy.mjs");
+  const { createServer } = await import("node:net");
+  const { spawn } = await import("node:child_process");
+  const dir = mkdtempSync(join(tmpdir(), "relay-"));
+  const sock = join(dir, "model.sock");
+
+  // Upstream stands in for the model endpoint: the proxy must reach it and hold the key while doing so.
+  let seen = null;
+  const upstream = createServer((req, res) => {
+    seen = req.headers.authorization;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  await new Promise((done) => upstream.listen(0, "127.0.0.1", done));
+
+  const proxy = await startKeyProxy({
+    target: `http://127.0.0.1:${upstream.address().port}/v1`,
+    realKey: "real-key",
+    socketPath: sock,
+  });
+
+  const relay = spawn(process.execPath, [join(import.meta.dirname, "..", "src", "steps", "relay.mjs"), sock, "47821"], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  await new Promise((done) => setTimeout(done, 400));
+
+  const body = await new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: 47821, path: "/v1/chat/completions", method: "POST", headers: { authorization: `Bearer ${proxy.token}` } }, (res) => {
+      let text = "";
+      res.on("data", (d) => (text += d));
+      res.on("end", () => resolve(text));
+    });
+    req.on("error", reject);
+    req.end("{}");
+  });
+
+  relay.kill();
+  proxy.server.close();
+  upstream.close();
+  assert.equal(JSON.parse(body).ok, true, "the request made it through both hops");
+  assert.equal(seen, "Bearer real-key", "and the key was added outside the sandbox");
+});

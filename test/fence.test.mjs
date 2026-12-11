@@ -79,3 +79,95 @@ test("gvisor: a sandbox really starts, and the boundary holds", { skip: !runscAv
   assert.ok(existsSync(join(ws, "probe")), "and the workspace write is on the real filesystem");
   assert.equal(readFileSync(join(ws, "probe"), "utf8").trim(), "ok");
 });
+
+// The no-network mode, run for real: the sandbox has one loopback of its own, a relay on it, and no route to this
+// container. This is the shape a review uses when the deployment locks the agent's network.
+test("bwrap with no network: the relay reaches the socket, this container does not exist", { skip: !bwrapAvailable() && "bwrap is not installed here" }, async () => {
+  const { startKeyProxy } = await import("../src/steps/proxy.mjs");
+  const { createServer } = await import("node:net");
+  const { createServer: createHttpServer } = await import("node:http");
+  const { spawn } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+
+  const dir = mkdtempSync(join(base, "fence-nonet-"));
+  const ws = join(dir, "work");
+  const io = join(dir, "io");
+  for (const d of [ws, io]) mkdirSync(d, { recursive: true });
+  const sock = join(io, "model.sock");
+
+  const upstream = createHttpServer((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  await new Promise((done) => upstream.listen(0, "127.0.0.1", done));
+  const proxy = await startKeyProxy({ target: `http://127.0.0.1:${upstream.address().port}/v1`, realKey: "k", socketPath: sock });
+
+  // A port this container listens on, as a stand-in for the admin API: the sandbox must not reach it.
+  const admin = createServer((s) => s.end("admin"));
+  await new Promise((done) => admin.listen(0, "127.0.0.1", done));
+
+  const relay = fileURLToPath(new URL("../src/steps/relay.mjs", import.meta.url));
+
+  // Probes as files, not `node -e` strings: a shell-quoted one-liner carrying CRLF escapes and a token is how two previous
+  // probes reported failures that were their own. These carry no quoting at all.
+  const relayCheck = join(io, "check-relay.mjs");
+  writeFileSync(
+    relayCheck,
+    `import { request } from "node:http";
+const req = request({ host: "127.0.0.1", port: 47822, path: "/v1/chat/completions", method: "POST",
+  headers: { authorization: "Bearer ${proxy.token}", "content-length": 2 } }, (res) => {
+  let body = "";
+  res.on("data", (d) => (body += d));
+  res.on("end", () => console.log(body.includes('"ok":true') ? "RELAY_OK" : "RELAY_BAD " + body));
+});
+req.on("error", (e) => console.log("RELAY_FAIL", e.code));
+req.end("{}");
+`,
+  );
+
+  const adminCheck = join(io, "check-admin.mjs");
+  writeFileSync(
+    adminCheck,
+    `import { connect } from "node:net";
+const c = connect(${admin.address().port}, "127.0.0.1", () => { console.log("ADMIN_REACHABLE"); process.exit(0); });
+c.on("error", (e) => { console.log("ADMIN_UNREACHABLE", e.code); process.exit(0); });
+setTimeout(() => { console.log("ADMIN_UNREACHABLE", "timeout"); process.exit(0); }, 4000);
+`,
+  );
+
+  const probe = [
+    // The relay's output goes to a file, not the inherited pipe: a background process holding stdout open keeps the harness
+    // waiting on the pipe long after the sandbox's work is done.
+    `node ${relay} ${sock} 47822 >/tmp/relay.log 2>&1 &`,
+    "R=$!",
+    "for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $R 2>/dev/null || exit 1; sleep 0.1; done",
+    `node ${relayCheck}`,
+    `node ${adminCheck}`,
+  ].join("\n");
+
+  const { file, argv } = sandboxArgv({
+    argv: ["/bin/sh", "-c", probe],
+    workspace: ws,
+    writable: [sock],
+    envForChild: { PATH: ["/usr/local/bin", "/usr/bin", "/bin"].join(":"), HOME: "/tmp" },
+    noNetwork: true,
+  });
+
+  const out = await new Promise((resolve) => {
+    const child = spawn(file, argv, { stdio: ["ignore", "pipe", "pipe"] });
+    let text = "";
+    child.stdout.on("data", (d) => (text += d));
+    child.stderr.on("data", (d) => (text += d));
+    const timer = setTimeout(() => child.kill("SIGKILL"), 90000);
+    child.on("close", () => {
+      clearTimeout(timer);
+      resolve(text);
+    });
+  });
+  proxy.server.close();
+  admin.close();
+  upstream.close();
+
+  assert.match(out, /RELAY_OK/, `the model's reply came back through the relay: ${out.slice(-300)}`);
+  assert.match(out, /ADMIN_UNREACHABLE/, "and this container's loopback is not in the sandbox");
+});

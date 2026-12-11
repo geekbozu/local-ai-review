@@ -82,6 +82,8 @@ export function reviewCommand({ settings, staged, item, resolved, boundary, aiUi
     // Where this deployment keeps runsc. Mounted from the host, so the path is configuration rather than a version baked
     // into the image that would have to match the kernel.
     ...(settings.runscPath ? { AI_REVIEW_RUNSC: settings.runscPath } : {}),
+    // The agent's network, from the deployment. A repository cannot reach this: its config arrives with the pull request.
+    AI_REVIEW_AGENT_NETWORK: settings.agentNetwork || "socket",
   };
   delete env.GITHUB_TOKEN; // the poster's, not the review's
   delete env.AI_REVIEW_ADMIN_TOKEN; // and never the admin's

@@ -45,6 +45,7 @@ const withRepo = async (repo, fn) => {
     "PI_CODING_AGENT_DIR",
     "AI_REVIEW_BASE_URL",
     "AI_REVIEW_API_KEY",
+    "AI_REVIEW_AGENT_NETWORK",
   ];
   const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
   const cwd = process.cwd();
@@ -59,6 +60,9 @@ const withRepo = async (repo, fn) => {
     PI_CODING_AGENT_DIR: join(repo, ".pi-cache"),
     AI_REVIEW_BASE_URL: "http://127.0.0.1:9/v1",
     AI_REVIEW_API_KEY: "test",
+    // These exercise the review's wiring, not the fence: the stand-in client is a local process, so the agent keeps a network
+    // here. Socket mode is tested by the fence suite, which needs a real sandbox.
+    AI_REVIEW_AGENT_NETWORK: "full",
   });
   process.chdir(repo);
   try {

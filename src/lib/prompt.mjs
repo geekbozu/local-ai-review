@@ -2,7 +2,7 @@
 // sweep, the examples per class, the one-definition-per-class rule, the tool the findings go through, and the confidence
 // band for defects that break nothing. No backticks anywhere: this lives inside a template literal.
 
-const INSTRUCTIONS = (severityFloor, baseRef, stats, contextWindow) => `You are a senior software engineer performing a
+const INSTRUCTIONS = (severityFloor, baseRef, stats, contextWindow, noNetwork) => `You are a senior software engineer performing a
 code review of a pull request. You are the last check before this change reaches production: the author is competent and
 in a hurry, the tests are green, and the reviewer's job is to catch what tests do not. Everything you report is read by
 the author as a comment on the line you name. They will either fix it or explain why you are wrong. Both are acceptable
@@ -148,6 +148,9 @@ If the sentence does not tell a maintainer what to do next, it costs them time t
 - The subject is this repository, at the working directory. Tooling the runner adds around it — extensions, the
   agent directory, review scaffolding — is not part of the change; do not review it.
 - The environment is fixed. If a write fails, say which write and stop working on the filesystem.
+${noNetwork ? `- This sandbox has no network. \`npm install\`, \`pip install\`, a fetch, or a test that reaches the internet
+  fails for that reason and not because of the change. Do not file a finding about a dependency that could not be
+  downloaded; say in your summary what you could not run.` : ""}
 
 ## Reporting
 
@@ -193,7 +196,7 @@ The review is complete when every changed file has been read and every changed h
 above — not when a budget runs out, and not when you have found a certain number of things. A turn that ends in thought,
 or in prose describing a call you meant to make, is not an ending: the harness records it as a review that stalled.`;
 
-export function buildPrompt({ touched, baseRef, stats, contextWindow = 262144, severityFloor = "low", hints, instructions = [] }) {
+export function buildPrompt({ touched, baseRef, stats, contextWindow = 262144, severityFloor = "low", hints, instructions = [], noNetwork = false }) {
   const counts = new Map((stats?.perFile ?? []).map((f) => [f.path, f]));
   const files = touched
     .map((path) => {
@@ -207,7 +210,7 @@ export function buildPrompt({ touched, baseRef, stats, contextWindow = 262144, s
     : "";
 
   return [
-    INSTRUCTIONS(severityFloor, baseRef, stats ?? { total: { added: 0, removed: 0 }, perFile: [] }, contextWindow),
+    INSTRUCTIONS(severityFloor, baseRef, stats ?? { total: { added: 0, removed: 0 }, perFile: [] }, contextWindow, noNetwork),
     `## Changed files\n\n${files}`,
     hints ? thoroughBrief(hints) : "",
     supplied,

@@ -39,8 +39,12 @@ export function runscAvailable(runscPath = "runsc") {
 // bubblewrap, as before: the root is read read-only, the paths to hide are masked after the root bind (bwrap applies mounts
 // in order, so a mask before it is buried), and the workspace is bound last so a checkout under a masked parent stays
 // visible.
-export function sandboxArgv({ argv, workspace, writable = [], envForChild = {}, hide = [] }) {
+export function sandboxArgv({ argv, workspace, writable = [], envForChild = {}, hide = [], noNetwork = false }) {
   const args = [
+    // --unshare-user with --unshare-net, not --unshare-net alone: bubblewrap configures the loopback of the namespace it
+    // creates, and without a user namespace it fails with "loopback: Failed RTM_NEWADDR: No child processes". With both it
+    // brings lo up itself (flags 0x9, measured), so the relay has a loopback to bind and nothing extra is needed.
+    ...(noNetwork ? ["--unshare-net", "--unshare-user"] : []),
     "--ro-bind", "/", "/",
     ...hide.flatMap((path) => ["--tmpfs", path]),
     "--bind", workspace, workspace,
@@ -79,6 +83,8 @@ export function gvisorBundle({
   envForChild = {},
   bundleDir,
   runscPath = "runsc",
+  // No network at all: the sandbox gets netstack's own loopback and nothing else, and its one route out is a unix socket.
+  noNetwork = false,
   // The uid this process runs as. Injectable so the unprivileged case can be asserted from a test that runs as either.
   uid = process.getuid?.(),
   gid = process.getgid?.(),
@@ -140,7 +146,11 @@ export function gvisorBundle({
     },
   };
   writeFileSync(join(bundleDir, "config.json"), JSON.stringify(spec, null, 2));
-  // Three flags are not policy, they are what "nested inside a container" means, and each was measured failing without it:
+  // --host-uds=open is what makes the unix socket reachable at all: gVisor refuses a connect to a host socket by policy
+  // (--host-uds defaults to none) and says so in its log. open is connect-only - the sandbox still cannot create or bind a
+  // host socket - which is the whole permission a proxy this process owns needs. Never create or all.
+  //
+  // Three other flags are not policy, they are what "nested inside a container" means, and each was measured failing without it:
   //
   //   --root            runsc's default state directory is /var/run/runsc, which belongs to root; a service running as its own
   //                     user gets "mkdir /var/run/runsc: permission denied" before a sandbox exists.
@@ -153,6 +163,17 @@ export function gvisorBundle({
   mkdirSync(state, { recursive: true });
   return {
     file: runscPath,
-    argv: [`--root=${state}`, "--ignore-cgroups", "--network=host", "run", "--bundle", bundleDir, `ai-review-${process.pid}`],
+    argv: [
+      `--root=${state}`,
+      "--ignore-cgroups",
+      // host, not none: with no network the sandbox has netstack's own loopback, which is where the relay binds and what it
+      // needs; the container's loopback stays unreachable from it (measured, ECONNREFUSED).
+      noNetwork ? "--network=none" : "--network=host",
+      ...(noNetwork ? ["--host-uds=open"] : []),
+      "run",
+      "--bundle",
+      bundleDir,
+      `ai-review-${process.pid}`,
+    ],
   };
 }

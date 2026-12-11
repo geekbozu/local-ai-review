@@ -6,7 +6,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { writeFileSync, readFileSync, existsSync, rmSync, lstatSync, mkdirSync, readdirSync, cpSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, delimiter } from "node:path";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
 import { defaultConfig, loadConfig, loadConfigFromRef } from "./lib/config.mjs";
 import { normaliseBaseUrl } from "./lib/url.mjs";
 import { openedFiles } from "./lib/coverage.mjs";
@@ -113,12 +113,25 @@ export async function run(options = {}) {
   // The fence is checked where it is built, below: each one refuses when it cannot be established.
 
   // The child never sees the endpoint key: it sees a loopback proxy that holds it.
-  const proxy = await startKeyProxy({ target: baseUrl, realKey: env[apiKeyEnv] });
-
   // Not process.cwd(): a composite action's working directory is the caller's, and relying on it produced
   // "git diff ...: warning: Not a git repository" on a run whose checkout had succeeded. GITHUB_WORKSPACE is the
   // checkout, and the line below makes the difference visible when they disagree.
   const workspace = env.GITHUB_WORKSPACE || process.cwd();
+
+  // The agent's network, from the deployment. "socket" gives it no interface at all and one unix socket as its route out;
+  // "full" gives it this container's network, which also reaches the admin API. A repository cannot choose, because its
+  // config arrives with the pull request being reviewed.
+  const noNetwork = String(env.AI_REVIEW_AGENT_NETWORK || "socket") !== "full";
+  const ioDir = env.RUNNER_TEMP || join(workspace, "..", "io");
+  const modelSocket = noNetwork ? join(ioDir, "model.sock") : null;
+  const relayPort = Number(env.AI_REVIEW_RELAY_PORT || 47821);
+
+  const proxy = await startKeyProxy({
+    target: baseUrl,
+    realKey: env[apiKeyEnv],
+    ...(modelSocket ? { socketPath: modelSocket } : {}),
+  });
+
   const tempRoot = env.RUNNER_TEMP || tmpdir();
   console.error(`[ai-review] workspace ${workspace} (cwd ${process.cwd()}), git repo: ${existsSync(join(workspace, ".git"))}`);
   const diff = await git(["diff", "-U10", `${baseRef}...HEAD`], workspace);
@@ -190,6 +203,7 @@ export async function run(options = {}) {
   // No diff in the prompt: the change arrives as a file list and the command that prints it. What the agent can get
   // with one command does not belong in the text it is given, and on a large PR the diff is the largest thing there.
   const prompt = buildPrompt({
+    noNetwork,
     baseRef,
     stats,
     contextWindow: config.modelSettings.contextWindow,
@@ -225,7 +239,7 @@ export async function run(options = {}) {
   }
   writeAgentDir({
     model,
-    baseUrl: proxy.baseUrl,
+    baseUrl: noNetwork ? `http://127.0.0.1:${relayPort}` : proxy.baseUrl,
     apiKeyEnv,
     // The action's input wins when set, so a deployment can clamp a repo's numbers without editing its config.
     settings: {
@@ -340,12 +354,13 @@ export async function run(options = {}) {
     child = gvisorBundle({
       argv: [...piArgv, ...args],
       workspace,
-      io: env.RUNNER_TEMP || join(workspace, "..", "io"),
+      io: ioDir,
       // The two files, not the directory: a writable io would let the agent replace the event stream.
       writable: [findingsFile, agentDir],
       envForChild: childEnv,
       bundleDir: join(agentDir, "gvisor-bundle"),
       runscPath: env.AI_REVIEW_RUNSC || "runsc",
+      noNetwork,
     });
   } else if (boundary === "bwrap" && sandbox) {
     if (!bwrapAvailable()) {
@@ -357,10 +372,28 @@ export async function run(options = {}) {
       workspace,
       writable: [agentDir, findingsFile],
       envForChild: childEnv,
+      noNetwork,
     });
   } else {
     // boundary: none. A development machine, announced at start.
     child = { file: piArgv[0], argv: piArgv.slice(1).concat(args) };
+  }
+  // With no network the child reaches the model through a relay on the sandbox's own loopback, which pipes to the unix
+  // socket this process listens on. The launcher waits a bounded second for the relay to be alive: if it exited - because the
+  // socket is unreachable, which is what a missing --host-uds looks like - the review fails here instead of at the first
+  // model call, and the sandbox's loopback is the only address the agent ever sees.
+  if (noNetwork) {
+    const quoted = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
+    const relay = fileURLToPath(new URL("./steps/relay.mjs", import.meta.url));
+    const launch = [
+      // Its output goes to a file rather than the inherited pipe: a background process that holds the run's stdout open keeps
+      // the service waiting on it, and a relay that dies leaves its reason in the run's directory.
+      `${quoted(process.execPath)} ${quoted(relay)} ${quoted(modelSocket)} ${relayPort} >${quoted(join(agentDir, "relay.log"))} 2>&1 &`,
+      "R=$!",
+      "for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 $R 2>/dev/null || exit 1; sleep 0.1; done",
+      `exec ${quoted(child.file)} ${child.argv.map(quoted).join(" ")}`,
+    ].join("; ");
+    child = { file: "/bin/sh", argv: ["-c", launch] };
   }
   const childArgv = [child.file, ...child.argv];
 

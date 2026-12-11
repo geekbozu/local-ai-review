@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
-const DEFAULTS = {
+export const DEFAULTS = {
   repos: [], // owner/name, the repositories this service watches
   pollSeconds: 120,
   // Cards and boxes go quiet at their own pace; a PR older than this is dropped rather than reviewed late.
@@ -31,6 +31,10 @@ const DEFAULTS = {
   // cap alone permits ninety minutes; measured: a two-file review was still reading at 13 turns and 11 minutes when it
   // was stopped by hand. 0 leaves it to the action's own default.
   timeBudgetMinutes: 0,
+  // What network the agent gets. "socket" gives it no interface at all and one unix socket as its only route out, which is
+  // also what keeps the admin API unreachable from code written by a stranger. "full" shares this container's network, which
+  // reaches the admin API too, and exists for a deployment whose repositories need to install things during a review.
+  agentNetwork: "socket",
   // The runsc binary. It is usually mounted from the host, so its path is the deployment's to name rather than a version
   // baked into the image that would have to match this host's kernel.
   runscPath: "runsc",
@@ -127,6 +131,9 @@ function validate(s, file) {
     throw new Error(`${file}: reviewTimeoutMinutes must be a number of minutes, 0 for none`);
   }
   if (typeof s.runscPath !== "string" || !s.runscPath.trim()) throw new Error(`${file}: runscPath must name the runsc binary`);
+  if (!["socket", "full"].includes(s.agentNetwork)) {
+    throw new Error(`${file}: agentNetwork must be "socket" or "full"; got ${JSON.stringify(s.agentNetwork)}`);
+  }
   // The App's numeric id, not its slug: a token is minted with it as the JWT issuer, so a null one fails at the first API
   // call as "A JSON web token could not be decoded" instead of here.
   if (!Number.isInteger(s.app.id) || s.app.id <= 0) throw new Error(`${file}: app.id must be the GitHub App's numeric id`);

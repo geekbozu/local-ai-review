@@ -317,7 +317,12 @@ export function anchorBody({ entries, cap = 10, total = entries.length }) {
 
 // Read the table back out. The anchor is the state: the service keeps no second copy of the history.
 export function anchorEntries(body) {
-  return [...String(body || "").matchAll(/^\| `([0-9a-f]{7,40})` \| (.+?) \|$/gm)].map((m) => ({ sha: m[1], result: m[2] }));
+  // Unescaped on the way in: `anchorBody` escapes a pipe for the table, and reading the escaped form back as the value means the
+  // next write escapes the escape, so each review added a backslash to any result that contained one.
+  return [...String(body || "").matchAll(/^\| `([0-9a-f]{7,40})` \| (.+?) \|$/gm)].map((m) => ({
+    sha: m[1],
+    result: m[2].replace(/\\\|/g, "|"),
+  }));
 }
 
 // How many reviews this table has held, which is more than the rows it shows once the cap is reached.

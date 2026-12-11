@@ -34,7 +34,7 @@ const FINDING = {
 // A stand-in GitHub that remembers the anchor, so a second run meets its own comment instead of a clean slate.
 function stub() {
   const requests = [];
-  const state = { anchor: null, nextId: 1 };
+  const state = { anchor: null, nextId: 1, reviews: [] };
   const server = createServer((req, res) => {
     requests.push({ method: req.method, url: req.url });
     const send = (status, body) => {
@@ -47,7 +47,7 @@ function stub() {
       const me = { login: "geekreviewbot[bot]" };
       if (req.url === "/app") return send(200, { slug: "geekreviewbot" });
       if (req.url.startsWith("/repos/geek/repo/pulls/7/comments")) return send(200, []);
-      if (req.url.startsWith("/repos/geek/repo/pulls/7/reviews") && req.method === "GET") return send(200, []);
+      if (req.url.startsWith("/repos/geek/repo/pulls/7/reviews") && req.method === "GET") return send(200, state.reviews);
       if (req.url.startsWith("/repos/geek/repo/issues/7/comments") && req.method === "GET") {
         return send(200, state.anchor ? [state.anchor] : []);
       }
@@ -63,6 +63,8 @@ function stub() {
       }
       if (req.url === "/repos/geek/repo/pulls/7/reviews" && req.method === "POST") {
         requests.posted = JSON.parse(raw);
+        requests.reviewsPosted = (requests.reviewsPosted || 0) + 1;
+        state.reviews.push({ body: requests.posted.body, user: me });
         return send(200, { id: 1 });
       }
       return send(404, { message: "Not Found" });
@@ -180,5 +182,19 @@ test("a review with nothing inline still posts the summary that explains why", a
 
     const report = JSON.parse(out.trim().split("\n").pop());
     assert.equal(report.dropped, 1, "the report counts it");
+  });
+});
+
+// A review cannot be edited, so a below-floor finding that re-appears on the next push must not add a second identical comment.
+// The anchor is the editable record; the review is said once.
+test("the summary for a folded finding is posted once, not per push", async () => {
+  await withStub(async ({ requests, env }) => {
+    const dir = workspace({ ...FINDING, severity: "low" }, "medium");
+    await runPost(env(dir, "9c7c3a1"));
+    assert.equal(requests.reviewsPosted, 1, "the first run says it");
+    assert.match(requests.posted.body, /1 finding not posted/);
+
+    await runPost(env(dir, "9c7c3a1"));
+    assert.equal(requests.reviewsPosted, 1, "and the second run does not say it again");
   });
 });

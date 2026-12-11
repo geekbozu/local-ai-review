@@ -602,3 +602,15 @@ test("the anchor's count survives the cap on visible rows", () => {
   assert.equal(anchorTotal(text), 25, "and the total is recovered from the marker");
   assert.equal(anchorTotal(anchorBody({ entries: rows.slice(0, 3) })), 3, "a short history needs no marker arithmetic");
 });
+
+// The anchor's result column is escaped for the table and read back out of the table, so reading the escaped value re-escapes it
+// on the next write. Any result containing a pipe grew a backslash per review.
+test("a result containing a pipe survives the anchor round trip unchanged", () => {
+  const first = anchorBody({ entries: [{ sha: "c93865e", result: "clean | advisory" }] });
+  const read = anchorEntries(first);
+  assert.equal(read[0].result, "clean | advisory", "the value comes back as it went in");
+
+  const second = anchorBody({ entries: read });
+  assert.equal(anchorEntries(second)[0].result, "clean | advisory", "and a second write does not escape the escape");
+  assert.equal((second.match(/\\\\\|/g) || []).length, (first.match(/\\\\\|/g) || []).length, "the table has the same escapes");
+});

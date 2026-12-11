@@ -183,7 +183,11 @@ async function main() {
   const entries = [{ sha, result: row }, ...earlier.filter((e) => String(e.sha).slice(0, 7) !== sha)];
   const total = Math.max(anchorTotal(anchorNow?.body, earlier) + (isNew ? 1 : 0), entries.length);
   const anchorText = anchorBody({ entries, total });
-  if (anchorNow) {
+  if (!me) {
+    // Fail closed rather than duplicate: an unidentified run cannot tell its own comment from a stranger's, and one anchor per
+    // run is worse than none.
+    log("post: no bot identity, so the anchor was left alone");
+  } else if (anchorNow) {
     if (anchorNow.body !== anchorText) {
       await api(`/repos/${repo}/issues/comments/${anchorNow.id}`, { method: "PATCH", body: JSON.stringify({ body: anchorText }) });
     }
@@ -196,7 +200,15 @@ async function main() {
   // The summary carries what the inline channel cannot: findings the diff cannot hold, and the count of those below the floor.
   // A run whose findings were all folded away used to post nothing but the anchor row, so the one sentence explaining why there
   // were no comments was written and discarded.
-  if (comments.length || outside.length || dropped.length) {
+  // What is below the floor is a finding, but it is not news on every push: a review cannot be edited, so a gate that counts it
+  // would add an identical comment per commit - the wall of bot comments the anchor exists to prevent. A review with this exact
+  // body already on the pull request means it has been said.
+  const droppedFindings = dropped.filter((d) => String(d.reason || "").startsWith("below "));
+  // Ours only: a stranger's review with the same words is not a record of our having said it.
+  const alreadySaid = priorReviews.some(
+    (r) => (!me || r.user?.login === me) && String(r.body || "").trim() === body.trim(),
+  );
+  if (!alreadySaid && (comments.length || outside.length || droppedFindings.length)) {
     await api(`/repos/${repo}/pulls/${pr}/reviews`, {
       method: "POST",
       body: JSON.stringify({ event: "COMMENT", body, comments }),

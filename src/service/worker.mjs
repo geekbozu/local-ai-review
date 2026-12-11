@@ -84,6 +84,8 @@ export function reviewCommand({ settings, staged, item, resolved, boundary, aiUi
     ...(settings.runscPath ? { AI_REVIEW_RUNSC: settings.runscPath } : {}),
     // The agent's network, from the deployment. A repository cannot reach this: its config arrives with the pull request.
     AI_REVIEW_AGENT_NETWORK: settings.agentNetwork || "socket",
+    // Where the state lives, so the fence masks that directory instead of assuming /data.
+    AI_REVIEW_DATA: settings.workdir || "/data",
   };
   delete env.GITHUB_TOKEN; // the poster's, not the review's
   delete env.AI_REVIEW_ADMIN_TOKEN; // and never the admin's

@@ -122,3 +122,20 @@ test("the relay is the fence's argv, so it runs inside the sandbox", async () =>
   assert.deepEqual(spec.process.args, inner, "the bundle's process is the launcher, so runsc starts it in the sandbox");
   assert.ok(gvisor.argv.includes("--network=none"));
 });
+
+// Two answers to "where does the state live" is how a fence ends up masking a directory the keys are not in. The state lives
+// where service.json was found, and a setting that could move it is refused rather than obeyed.
+test("the state directory is where service.json is, and cannot be moved by a key", async () => {
+  const { loadSettings } = await import("../src/service/settings.mjs");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+
+  const dir = mkdtempSync(join(tmpdir(), "workdir-"));
+  const base = { app: { id: 1 }, owners: [], repos: ["o/r"], backends: { swap: { type: "llama-swap", baseUrl: "http://127.0.0.1:1/v1", key: "k" } }, default: { model: "swap/m" } };
+  writeFileSync(join(dir, "service.json"), JSON.stringify(base));
+  assert.equal(loadSettings(dir).workdir, dir, "the directory it was loaded from");
+
+  writeFileSync(join(dir, "service.json"), JSON.stringify({ ...base, workdir: "/tmp/elsewhere" }));
+  assert.throws(() => loadSettings(dir), /workdir is not a setting/, "a key cannot move the state out from behind the mask");
+});

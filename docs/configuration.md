@@ -59,7 +59,7 @@ is running.
 | `reviewTimeoutMinutes` | `120` | The hard bound on one review |
 | `timeBudgetMinutes` | `0` (off) | The agent's own wrap-up budget; the hard bound above still applies |
 | `sessions.days` / `.max` | `30` / `100` | Retention for the stored traces |
-| `workdir` | `"/data"` | Where the ledger, runs, sessions and logs live |
+| *(state directory)* | — | Not a key: the state lives in the directory `service.json` was loaded from (`AI_REVIEW_DATA`, default `/data`) |
 | `admin.port` | `null` | The admin page and API; needs `AI_REVIEW_ADMIN_TOKEN` |
 
 ### `backends`

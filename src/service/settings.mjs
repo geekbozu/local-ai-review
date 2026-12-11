@@ -46,8 +46,8 @@ export const DEFAULTS = {
   //           those are permitted, which is the common case for a service container.
   //   none    a development machine. Says so once at start, and nothing fences the agent.
   boundary: "gvisor",
-  // Where the ledger, the mirrors' replacement (the run folders) and the logs live. A sibling container would have needed
-  // the host path of the same directory; in one container it is simply where this process keeps its state.
+  // Where the ledger, the run folders, sessions and logs live. Not a setting: it is the directory this process loaded
+  // service.json from, because a second answer can disagree with the mount, and the fence masks exactly one path.
   workdir: "/data",
 
   // Admin API: liveness, the configuration, and a way to force one review. A port needs a token (`AI_REVIEW_ADMIN_TOKEN`),
@@ -69,12 +69,18 @@ export function loadSettings(dir = process.env.AI_REVIEW_DATA || "/data") {
   } catch (err) {
     throw new Error(`${file} is not valid JSON: ${err.message}`);
   }
-  return validateSettings(raw, file);
+  // The one place it is decided: where this file was found.
+  return { ...validateSettings(raw, file), workdir: dir };
 }
 
 // Defaults, then the file, then the nested objects merged field by field. Exported because the admin API validates an
 // edit before it writes it: the same rules decide whether a file is loadable and whether a write is allowed.
 export function validateSettings(raw, label = "service.json") {
+  // One directory, one answer. A key that moved the state elsewhere would be a key that also moved it out from behind the
+  // fence's mask, and the service would be holding the App key in a directory the agent can read.
+  if (raw.workdir !== undefined) {
+    throw new Error(`${label}: workdir is not a setting; the state lives where service.json does (${process.env.AI_REVIEW_DATA || "/data"})`);
+  }
   const settings = {
     ...DEFAULTS,
     ...raw,

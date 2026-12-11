@@ -341,7 +341,9 @@ export async function run(options = {}) {
 
   // Paths the review has no business reading. In the service the run lives inside the container that holds the key
   // material; in the action these do not exist and the list costs nothing.
-  const hides = ["/data"].filter((path) => existsSync(path));
+  // The directory this deployment keeps its state in, as told by the worker: the App key, the backend keys, the ledger and
+  // other repositories' sessions all live there, and the fence's mask has to be the same path rather than a guess at it.
+  const hides = [env.AI_REVIEW_DATA || "/data"].filter((path) => existsSync(path));
 
   // One seam, two fences. gVisor (runsc) gives the agent its own kernel and a root that holds only the workspace and the
   // run's io; bubblewrap gives it a mount namespace with /data masked. Either one refuses rather than running with less:

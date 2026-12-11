@@ -415,7 +415,7 @@ test("the admin API serves the page, the configuration, and refuses an edit it c
 test("the agent gets no credential, and the deployment names its fence", async () => {
   const { reviewCommand, deploymentFile } = await import("../src/service/worker.mjs");
   const staged = { root: "/data/runs/x", work: "/data/runs/x/work", io: "/data/runs/x/io", base: "origin/main", head: "d".repeat(40) };
-  const command = reviewCommand({ settings: { workdir: "/data", boundary: "container" }, staged, item: { repo: "r/r", pr: 1 }, resolved: { model: "m", env: {} } });
+  const command = reviewCommand({ settings: { workdir: "/data", boundary: "gvisor" }, staged, item: { repo: "r/r", pr: 1 }, resolved: { model: "m", env: {} } });
 
   assert.equal(command.env.AI_REVIEW_ADMIN_TOKEN, undefined, "never the admin token");
   assert.equal(command.env.GITHUB_TOKEN, undefined, "nor the posting credential");

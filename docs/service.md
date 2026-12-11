@@ -182,9 +182,9 @@ the GitHub listing cache only validates it.
 
 ## Operating it
 
-- **Sessions** live in `workdir/sessions`: one folder per review, pruned by `sessions.days` and `sessions.max`. They hold
+- **Sessions** live in `/data/sessions`: one folder per review, pruned by `sessions.days` and `sessions.max`. They hold
   the full trace, including tool output, so treat them as source code.
-- **Runs in flight** live in `workdir/runs/<repo>-<pr>` and are removed when the review finishes. A killed review leaves
+- **Runs in flight** live in `/data/runs/<repo>-<pr>` and are removed when the review finishes. A killed review leaves
   its folder behind; the next review of that pull request replaces it.
 - **Logs** go to stdout, which is the container log. `--log-opt max-size` is worth setting.
 - **Upgrading** is `docker pull` and restart. `service.json` is re-read on every poll, so most changes need no restart.
@@ -202,7 +202,7 @@ the GitHub listing cache only validates it.
 
 | Symptom | Cause |
 |---|---|
-| `startup: no service settings at /data/service.json` | the volume is not mounted, or `workdir` disagrees with it |
+| `startup: no service settings at /data/service.json` | `/data` is not mounted, or `AI_REVIEW_DATA` points somewhere else |
 | `admin.port needs a token` | `AI_REVIEW_ADMIN_TOKEN` is unset |
 | `app.id must be the GitHub App's numeric id` | the slug was used instead of the number |
 | `boundary is "gvisor", so runsc must be runnable at …` | `runsc` is not mounted, or `runscPath` points nowhere |

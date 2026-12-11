@@ -208,9 +208,8 @@ export async function run(options = {}) {
   // loading someone else's code.
   const agentDir = seedAgentDir();
   process.env.PI_CODING_AGENT_DIR = agentDir;
-  // The sandbox hides `_work/_actions`, which is where these extensions live, so they are copied to the one directory
-  // the child can read and write. The alternative â€” leaving the action's own checkout visible â€” hands the agent the
-  // reviewer's source to read.
+  // The extensions are copied into the one directory the fence keeps writable, so the action's own checkout is never
+  // something the agent has to be given.
   // Forcing scripts is a settings decision, not a tool-selection one: with codemode.mode "only", codemode lists every tool
   // scripts can call and the declared tools are hidden, so the model still has a description telling it what it can reach.
   // Hiding tools from --tools instead removes them from that description too, and a review with no data tools is a review
@@ -310,7 +309,6 @@ export async function run(options = {}) {
     PI_CODING_AGENT_DIR: agentDir,
     AI_REVIEW_FINDINGS: findingsFile,
     AI_REVIEW_MAX_TURNS: String(config.maxTurns),
-    AI_REVIEW_RESULT_CHARS: String(config.resultChars),
     AI_REVIEW_TIME_BUDGET_MIN: String(env.AI_REVIEW_TIME_BUDGET_MIN || config.timeBudgetMinutes),
     AI_REVIEW_CONTEXT_BUDGET: String(config.contextBudget),
     // Recorded by the run, so a row says which isolation produced it.
@@ -514,7 +512,10 @@ export async function run(options = {}) {
     rmSync(agentDir, { recursive: true, force: true });
   } catch {}
 
-  writeOutcome({ ok: true, outcome: result?.outcome ?? "reported" });
+  // A stalled run is not a review: it ends in thought rather than in finish_review, so nothing it filed was concluded.
+  // Written as a failure because that is the only shape the poster understands, and because a stall has to retry.
+  const outcome = result?.outcome ?? "reported";
+  writeOutcome({ ok: outcome !== "stalled", outcome, ...(outcome === "stalled" ? { reason: "the review stalled" } : {}) });
   console.log(JSON.stringify({ ...result, config: undefined }));
 
   // Errors that the agent recovered from are reported and not fatal: a review that lost one request and finished is a

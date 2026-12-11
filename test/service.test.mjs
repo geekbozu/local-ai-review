@@ -470,3 +470,21 @@ test("the gvisor fence maps this process's uid into the sandbox", async () => {
   assert.ok(!asRoot.namespaces.some((n) => n.type === "user"), "root needs no mapping");
   assert.equal(asRoot.uidMappings, undefined);
 });
+
+// Both shadowing bugs found by a real review: a parameter that hides a module function reads as a local table lookup, and the
+// only thing that catches it is calling the method. block() records the configuration a repo is blocked on - lose that row and
+// a mis-resolved model is retried on the backoff ladder forever instead of staying quiet until the config changes.
+test("block() records the row it was asked to record", () => {
+  const ledger = freshLedger();
+  ledger.block("o/r", 7, "abc123", "no model", "qwen4|16k");
+  assert.deepEqual(ledger.blocked("o/r", 7), {
+    sha: "abc123",
+    state: "blocked",
+    reason: "no model",
+    key: "qwen4|16k",
+    at: ledger.blocked("o/r", 7).at,
+  });
+
+  ledger.start("o/r", 7, "def456");
+  assert.equal(ledger.get("o/r", 7).state, "running", "and the ladder still works after it");
+});

@@ -47,8 +47,8 @@ export function ledger(file) {
     },
     // Nothing was attempted: the service could not resolve a model for this repository. The row remembers the model it
     // was blocked on, so the poll after it is quiet until the configuration actually changes.
-    block(repo, pr, sha, reason, key) {
-      rows[key(repo, pr)] = { sha, state: "blocked", reason, key, at: new Date().toISOString() };
+    block(repo, pr, sha, reason, fingerprint) {
+      rows[key(repo, pr)] = { sha, state: "blocked", reason, key: fingerprint, at: new Date().toISOString() };
       save();
     },
     blocked(repo, pr) {

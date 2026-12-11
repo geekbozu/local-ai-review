@@ -201,10 +201,8 @@ Then, on the App's page:
   is minted. Empty means any installation.
 - `trust.sameRepo` skips pull requests from forks; `trust.authors` limits reviews to named logins. Both empty reviews
   everything.
-- `sandbox`: what holds the agent in, inside this container. `bwrap` (the default) puts bubblewrap around it; `none` runs
-  it unfenced on a machine you trust; `container` means this container itself runs under gVisor
-  (`docker run --runtime=runsc`) and nothing inner is needed. The deployment states what it provides; a repository can ask
-  for a stricter boundary, never a looser one.
+- the fence is the deployment's, not the repository's: `boundary` in `service.json` is `gvisor` (default), `bwrap` or
+  `none`, and a repository's `.ai-review.json` cannot lower it.
 - `dryRun: true` reviews and posts nothing: the findings and the container log land in `/data/logs`, and the ledger
   records `dry`, so the same commit is still reviewed for real later. Useful when a bot review on every push is noise.
 - `timeBudgetMinutes`: a wall-clock bound on one review. The turn cap alone allows ninety minutes, and a slow model
@@ -236,7 +234,6 @@ Everything is optional; the defaults are the tool's opinion about a reviewer, no
 | `contextBudget` | `0` (off) | Wrap up past this many tokens of context |
 | `providerTimeoutMs` | `300000` | How long the client waits for the model to say anything; `0` for no limit |
 | `timeBudgetMinutes` | `0` (off) | Wall clock |
-| `resultChars` | `64000` | Cap on one `read` result; `bash` is capped at 16000 in the extension |
 | `model` | — | Model id; the action input is the fallback |
 | `thinking` | `"low"` | `off` / `minimal` / `low` / `medium` / `high` |
 | `modelSettings` | see below | Everything the model call needs |

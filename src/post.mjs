@@ -67,8 +67,6 @@ async function main() {
 
   const diff = frozen
     ? readFileSync(frozenDiff, "utf8")
-    : diffFile
-    ? readFileSync(diffFile, "utf8")
     : execFileSync("git", ["-C", ws, "-c", `safe.directory=${ws}`, "diff", "-U10", `${resolveBase(base)}...HEAD`], {
         encoding: "utf8",
         maxBuffer: 64 * 1024 * 1024,

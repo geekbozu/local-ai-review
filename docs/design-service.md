@@ -97,54 +97,42 @@ The poller checks this before it fetches anything, and logs one line when it ski
 
 Four layers, four jobs:
 
-- **Proxmox VM** keeps the service off the rest of the network.
+- **The VM** keeps the service off the rest of the network.
 - **Docker** keeps it off the VM's own files: no host paths, no host node, no host keys.
-- **gVisor (`runsc`)** keeps it off the VM's kernel. Every syscall the model makes goes to a user-space kernel, so a
-  kernel bug is not reachable from the review.
-- **bwrap** keeps the model out of the rest of the container: `/app`, `/run`, and anything else the container mounts.
+- **The fence** keeps the agent out of this container: `/data` (the App key, the backend keys, the admin token), the
+  ledger, other repositories' sessions, and this process's environment.
 
-The inner fence is named in the repository's `.ai-review.json`:
+The fence is one seam with two implementations, `src/steps/fence.mjs`, and `boundary` in `service.json` picks one:
 
-```json
-"sandbox": "bwrap"      // the default: bwrap inside the container
-"sandbox": "container"  // the runtime around the container is the boundary; no bwrap
-```
+| `boundary` | what holds the agent | what it needs |
+|---|---|---|
+| `gvisor` (default) | `runsc` for the agent's process alone, on a bundle whose root holds the workspace and the run's io and nothing else | `runsc` and its sidecars on the container's PATH, `runscPath` naming it, `uidmap` + a subuid range, `--security-opt seccomp=unconfined --security-opt apparmor=unconfined` |
+| `bwrap` | bubblewrap inside the container: `/data`, `/root`, `/run` and `/tmp` masked, `/proc` fresh, PID namespace | `--cap-add SYS_ADMIN --cap-add SYS_PTRACE` and the same two security options |
+| `none` | nothing; the agent is a child of this process | a machine you trust, and it says so at start |
 
-That file is written by the pull request under review, so `container` is not a claim a PR can make on its own: the
-review refuses unless the launcher set `AI_REVIEW_BOUNDARY=container`, and only the worker does, and only when
-`runtime` is `runsc`. A PR that names an isolation the deployment does not provide fails its own review. What it cannot
-do is get less than the deployment gives it — a PR asking for `bwrap` under `runsc` is still inside gVisor.
+The boundary is not the pull request's to choose: it comes from `service.json`, which the worker copies into the run as
+`deployment.json` from outside the checkout. A PR cannot lower it, and a repository's `.ai-review.json` has no key that
+can.
 
-`src/steps/sandbox.mjs` is the bwrap fence, and it fails rather than running unfenced when bwrap is missing. The
-container path's boundary is the runtime the service itself was started with, and nothing inside re-checks it: that is
-exactly why the deployment's word is a setting the repository cannot override.
-
-A host with gVisor starts the service with `docker run --runtime=runsc` and sets `"sandbox": "container"` in
-`service.json`; bwrap is then redundant. Where gVisor is not available the default `"sandbox": "bwrap"` puts bubblewrap
-around the agent, and `"none"` exists for a machine you trust.
+The fence fails rather than running unfenced: `review.mjs` refuses to start when bubblewrap is missing or `runsc` cannot
+be executed.
 
 ## Deployment check
 
 The service has run on a Windows box with Docker, one sandboxed review at a time, and nowhere else. Before it is trusted
 with anybody's repository, these are the things that have never been exercised:
 
-1. **gVisor actually runs.** `docker info | grep -i runc` shows `runsc` registered, the service is started with
-   `--runtime=runsc`, and `service.json` says `"sandbox": "container"`. Force a review and confirm the container was
-   `runsc` — `docker run --runtime runsc` fails outright on a host without it, so a completed review is not nothing.
-2. **The agent cannot reach the key.** With `sandbox: "bwrap"`, the agent sees the checkout and its own `/io` and no
-   `/data`: from inside a run, `ls /data` fails and `cat /data/app.pem` fails. This is the claim the design leans on and
-   nothing has tested.
+1. **The fence runs a real review.** `node --test test/fence.test.mjs` inside the image starts the sandbox and asks it:
+   the workspace writable, the run's io not, a path outside it unreadable, the parent's environment absent. Then a review
+   under `boundary: "gvisor"` posts.
+2. **The agent cannot reach the key.** From inside the fence, `ls /data` and `cat /data/app.pem` must both fail. This is
+   the claim the design leans on.
 3. **A killed review leaves nothing that confuses the next one.** Kill the service mid-review, start it again, and the
    leftover folder is either reused by the next review of that pull request or harmless. Nothing sweeps at startup: a run
    cleans up after itself, and a killed run's folder is its own debris.
-4. **The review cannot reach the admin port.** The service creates its review network with
-   `com.docker.network.bridge.enable_icc=false` and joins it at start, so there is nothing to configure.
-   From inside a container on that network try the poller's container IP on `:8080`: it must time out, while the host's
-   published port still answers. Desktop does the first part and fails the second — `host.docker.internal` reaches the
-   published port regardless of the bind address, which is why this check belongs on the host that will run it. Start a review, then from inside a container on the review network
-   (`docker run --rm --network ai-review-net <review image> …`) try the poller's container IP on `:8080`. It must fail. On
-   Docker Desktop it will not — measured, no isolation between bridge networks there — which is why this check belongs on
-   the host that will run it, not on a laptop.
+4. **The admin port answers only to the token.** The review is a child process in this container, so the port is
+   reachable from inside the fence: `curl` it from a run and it must refuse without the token. There is no separate review
+   network, and `--network=host` in the gVisor argv is what makes the model proxy reachable, which is the same route.
 5. **A clean review leaves one comment that updates**, not a comment per push. `dryRun: true` first, so nothing lands on
    somebody's pull request while checking.
 

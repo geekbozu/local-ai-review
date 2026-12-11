@@ -304,7 +304,7 @@ export function anchorBody({ entries, cap = 10 }) {
     "",
     "| commit | result |",
     "|---|---|",
-    ...recent.map((e) => `| \`${inline(e.sha, 40)}\` | ${e.result} |`),
+    ...recent.map((e) => `| \`${inline(e.sha, 40)}\` | ${inline(e.result, 60).replace(/\|/g, "\\|")} |`),
   ];
   if (entries.length > cap) {
     lines.push("", `<sub>${entries.length - cap} earlier review${entries.length - cap === 1 ? "" : "s"} not shown.</sub>`);

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, matchesAny, CONFIG_FILE } from "../src/lib/config.mjs";
@@ -221,7 +221,7 @@ test("a bad model setting fails the run rather than shipping a silent default", 
   assert.throws(() => loadConfig(write({ modelSettings: { temperature: -1 } })), /temperature must be a non-negative number/);
   assert.throws(() => loadConfig(write({ modelSettings: { thinkingFormat: "wat" } })), /thinkingFormat must be/);
   assert.throws(() => loadConfig(write({ modelSettings: { reasoning: "yes" } })), /reasoning must be true or false/);
-  assert.throws(() => loadConfig(write({ resultChars: 1.5 })), /resultChars must be a non-negative integer/);
+  assert.throws(() => loadConfig(write({ timeBudgetMinutes: -1 })), /timeBudgetMinutes must be a non-negative integer/);
 });
 
 test("every module the run imports resolves — a missing export is caught here, not on a board", async () => {
@@ -316,10 +316,15 @@ test("a loader kind that does not exist is rejected at config time", () => {
   assert.throws(() => loadConfig(repoWith({ loader: "tiiny" })), /loader must be an object/);
 });
 
-test("the isolation mechanism is named in config and cannot be anything else", () => {
-  assert.equal(loadConfig(repoWith({})).sandbox, "bwrap", "a plain runner gets bwrap");
-  assert.equal(loadConfig(repoWith({ sandbox: "container" })).sandbox, "container");
-  assert.throws(() => loadConfig(repoWith({ sandbox: "chroot" })), /sandbox must be "bwrap" or "container"/);
+// A repository cannot choose its fence. It used to be able to name one, and the key was validated and then never read - a
+// promise nothing kept. What keeps it honest is that nothing reads it: the boundary is `deployment.json`'s, written by the
+// worker from service.json.
+test("no code reads a fence choice out of repository config", () => {
+  const base = join(import.meta.dirname, "..");
+  for (const file of ["src/lib/config.mjs", "src/review.mjs", "src/post.mjs"]) {
+    const source = readFileSync(join(base, file), "utf8");
+    assert.ok(!/config\.sandbox/.test(source), `${file} does not take a boundary from a pull request`);
+  }
 });
 
 // A finding held until the end has to be re-derived every turn, because reasoning is not carried between turns

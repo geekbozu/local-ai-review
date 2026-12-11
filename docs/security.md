@@ -62,7 +62,7 @@ This action does not install it: a step that installs a sandbox runs outside the
 --bind "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE"  the one writable tree
 --bind findings                                exactly one file, not its directory
 --bind "<per-job agent dir>"                  the seeded cache copy and its scratch
---tmpfs /tmp /run /root /_work/_actions       scratch, runtime sockets, the runner's home, the action's own source
+--tmpfs /tmp /run /root                       scratch, runtime sockets, the runner's home
 --dev /dev --proc /proc
 --unshare-pid --die-with-parent --clearenv --cap-drop ALL
 ```

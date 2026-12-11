@@ -75,13 +75,11 @@ const DEFAULTS = {
   // Above `read`'s own ceiling (2000 lines / 50 KB), because below it this cut legitimate whole-file reads: the only
   // truncation in a measured run was DEFERRED.md, a 59 KB ledger, trimmed to 39 KB. At 64k this fires only on `bash`
   // output — a recursive grep, a whole-file cat — which is what the backstop is for.
-  resultChars: 64000,
   // Wall clock in minutes, 0 = off. Effort is allocated by the turn budget; this is for a genuinely wedged run.
   timeBudgetMinutes: 0,
   // What holds the agent in. "bwrap" needs bubblewrap installed, which a plain Docker runner has. "container" means the
   // runtime around the container is the boundary (gVisor) and bwrap is not used. Named here rather than in the
   // environment, because a variable can switch a sandbox off and a config file cannot.
-  sandbox: "bwrap", // bwrap | container
 };
 
 // A repository with no config: the action treats that as "not opted in", but the service was told which repositories to
@@ -152,9 +150,6 @@ function validate(raw, path) {
   if (config.enabled === false) return null;
 
 
-  if (!["bwrap", "container"].includes(config.sandbox)) {
-    throw new Error(`${CONFIG_FILE}: sandbox must be "bwrap" or "container"; got ${JSON.stringify(config.sandbox)}`);
-  }
   if (!Array.isArray(config.rules)) throw new Error(`${CONFIG_FILE}: rules must be an array of paths or globs`);
   if (!Array.isArray(config.ignore)) throw new Error(`${CONFIG_FILE}: ignore must be an array of paths or globs`);
   if (!Array.isArray(config.instructions) || config.instructions.some((i) => typeof i !== "string" || !i.trim())) {
@@ -198,7 +193,7 @@ function validate(raw, path) {
   if (typeof config.modelSettings.reasoning !== "boolean") {
     throw new Error(`${CONFIG_FILE}: modelSettings.reasoning must be true or false`);
   }
-  for (const key of ["resultChars", "timeBudgetMinutes"]) {
+  for (const key of ["timeBudgetMinutes"]) {
     if (!Number.isInteger(config[key]) || config[key] < 0) {
       throw new Error(`${CONFIG_FILE}: ${key} must be a non-negative integer`);
     }

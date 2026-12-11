@@ -28,7 +28,8 @@ so it can drive `GET /state`, `GET /sessions` (other pull requests' transcripts)
 
 A separate container per review was the first answer, and it was wrong on its own: containers on the default bridge reach
 each other by IP, so the review could still reach the poller's admin port (`{"ok":true}` from the poller's container IP,
-measured). The review now runs on its own bridge, `settings.network`, which the service creates at start.
+measured). The review is a child process instead, so there is no bridge to build: the admin port is reachable from inside the
+fence, and `AI_REVIEW_ADMIN_TOKEN` is what stops a request from it.
 
 Measured on the apps VM under `runsc`: `/proc/1/environ` inside the sandbox showed only the whitelisted child environment, so
 that path did not reproduce — the sandbox is its own kernel and the child env is a whitelist, key included as a per-run proxy

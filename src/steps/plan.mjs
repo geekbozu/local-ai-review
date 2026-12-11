@@ -82,7 +82,12 @@ export function planFence({
   uid,
   gid,
 }) {
-  const writable = [findingsFile, agentDir, ...(modelSocket ? [modelSocket] : [])];
+  // The two fences bound these in different orders before the extraction, and a refactor is not the place to discover whether
+  // that mattered: each keeps its own list.
+  const writable = (socket) =>
+    boundary === "bwrap"
+      ? [agentDir, findingsFile, ...(socket ? [socket] : [])]
+      : [findingsFile, agentDir, ...(socket ? [socket] : [])];
 
   if (!sandbox) {
     // A test seam, not a setting: settings has no value that reaches this.
@@ -101,7 +106,7 @@ export function planFence({
       io,
       // The two files, not the directory: a writable io would let the agent replace the event stream. The model socket is
       // inside io, which is bound read-only, so it is bound again where the sandbox can reach it.
-      writable,
+      writable: writable(modelSocket),
       envForChild,
       bundleDir: join(agentDir, "gvisor-bundle"),
       runscPath,
@@ -121,7 +126,7 @@ export function planFence({
       argv,
       workspace,
       // The socket sits in the state directory, which this fence masks, so it is bound back in with the other files.
-      writable,
+      writable: writable(modelSocket),
       envForChild,
       noNetwork,
     });

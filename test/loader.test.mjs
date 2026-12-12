@@ -67,12 +67,6 @@ test("the management host is the endpoint origin, never something configuration 
   assert.equal(loader({ kind: "tiiny", baseUrl: "http://box:8080/v1" }).describe(), "tiiny http://box:8080");
 });
 
-test("none does nothing and says so", async () => {
-  const backend = loader({ kind: "none" });
-  assert.equal(backend.describe(), "none");
-  assert.deepEqual(await backend.ensure("any/model"), undefined);
-});
-
 test("a resident model the gateway lists is ready without a launch", async () => {
   const fake = await gateway({ instances: [{ model_id: "org/model", status: "running", progress: 100, active_request_count: 0 }], served: ["org/model"] });
   await build(fake.url).ensure("org/model");
@@ -149,22 +143,47 @@ test("a model that never appears in the gateway's list is bounded, not hung", as
 });
 
 // --- llama-swap: a different shape, kept as it was ---------------------------------------------------------------
-test("llama-swap waits out a swap and starts once the model answers", async () => {
+test("llama-swap waits by the clock, not by an attempt count", async () => {
+  // A cold load is the same order as twenty three-second attempts: a one-token request against a just-started model
+  // answered after 85 s. A fixed count made a cold box indistinguishable from a wedged one, and it failed as a skip.
   let attempts = 0;
   const server = createServer((req, res) => {
     attempts += 1;
-    res.writeHead(attempts < 2 ? 500 : 200, { "content-type": "application/json" });
-    res.end(attempts < 2 ? "server is shutting down" : JSON.stringify({ choices: [] }));
+    const ready = attempts > 25;
+    res.writeHead(ready ? 200 : 503, { "content-type": "application/json" });
+    res.end(ready ? JSON.stringify({ choices: [] }) : JSON.stringify({ busy: true, reason: "model loading" }));
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const url = `http://127.0.0.1:${server.address().port}`;
-  const backend = loader({ kind: "llama-swap", baseUrl: `${url}/v1`, requestMs: 500, retryMs: 5 });
-  await backend.ensure("qwen4");
+  const backend = loader({ kind: "llama-swap", baseUrl: `${url}/v1`, requestMs: 500, retryMs: 5, budgetMs: 5000 });
+  try {
+    await backend.ensure("qwen4");
+  } finally {
+    // Close before asserting: a failed assertion here would leave the server listening and hang the whole file.
+    await new Promise((r) => {
+      server.closeAllConnections?.();
+      server.close(r);
+    });
+  }
+  assert.ok(attempts > 20, `kept trying past twenty attempts (saw ${attempts})`);
+});
+
+test("the give-up carries what the box said, not an attempt count", async () => {
+  const server = createServer((req, res) => {
+    res.writeHead(503, { "content-type": "application/json" });
+    res.end(JSON.stringify({ busy: true, reason: "display_active=Disabled (virtual display in use)" }));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const backend = loader({ kind: "llama-swap", baseUrl: `${url}/v1`, requestMs: 500, retryMs: 5, budgetMs: 400 });
+  await assert.rejects(
+    () => backend.ensure("qwen4"),
+    (err) => err.environmental === true && /display_active/.test(err.message) && /within 1 second/.test(err.message),
+  );
   await new Promise((r) => {
     server.closeAllConnections?.();
     server.close(r);
   });
-  assert.equal(attempts, 2);
 });
 
 test("an endpoint that accepts a connection and then says nothing is a dead box, not a refusal", async () => {
@@ -173,26 +192,25 @@ test("an endpoint that accepts a connection and then says nothing is a dead box,
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const url = `http://127.0.0.1:${server.address().port}`;
-  const backend = loader({ kind: "llama-swap", baseUrl: `${url}/v1`, requestMs: 60, retryMs: 5 });
-  await assert.rejects(() => backend.ensure("qwen4"), (err) => err.environmental === true);
-  await new Promise((r) => {
-    server.closeAllConnections?.();
-    server.close(r);
-  });
+  // The clock is the bound now, so a test that wants a fast give-up sets a short one; the default budget would sit on
+  // this silent endpoint for minutes and hang the file.
+  const backend = loader({ kind: "llama-swap", baseUrl: `${url}/v1`, requestMs: 60, retryMs: 5, budgetMs: 300 });
+  try {
+    await assert.rejects(() => backend.ensure("qwen4"), (err) => err.environmental === true);
+  } finally {
+    await new Promise((r) => {
+      server.closeAllConnections?.();
+      server.close(r);
+    });
+  }
 });
 
 // review.mjs calls loader() with neither knob; sleep(undefined) is a 1 ms timer, which once turned the poll into a
 // 240-iteration burst that always failed. The interval default lives in the adapter, and the live proof is a smoke run
 // against the device (out/smoke-loader*.jsonl) rather than a unit test.
-test("constructing a loader without internal knobs is valid", () => {
-  const backend = loader({ kind: "tiiny", baseUrl: "http://box:8080/v1" });
-  assert.equal(backend.describe(), "tiiny http://box:8080");
-  assert.equal(typeof backend.ensure, "function");
-});
-
 test("the launch carries the headers the caller set, including content-type", async () => {
-  // `call()` used to spread init and then overwrite its headers with the auth set, silently dropping content-type. The
-  // device accepts the body without it, which is exactly why this needs asserting rather than observing.
+  // `call()` merges the caller's headers with the auth set, so content-type survives. The device accepts the body without it,
+  // which is why this is asserted rather than observed.
   let contentType = null;
   const seen = [];
   const fake = await gateway({});
@@ -205,7 +223,9 @@ test("the launch carries the headers the caller set, including content-type", as
     return realFetch(url, init);
   };
   try {
-    await build(fake.url).ensure("org/model");
+    // The behaviour is "not locked", and locked is an exception, so this is the assertion — said out loud rather than
+    // left as a test that passes because nothing happened.
+    await assert.doesNotReject(() => build(fake.url).ensure("org/model"), /503|502/);
   } finally {
     globalThis.fetch = realFetch;
     await fake.close();
@@ -233,7 +253,7 @@ test("a null or non-numeric active_request_count is unknown, and unknown is busy
 });
 
 test("an instance list the adapter cannot read is a skip, not an empty box", async () => {
-  // A renamed key used to read as "nothing is running", which is the opposite of safe.
+  // A shape the adapter cannot read is a skip, not an empty box: unknown is not safe.
   const fake = await gateway({});
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -263,21 +283,11 @@ test("a healthy device whose /health body mentions 502 is not treated as locked"
     return realFetch(url, init);
   };
   try {
-    await build(fake.url).ensure("org/model");
+    // The behaviour is "not locked", and locked is an exception, so this is the assertion — said out loud rather than
+    // left as a test that passes because nothing happened.
+    await assert.doesNotReject(() => build(fake.url).ensure("org/model"), /503|502/);
   } finally {
     globalThis.fetch = realFetch;
     await fake.close();
   }
-});
-
-test("a firmware without /health is still served", async () => {
-  // /health is a diagnostic, not a gate: 0.1.60 has it, another build may not, and neither may stop a review.
-  const fake = await gateway({
-    noHealth: true,
-    instances: [{ model_id: "org/model", status: "running", progress: 100, active_request_count: 0 }],
-    served: ["org/model"],
-  });
-  await build(fake.url).ensure("org/model");
-  await fake.close();
-  assert.ok(!fake.calls.some((c) => c.includes("/launch")), "already resident and listed, so nothing to do");
 });

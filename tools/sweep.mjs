@@ -12,7 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { metrics } from "./eval/metrics.mjs";
@@ -47,7 +47,8 @@ if (!Number.isInteger(runs) || runs < 1) {
   console.error("--runs must be an integer of 1 or more");
   process.exit(2);
 }
-for (const key of ["AI_REVIEW_BASE_URL", "AI_REVIEW_API_KEY"]) {
+// The key is optional: a keyless endpoint is a documented deployment, and a sweep that refused one could not measure it.
+for (const key of ["AI_REVIEW_BASE_URL"]) {
   if (!process.env[key]) {
     console.error(`${key} must be set: the container needs an endpoint to talk to`);
     process.exit(2);
@@ -139,14 +140,11 @@ for (const combo of combos) {
     // The exact config the container gets, computed once and used for both the file and the row: the settings file used
     // to set a budget that the row recorded differently, so a row named a limit the run did not have.
     const effective = {
-      rules: [],
       severityFloor: "low",
       maxTurns: combo.maxTurns || 20,
       contextBudget: combo.contextBudget || 32000,
       providerTimeoutMs: combo.providerTimeoutMs || 900000,
       ...combo.config,
-      // The backend is the action's business now: the sweep says which one, and the action makes it ready.
-      ...(loader === "none" ? {} : { loader: { kind: loader } }),
     };
     writeFileSync(join(target, ".ai-review.json"), JSON.stringify(effective, null, 2));
 
@@ -167,15 +165,18 @@ for (const combo of combos) {
         "-v", `${host(repo)}:/action:ro`,
         "-w", "/work",
         "-e", `AI_REVIEW_BASE_URL=${process.env.AI_REVIEW_BASE_URL}`,
-        "-e", `AI_REVIEW_API_KEY=${process.env.AI_REVIEW_API_KEY}`,
-        "-e", `BASE_REF=${base}`,
-        "-e", "GITHUB_WORKSPACE=/work",
-        "-e", "RUNNER_TEMP=/io",
-        "-e", "FINDINGS_FILE=/io/findings.jsonl",
-        "-e", "EVENTS_FILE=/io/events.jsonl",
-        "-e", "NOTES_FILE=/io/notes.txt",
-        "-e", "PROMPT_FILE=/io/prompt.txt",
-        "-e", "TRANSCRIPT_FILE=/io/transcript.md",
+        ...(process.env.AI_REVIEW_API_KEY ? ["-e", `AI_REVIEW_API_KEY=${process.env.AI_REVIEW_API_KEY}`] : []),
+        "-e", `AI_REVIEW_BASE_REF=${base}`,
+        // The loader is the deployment's, and this container is the deployment: `--loader tiiny` used to be written into the
+        // fixture's config as a repository key, which the review no longer reads, so the sweep measured a backend it never made
+        // ready.
+        "-e", `AI_REVIEW_LOADER=${loader}`,
+        "-e", "AI_REVIEW_WORKSPACE=/work",
+        "-e", "AI_REVIEW_IO=/io",
+        "-e", "AI_REVIEW_FINDINGS=/io/findings.jsonl",
+        "-e", "AI_REVIEW_EVENTS=/io/events.jsonl",
+        "-e", "AI_REVIEW_PROMPT=/io/prompt.txt",
+        "-e", "AI_REVIEW_TRANSCRIPT=/io/transcript.md",
         "-e", "PI_CODING_AGENT_DIR=/io/pi-cache",
         image,
         "sh", "-c", "mkdir -p /io && node /action/src/review.mjs",

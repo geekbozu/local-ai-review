@@ -9,7 +9,7 @@ test("the eval writes its own files beside the work tree, never inside it", () =
   const source = readFileSync(new URL("../tools/sweep.mjs", import.meta.url), "utf8");
 
   assert.doesNotMatch(source, /\/work\/\.eval/, "no harness file may live under /work");
-  assert.match(source, /"-e", "EVENTS_FILE=\/io\/events\.jsonl"/, "events go to the io mount");
-  assert.match(source, /RUNNER_TEMP=\/io"/, "the agent's own directory is outside the tree it reviews");
+  assert.match(source, /"-e", "AI_REVIEW_EVENTS=\/io\/events\.jsonl"/, "events go to the io mount");
+  assert.match(source, /AI_REVIEW_IO=\/io"/, "the agent's own directory is outside the tree it reviews");
   assert.match(source, /`\$\{host\(io\)\}:\/io`/, "the io directory is mounted");
 });

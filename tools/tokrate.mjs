@@ -8,8 +8,8 @@
 // Run it against an IDLE box. A queued request reports the wait as prompt time: measured on a busy device,
 // prompt_per_second came back at 15 for a 58-token prompt.
 //
-//   node tools/tokrate.mjs --base-url http://192.168.68.82/v1 --model Qwen/Qwen3.6-35B-A3B-Turbo --loader tiiny
-//   node tools/tokrate.mjs --base-url https://swap.internal.keepdream.in/v1 --model qwen4-35b-a3b-iq2 --loader llama-swap
+//   node tools/tokrate.mjs --base-url http://box.example.internal/v1 --model Qwen/Qwen3.6-35B-A3B-Turbo --loader tiiny
+//   node tools/tokrate.mjs --base-url https://swap.example.internal/v1 --model qwen4-35b-a3b-iq2 --loader llama-swap
 
 import { loader } from "../src/steps/loader.mjs";
 

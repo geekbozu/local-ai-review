@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 export function seedAgentDir() {
   const cache = process.env.PI_CODING_AGENT_DIR;
-  const dir = join(process.env.RUNNER_TEMP || tmpdir(), `ai-review-agent-${process.pid}`);
+  const dir = join(process.env.AI_REVIEW_IO || tmpdir(), `ai-review-agent-${process.pid}`);
   mkdirSync(dir, { recursive: true });
   if (cache && cache !== dir && existsSync(cache)) {
     try {
@@ -21,15 +21,14 @@ export function seedAgentDir() {
 }
 
 export function writeAgentDir({ model, baseUrl, apiKeyEnv, settings }) {
-  // Supplied by the action when the runner keeps a directory between jobs, so pi's `-e` package cache persists.
+  // Set by the worker: one directory per run, so nothing a previous run wrote is read by this one.
   const dir = process.env.PI_CODING_AGENT_DIR || join(tmpdir(), `ai-review-agent-${process.pid}`);
   mkdirSync(dir, { recursive: true });
 
   // A model with no thinking parameter gets no compatibility shim: sending reasoning_effort to a template that does not
   // read it is ignored at best. The wire format is the repo's choice — see modelSettings.thinkingFormat.
-  // supportsMidConvoSystemMessages is load-bearing, not cosmetic: pi-rules injects rules as a mid-conversation system
-  // message, and without this the adapter folds it into the *leading* prompt, rewriting every token after the fold and
-  // dropping the prefix cache to single-digit percentages. Measured in this repo's own tooling.
+  // supportsMidConvoSystemMessages is load-bearing, not cosmetic: a mid-conversation system message is otherwise folded into
+  // the *leading* prompt, which rewrites every token after the fold and drops the prefix cache to single-digit percentages.
   const compat = {
     ...(settings.reasoning && settings.thinkingFormat !== "none" ? { thinkingFormat: settings.thinkingFormat } : {}),
     // Validated in config.mjs since the beginning and never written here, so a repository that set it got nothing: the
@@ -40,7 +39,17 @@ export function writeAgentDir({ model, baseUrl, apiKeyEnv, settings }) {
       : {}),
     supportsMidConvoSystemMessages: true,
   };
-  const levels = { minimal: "minimal", low: "low", medium: "medium", high: "high" };
+  // Our vocabulary, mapped onto the client's. A level the map does not name is a level the run cannot ask for, so every
+  // one config accepts has to be here: Qwen4 documents xhigh/high/low/off, and `off` is what `enable_thinking: false`
+  // means. Identity today, but the table is where a model family that spells them differently gets translated.
+  const levels = {
+    off: "off",
+    minimal: "minimal",
+    low: "low",
+    medium: "medium",
+    high: "high",
+    xhigh: "xhigh",
+  };
 
   writeFileSync(
     join(dir, "models.json"),
@@ -61,26 +70,35 @@ export function writeAgentDir({ model, baseUrl, apiKeyEnv, settings }) {
                 // hardware this was built against, meaning the context). maxTokens here is the client's output budget,
                 // and below the size of the model's thinking it truncates a turn mid-thought and returns no tool call.
                 contextWindow: settings.contextWindow,
-                maxTokens: settings.maxTokens,
+                // Zero means "the window": an output budget below the model's thinking truncates a turn mid-thought and
+                // returns no tool call, which reads as a stalled review.
+                maxTokens: settings.maxTokens > 0 ? settings.maxTokens : settings.contextWindow,
                 cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
                 compat,
-                samplingParams: {
-                  temperature: settings.temperature,
-                  top_p: settings.topP,
-                  top_k: settings.topK,
-                  min_p: settings.minP,
-                  presence_penalty: settings.presencePenalty,
-                  repeat_penalty: settings.repeatPenalty,
-                  // Sent only when a deployment sets them: a server that does not know a field may reject the request,
-                  // and these are for a model that loops, not for every model.
-                  ...(settings.frequencyPenalty > 0 ? { frequency_penalty: settings.frequencyPenalty } : {}),
-                  ...(settings.dryMultiplier > 0
-                    ? {
-                        dry_multiplier: settings.dryMultiplier,
-                        dry_allowed_length: Math.max(1, settings.dryAllowedLength || 2),
-                      }
-                    : {}),
-                },
+                // No temperature means no samplers at all, not "temperature omitted but the rest sent": a SmallTide
+                // deployment samples by phase and only does it while the request carries no sampler fields, so a stray
+                // top_p suppresses the behaviour just as surely as a temperature does.
+                ...(settings.temperature == null
+                  ? {}
+                  : {
+                      samplingParams: {
+                        temperature: settings.temperature,
+                        top_p: settings.topP,
+                        top_k: settings.topK,
+                        min_p: settings.minP,
+                        presence_penalty: settings.presencePenalty,
+                        repeat_penalty: settings.repeatPenalty,
+                        // Sent only when a deployment sets them: a server that does not know a field may reject the
+                        // request, and these are for a model that loops, not for every model.
+                        ...(settings.frequencyPenalty > 0 ? { frequency_penalty: settings.frequencyPenalty } : {}),
+                        ...(settings.dryMultiplier > 0
+                          ? {
+                              dry_multiplier: settings.dryMultiplier,
+                              dry_allowed_length: Math.max(1, settings.dryAllowedLength || 2),
+                            }
+                          : {}),
+                      },
+                    }),
                 thinkingLevelMap: levels,
               },
             ],

@@ -31,6 +31,15 @@ const BUDGET_MS = 6 * 60 * 1000;
 const BUSY_MS = 60 * 1000;
 
 // A missing interval must not become a busy loop: sleep(undefined) is setTimeout(undefined) === 1 ms.
+// A budget under a minute is a test's budget, and both loaders reported it as "1 minutes" — the number an operator
+// reads was not the number that elapsed. Measured, and reported by the review of this very change.
+export const describeBudget = (ms) => {
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds} second${seconds === 1 ? "" : "s"}`;
+  const minutes = Math.round(seconds / 60);
+  return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+};
+
 const sleep = (ms) => {
   const n = Number(ms);
   return new Promise((resolve) => setTimeout(resolve, n > 0 ? n : 3000));
@@ -71,27 +80,37 @@ const json = (text) => {
 
 // llama-swap swaps on demand and lists its whole catalogue at `/v1/models`, so listing proves nothing; its own
 // `ensure` is a request that survives a swap. Unchanged by the gateway rules above: there is no second port to avoid.
-const llamaSwap = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000 }) => ({
+const llamaSwap = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budgetMs = BUDGET_MS }) => ({
   name: "llama-swap",
   describe: () => `llama-swap ${baseUrl}`,
   async ensure(model) {
-    const deadline = Date.now() + BUDGET_MS;
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      if (Date.now() > deadline) throw failure(`${model} never served a request within ${Math.max(1, Math.round(BUDGET_MS / 60000))} minutes`, true);
+    const deadline = Date.now() + budgetMs;
+    // The deadline is the bound, not a fixed attempt count. Twenty three-second attempts is about a minute, which is the
+    // same order as a cold load — measured: a one-token request against a just-started model answered after 85 s. A cold
+    // box and a wedged one read identically, and the first review after any idle period failed as a green skip.
+    let last = "no response";
+    for (;;) {
+      if (Date.now() >= deadline) {
+        throw failure(
+          `${model} was not serving within ${describeBudget(budgetMs)}; last answer: ${last}`,
+          true,
+        );
+      }
       const res = await request(
         `${baseUrl}/chat/completions`,
         {
           method: "POST",
           headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), "content-type": "application/json" },
-          body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: "user", content: "ok" }], temperature: 0 }),
+          body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: "user", content: "ok" }] }),
         },
         requestMs,
       );
       if (res.ok) return;
       if (!notReady(res.status, res.text)) throw failure(`llama-swap refused ${model}: ${res.status} ${res.text.slice(0, 160)}`, false);
+      // Carry what the box said. Without it a proxy 502, {"busy":true} and a refused launch are the same log line.
+      last = `${res.status} ${res.text.replace(/\s+/g, " ").slice(0, 160)}`;
       await sleep(retryMs);
     }
-    throw failure(`${model} never served a request after ${20} attempts`, true);
   },
 });
 
@@ -146,7 +165,7 @@ const tiiny = ({ baseUrl, key, requestMs = REQUEST_MS, retryMs = 3000, budgetMs 
       let busiestSince = null;
       let launched = false;
       for (let attempt = 0; attempt < 240; attempt += 1) {
-        if (Date.now() > deadline) throw failure(`${model} was not ready within ${Math.max(1, Math.round(budgetMs / 60000))} minutes`, true);
+        if (Date.now() > deadline) throw failure(`${model} was not ready within ${describeBudget(budgetMs)}`, true);
 
         const instances = await resident();
         const mine = instances.find((i) => i.model_id === model || i.fullname === model);
@@ -236,5 +255,5 @@ export function loader({ kind = "none", baseUrl, key, requestMs, retryMs, budget
   if (kind === "none") return none;
   if (!baseUrl) throw failure("a loader needs AI_REVIEW_BASE_URL: it is where the backend lives", false);
   const base = String(baseUrl).replace(/\/$/, "");
-  return kind === "tiiny" ? tiiny({ baseUrl: base, key, requestMs, retryMs, budgetMs, busyMs }) : llamaSwap({ baseUrl: base, key, requestMs, retryMs });
+  return kind === "tiiny" ? tiiny({ baseUrl: base, key, requestMs, retryMs, budgetMs, busyMs }) : llamaSwap({ baseUrl: base, key, requestMs, retryMs, budgetMs });
 }

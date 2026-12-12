@@ -15,10 +15,10 @@ Numbers are only comparable within one fixture, prompt and preset.
 
 ## Method
 
-- Each row is a whole `.ai-review.json`; the harness writes it into the fixture and runs the action in the container, so the sandboxed path is what is measured.
+- Each row is a whole `.ai-review.json`; the harness writes it into the fixture and runs the review in the container, so the sandboxed path is what is measured.
 - `tokPerSec` is aggregate throughput — `outputTokens / wall`, prefill and tool time included — not a decode rate.
 - `found` = the six planted defects a run reported, judged by reading each comment and its line. `beyond` = findings that answer none of them. There is no matcher: a token list scored `missing await` differently from a backticked variant and read 1 of 6 on a run whose five comments were all correct.
-- Rows recorded before the harness stopped writing into the work tree were measured on a tree that also held the previous run's transcript and findings. A model that read it could see a review of the same diff — one said "already reviewed by someone else" and stopped — so a pre-fix row that looks unusually good is a row to re-measure, not a result.
+- A row is only a result if the harness kept the work tree clean: a tree that also holds an earlier run's transcript and findings can be read by the model, and a run that stops because it thinks the diff was already reviewed is measuring contamination. Treat an unusually good row as one to re-measure.
 - `contextBudget` is **64k for every row**, and `maxTokens` is named on every row: a row measured at a different budget is not comparable.
 - Two to five runs per row. Identical settings span one to two defects, so a single run cannot rank two models.
 - Wall time compares only within one endpoint. A 4060 Ti at IQ2 and an NPU at higher precision are not the same machine.
@@ -35,7 +35,7 @@ quantisation are a different measurement, and the sampler defaults differ.
 | **SmallTide** | native NVFP4, no GGUF re-quantisation | Rust inference engine for `Qwen4-35B-A3B-NVFP4` (35B total / 3B active, text+vision, 1M context) and `Inkling-2-Mini` (30B / 3.8B active). Adaptive expert loading onto a 16 GB card, DFlash 2 speculative decoding, OpenAI-compatible `/v1`. [raspy135/SmallTide](https://github.com/raspy135/SmallTide) |
 | **llama.cpp** | GGUF, `iq2` / `iq4` | quantised weights through llama-server's OpenAI API |
 
-Both are fronted by llama-swap, so the action sees one OpenAI endpoint either way. What differs is the weights and the
+Both are fronted by llama-swap, so the review sees one OpenAI endpoint either way. What differs is the weights and the
 sampling.
 
 **SmallTide samples by phase, and only when the request omits samplers**: `temperature=0.9` inside `<think>` to keep
@@ -118,7 +118,7 @@ node tools/report.mjs --out out/sweep.jsonl --write
 
 - A **fixture** holds `base/`, `head/` and `expect.json`; the harness commits both sides so every run sees the same diff, and scores rows against the planted defects by name.
 - A **combo** is a whole `.ai-review.json`; every sampler in it is the one that runs, so a row can be reproduced from its own file.
-- `--loader tiiny|llama-swap|none` goes into the row's `.ai-review.json`; the action's loader makes the backend ready, so a row records which backend produced it. `none` assumes the endpoint already serves the model.
+- `--loader tiiny|llama-swap|none` goes into the row's `.ai-review.json`; the loader makes the backend ready, so a row records which backend produced it. `none` assumes the endpoint already serves the model.
 - The sweep prints a line per row and nothing else. `tools/report.mjs` prints the planted defects beside every filed finding as JSON; the verdict is a reader's, not a matcher's.
 - Rows append with a `sweep` id, their `work` dir, the `prompt` hash and the `limits`, so a sweep can be re-scored from disk instead of re-run.
 - One sweep at a time (lock file); orphaned containers are pruned before each sweep.

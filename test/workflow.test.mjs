@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "../src/review.mjs";
@@ -21,7 +21,7 @@ const tempRepo = () => {
   git("init", "-q", "-b", "main");
   git("config", "user.email", "t@example.com");
   git("config", "user.name", "t");
-  writeFileSync(join(repo, ".ai-review.json"), JSON.stringify({ rules: [], model: "test/model" }));
+  writeFileSync(join(repo, ".ai-review.json"), JSON.stringify({ model: "test/model" }));
   writeFileSync(join(repo, "a.txt"), "one" + NL);
   git("add", "-A");
   git("commit", "-qm", "base");
@@ -35,32 +35,34 @@ const tempRepo = () => {
 // Paths come from the environment in production; here they point at a temporary repository, and are restored afterwards.
 const withRepo = async (repo, fn) => {
   const keys = [
-    "GITHUB_WORKSPACE",
-    "RUNNER_TEMP",
-    "BASE_REF",
-    "FINDINGS_FILE",
-    "EVENTS_FILE",
-    "NOTES_FILE",
-    "PROMPT_FILE",
-    "TRANSCRIPT_FILE",
+    "AI_REVIEW_WORKSPACE",
+    "AI_REVIEW_IO",
+    "AI_REVIEW_BASE_REF",
+    "AI_REVIEW_FINDINGS",
+    "AI_REVIEW_EVENTS",
+    "AI_REVIEW_PROMPT",
+    "AI_REVIEW_TRANSCRIPT",
     "PI_CODING_AGENT_DIR",
     "AI_REVIEW_BASE_URL",
     "AI_REVIEW_API_KEY",
+    "AI_REVIEW_AGENT_NETWORK",
   ];
   const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
   const cwd = process.cwd();
   Object.assign(process.env, {
-    GITHUB_WORKSPACE: repo,
-    RUNNER_TEMP: repo,
-    BASE_REF: "origin/main",
-    FINDINGS_FILE: join(repo, "findings.jsonl"),
-    EVENTS_FILE: join(repo, "events.jsonl"),
-    NOTES_FILE: join(repo, "notes.txt"),
-    PROMPT_FILE: join(repo, "prompt.txt"),
-    TRANSCRIPT_FILE: join(repo, "transcript.md"),
+    AI_REVIEW_WORKSPACE: repo,
+    AI_REVIEW_IO: repo,
+    AI_REVIEW_BASE_REF: "origin/main",
+    AI_REVIEW_FINDINGS: join(repo, "findings.jsonl"),
+    AI_REVIEW_EVENTS: join(repo, "events.jsonl"),
+    AI_REVIEW_PROMPT: join(repo, "prompt.txt"),
+    AI_REVIEW_TRANSCRIPT: join(repo, "transcript.md"),
     PI_CODING_AGENT_DIR: join(repo, ".pi-cache"),
     AI_REVIEW_BASE_URL: "http://127.0.0.1:9/v1",
     AI_REVIEW_API_KEY: "test",
+    // These exercise the review's wiring, not the fence: the stand-in client is a local process, so the agent keeps a network
+    // here. Socket mode is tested by the fence suite, which needs a real sandbox.
+    AI_REVIEW_AGENT_NETWORK: "full",
   });
   process.chdir(repo);
   try {
@@ -79,7 +81,6 @@ test("the review workflow wires up end to end", async () => {
   const result = await withRepo(repo, () => run({ dry: true }));
 
   assert.equal(result.dryRun, true, "the workflow reached the point before the model call");
-  assert.ok(existsSync(join(repo, "ai-review-frozen", "meta.json")), "the frozen policy the poster reads was written");
 });
 
 // The half a dry run cannot reach: the spawn, the event stream, the findings file, the report. Three import bugs and a
@@ -98,44 +99,26 @@ test("a whole review runs against a stand-in client", async () => {
   assert.ok(existsSync(join(repo, "transcript.md")), "a transcript was rendered");
 });
 
-// Measured: `finish_review` was registered by the extension and left out of the client's `--tools` list, and pi treats an
-// unnamed custom tool as absent. A real run then spent 26 turns discovering that the tool it was told to call did not
-// exist, and the sweep built on it measured nothing. The two lists are checked against each other here.
-test("every tool the findings extension registers is offered to the client", () => {
-  const root = join(import.meta.dirname, "..");
-  const extension = readFileSync(join(root, "src", "extensions", "report-finding.js"), "utf8");
-  const registered = [...extension.matchAll(/name: "([a-z_]+)",\s*\n\s*label:/g)].map((m) => m[1]);
-  assert.ok(registered.length >= 3, `expected the finding tools, parsed ${JSON.stringify(registered)}`);
-
-  const workflow = readFileSync(join(root, "src", "review.mjs"), "utf8");
-  const offered = workflow.match(/"--tools",\s*"([^"]+)"/)[1].split(",");
-  for (const name of registered) assert.ok(offered.includes(name), `${name} is registered but not offered to the client`);
-
-  // The other direction, which is the same defect with the opposite sign: a name left in --tools after its tool was
-  // deleted is a promise to the client that nothing can keep.
-  const builtin = new Set(["read", "bash", "edit", "write", "grep", "find", "ls", "codemode"]);
-  for (const name of offered) {
-    if (builtin.has(name)) continue;
-    assert.ok(registered.includes(name), `${name} is offered to the client but no extension registers it`);
-  }
+// The composition nothing executed: `run()` in no-network mode builds a shell launcher and starts it. Every test elsewhere
+// pinned the network to "full", and the dry run returns before a child exists, so the string `run()` builds was never handed
+// to a shell - which is how `&;` shipped. This one lets it through, unfenced, with a stand-in client.
+test("a no-network run executes the launcher it builds", { skip: process.platform === "win32" && "no unix sockets on Windows" }, async () => {
+  const repo = tempRepo();
+  const result = await withRepo(repo, () => {
+    process.env.AI_REVIEW_AGENT_NETWORK = "socket";
+    return run({
+      sandbox: false,
+      clientArgv: [process.execPath, join(import.meta.dirname, "fixtures", "fake-pi.mjs")],
+    });
+  });
+  assert.equal(result.findings, 1, "the relay started, the shell exec'd the client, and the review finished");
 });
 
-// The same class of failure one level down: every file in src/extensions/ is copied into the agent's directory, but the
-// `-e` list is hand-written and an extension that is copied and not named is loaded by nothing. New behaviour added as a
-// file would then be absent from every run with no error anywhere.
-test("every extension file is loaded by the client", () => {
-  const root = join(import.meta.dirname, "..");
-  const files = readdirSync(join(root, "src", "extensions")).filter((f) => f.endsWith(".js"));
-  assert.ok(files.length, "expected the extension directory to hold files");
+// The tool list, the extension list and the terminating result moved to `test/plan.test.mjs`, where they are asserted as
+// the values the product builds rather than as text in three files. The registry check survives here as behaviour: a real
+// run has to reach its ending.
 
-  const workflow = readFileSync(join(root, "src", "review.mjs"), "utf8");
-  for (const file of files) {
-    assert.ok(workflow.includes(`join(extDir, "${file}")`), `src/extensions/${file} is copied but never registered with -e`);
-  }
-});
-
-// Measured on gemma: five runs answered with token soup, made no tool call and filed nothing, and passed as a clean
-// review because stopReason was "stop" and nothing errored.
+// A run that makes no tool call and files nothing is a stall, not a clean review, even when the turn ended normally.
 test("a model that reads nothing and reports nothing fails the run", async () => {
   const repo = tempRepo();
   await assert.rejects(
@@ -166,8 +149,8 @@ test("a model that reads and stops without finishing stalls the run", async () =
   );
 });
 
-// Measured on a real board: a model that was not loaded answered 404, and the run went red even though nothing in the action
-// was wrong. A consumer needs to be able to say "skipped" for that, and "failed" for a missing sandbox or a bad config.
+// A consumer needs to be able to say "skipped" for a dead box, and "failed" for a missing sandbox or a bad config: the
+// difference is whether the next run could work.
 test("only failures the action cannot fix are environmental", async () => {
   const { environmental } = await import("../src/review.mjs");
   const environmentalMessages = [
@@ -178,8 +161,8 @@ test("only failures the action cannot fix are environmental", async () => {
     "the model never answered: 404",
   ];
   const ours = [
-    "the model read nothing and reported nothing: no tool call was made",
-    "bubblewrap is not installed on this runner",
+    "the review stalled: 1 tool call(s), no finding and no finish_review",
+    "boundary is \"bwrap\" and bubblewrap is not installed: the review will not run unfenced",
     ".ai-review.json: severityFloor must be one of",
     "no endpoint: set AI_REVIEW_BASE_URL",
   ];
@@ -200,3 +183,8 @@ test("the reporting contract names every field a finding is filed with", async (
   assert.ok(block.includes("nothing below medium is posted"), "the configured floor reaches the model");
   assert.equal((block.match(/severity:/g) || []).length, 1, "severity is described once, not twice");
 });
+
+// Two mechanisms, because the hosts differ: a plain Docker runner has bwrap; a gVisor host cannot run it. Which one
+// applies is named by whatever started the process, in the deployment file beside the run — a review must never decide for
+// itself that the runtime it cannot see is a boundary.
+

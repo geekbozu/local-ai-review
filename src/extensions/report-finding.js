@@ -18,6 +18,10 @@
 // model's prose, and the file always reflects the model's current opinion rather than its history.
 
 import { writeFileSync } from "node:fs";
+import { FINDING_TOOLS, alreadyFinishedResult, closedResult, finishedResult } from "./tool-names.mjs";
+// `typebox` is host-provided: pi maps it for extensions, and its packages doc says explicitly not to list it in dependencies (a
+// physical copy bypasses that mapping). The devDependency in package.json exists for the suite, which imports this file outside
+// pi. A review that reports a missing npm install in the image is measuring a tree without the host's module mapping.
 import { Type } from "typebox";
 
 const SEVERITY = Type.Union(
@@ -46,15 +50,20 @@ export default function (pi) {
   const summary = (item) =>
     `${item.name}  ${item.severity.padEnd(8)} ${String(item.confidence ?? "?").padStart(2)}  ${item.path} — ${oneLine(item.body, 80)}`;
 
-  const closed = () =>
-    finished
-      ? {
-          content: [{ type: "text", text: "the review is finished: finish_review was already called, so these are the findings that get posted" }],
-          isError: true,
-        }
-      : null;
+  // terminate, because a refusal is an error and an error invites a retry: a model that called the ending and got "no" will
+  // try again, and a run that ends in an argument instead of an ending is spent turns. See finish_review below for the same
+  // reason on the success path.
+  // Every tool this file registers has to be in the list the plan offers to pi, and nothing else may be. A registered tool
+  // that the plan does not name is silently absent; a named tool that is not registered makes the model call nothing.
+  const registered = [];
+  const register = (spec) => {
+    registered.push(spec.name);
+    pi.registerTool(spec);
+  };
 
-  pi.registerTool({
+  const closed = () => (finished ? closedResult() : null);
+
+  register({
     name: "report_finding",
     label: "Report finding",
     description:
@@ -131,7 +140,7 @@ export default function (pi) {
 
   let lists = 0;
 
-  pi.registerTool({
+  register({
     name: "list_findings",
     label: "List findings",
     description:
@@ -156,7 +165,7 @@ export default function (pi) {
   // The ending. Without one, a review that analysed correctly and then stopped mid-thought was indistinguishable from a
   // review that concluded there was nothing to say — both are an empty findings file — and the harness counted the first
   // as the second. `clean` is required rather than optional so the empty case is a claim the harness can check.
-  pi.registerTool({
+  register({
     name: "finish_review",
     label: "Finish review",
     description:
@@ -169,7 +178,7 @@ export default function (pi) {
     }),
     async execute(_toolCallId, params) {
       if (finished) {
-        return { content: [{ type: "text", text: "already finished; the review is filed. Stop here." }], isError: true };
+        return alreadyFinishedResult();
       }
       if (params.clean && items.size) {
         return {
@@ -185,17 +194,16 @@ export default function (pi) {
         };
       }
       finished = true;
-      return {
-        content: [
-          {
-            type: "text",
-            text: params.clean
-              ? "review finished: nothing filed, recorded as a clean review"
-              : `review finished with ${items.size} finding(s) filed`,
-          },
-        ],
-        details: { clean: params.clean, findings: items.size },
-      };
+      return finishedResult({ clean: params.clean, findings: items.size });
     },
   });
+
+  const missing = FINDING_TOOLS.filter((name) => !registered.includes(name));
+  const extra = registered.filter((name) => !FINDING_TOOLS.includes(name));
+  if (missing.length || extra.length) {
+    throw new Error(
+      `report-finding registers [${registered.join(", ")}] but tool-names declares [${FINDING_TOOLS.join(", ")}]: ` +
+        `${missing.length ? `missing ${missing.join(", ")}` : `undeclared ${extra.join(", ")}`}`,
+    );
+  }
 }

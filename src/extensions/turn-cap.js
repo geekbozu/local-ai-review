@@ -16,8 +16,6 @@
 // field on *input events*, and passing it here looks plausible and does nothing — every nudge this extension made threw
 // "Agent is already processing" and steered nothing.
 
-import { appendFileSync } from "node:fs";
-
 export default function (pi) {
   const cap = Number(process.env.AI_REVIEW_MAX_TURNS || 60);
   const budgetMinutes = Number(process.env.AI_REVIEW_TIME_BUDGET_MIN || 0);
@@ -25,20 +23,19 @@ export default function (pi) {
   // costs ~5 minutes of prefill before the first token and the request is cut at ~10, so a fraction of the window is a
   // coin flip. The budget is an absolute token count from config, not a share of whatever the model advertises.
   const contextLimit = Math.floor(Number(process.env.AI_REVIEW_CONTEXT_BUDGET || 0));
-  const notes = process.env.AI_REVIEW_NOTES;
   const startedAt = Date.now();
   let steered = false;
+  let nudges = 0;
+  // Counted here, not read from event.turnIndex: that index is the harness's per-run counter, and it is not the number of
+  // turns this review has spent. Measured: a cap of 60 steered at what the run itself called turn 104, so the "six turns
+  // then stop" grace never had a chance and a 60-turn budget permitted 106 turns.
+  let turns = 0;
 
-  const note = (line) => {
-    console.error(`[turn-cap] ${line}`);
-    if (notes) appendFileSync(notes, line + "\n");
-  };
+  const note = (line) => console.error(`[turn-cap] ${line}`);
 
-  // The nudge is advice, and a model can decline it: one measured run took the wrap-up at turn 60 and kept going to turn
-  // 120, reporting and withdrawing the same finding. A budget that is only a message is not a budget, so after a short
-  // grace the child is stopped — the findings file is already on disk, so what it confirmed still gets posted.
-  let grace = 0;
-  const GRACE_TURNS = 6;
+  // Two nudges, both advice. There is deliberately no stop: exiting the client mid-run produced a review with findings on
+  // disk and no finish, which the harness records as a stall - and a stalled row retries, so the "bound" guaranteed another
+  // full run every poll. The hard bound is the caller's wall clock (AI_REVIEW_TIME_BUDGET_MIN / reviewTimeoutMinutes).
 
   const usage = (message) => {
     const u = message && message.usage;
@@ -47,21 +44,20 @@ export default function (pi) {
   };
 
   pi.on("turn_end", async (event) => {
-    if (steered) {
-      grace += 1;
-      if (grace > GRACE_TURNS) {
-        note(`still running ${grace} turns after the wrap-up; stopping the run`);
-        process.exit(0);
-      }
-      return;
-    }
-
-    const turn = Number(event?.turnIndex ?? 0) + 1;
+    turns += 1;
+    const turn = turns;
     const minutes = (Date.now() - startedAt) / 60000;
-    const overTurns = turn >= cap;
     const overContext = contextLimit > 0 && usage(event && event.message) >= contextLimit;
     const overTime = budgetMinutes > 0 && minutes >= budgetMinutes;
-    if (!overTurns && !overTime) return;
+    // The first nudge is the suggestion; the second, at twice the cap, says plainly that the pass is being wasted.
+    const overTurns = turn >= cap * (nudges + 1);
+    if (!overTurns && !overTime && !overContext) return;
+    // Two reminders and then silence. `overTime` stays true on every turn after the budget, so without this the extension
+    // queued a message per turn, and in print mode a queued message is another prompt: the run could not end while the
+    // reminders kept arriving. Measured: finish_review at turn 55, then 62 turns of reminder churn, every one of them the
+    // model replying that it had already finished.
+    if (nudges >= 2) return;
+    nudges += 1;
 
     steered = true;
     note(
@@ -73,9 +69,13 @@ export default function (pi) {
     );
 
     pi.sendUserMessage(
-      `You are out of budget after ${turn} turns and ${Math.round(minutes)} minutes. Stop exploring now. ` +
-        `Call report_finding for anything you have already confirmed and have not yet reported, then call finish_review ` +
-        `with clean: true if you have nothing to file. Then reply with a one-paragraph summary of what you checked.`,
+      nudges > 1
+        ? `Final reminder, and there will be no other: ${turn} turns and ${Math.round(minutes)} minutes. Nothing you find ` +
+            `now is worth another pass over the same files. Call finish_review with what is already filed, and answer with a ` +
+            `summary of what you checked.`
+        : `You have spent ${turn} turns and ${Math.round(minutes)} minutes. Wrap up: call report_finding for anything you ` +
+            `have already confirmed and have not yet reported, then finish_review with clean: true if you have nothing to ` +
+            `file, and reply with a one-paragraph summary of what you checked.`,
       { deliverAs: "steer" },
     );
   });

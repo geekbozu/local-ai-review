@@ -18,9 +18,14 @@ const textOf = (message) =>
     .map((block) => block.text || "")
     .join("\n");
 
+// A codemode run wraps every inner call in one `codemode` start, and the inner calls emit their own events - so the wrapper is
+// the claim, not the work. A tool the model names as `tools.finish_review` (a codemode habit) is the same tool.
+const NOT_WORK = new Set(["report_finding", "list_findings", "finish_review", "codemode"]);
+const bare = (name) => String(name || "").replace(/^tools\./, "");
+
 export function reviewOutcome(events, findings = 0) {
   const calls = events.filter((event) => event.type === "tool_execution_start");
-  const finish = calls.find((event) => event.toolName === "finish_review");
+  const finish = calls.find((event) => bare(event.toolName) === "finish_review");
   const assistant = events.filter((event) => event.type === "message_end" && event.message?.role === "assistant");
   // A turn cut off at the output ceiling is a different failure from a turn that ended with nothing to say, and the fix
   // is different too: more maxTokens, not a prompt. Measured on gemma-4-26B-A4B-Turbo, two of three stalls were this,
@@ -33,6 +38,22 @@ export function reviewOutcome(events, findings = 0) {
   const ended = { finish: Boolean(finish), calls: calls.length, prose, truncated };
   if (findings > 0) return { outcome: "reported", findings, ...ended };
   // A finish that contradicts the empty list is a hallucinated argument; finish_review refuses it, so treat it as stalled.
-  if (finish && finish.args?.clean === true) return { outcome: "clean", findings, ...ended };
+  // "Clean" means the change was read and nothing was found in it. A run that made no tool call at all read nothing, so
+  // claiming clean is a claim about code it never opened - and the service records that commit as reviewed, so it is never
+  // reviewed again. Silence is not evidence; that is the whole reason this function exists.
+  // What counts is a call that looked at the change. `finish_review` and the reporting tools are the claim, not the work, so a run
+  // whose only call is finish_review(clean) read nothing and is a stall - counting every tool call made that guard unfirable,
+  // because the claim was always one of the calls it counted.
+  // A call that errored read nothing: a `read` that failed, or a tool that does not exist, was an attempt and not work. The end
+  // event carries the verdict, matched by the id the start carried.
+  const errored = new Map(
+    events
+      .filter((event) => event.type === "tool_execution_end")
+      .map((event) => [event.toolCallId, Boolean(event.isError)]),
+  );
+  const worked = calls.some((event) => !NOT_WORK.has(bare(event.toolName)) && !errored.get(event.toolCallId));
+  if (finish && finish.args?.clean === true) {
+    return worked ? { outcome: "clean", findings, ...ended } : { outcome: "stalled", findings, ...ended };
+  }
   return { outcome: "stalled", findings, ...ended };
 }

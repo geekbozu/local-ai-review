@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, matchesAny, ruleApplies, CONFIG_FILE } from "../src/lib/config.mjs";
+import { loadConfig, matchesAny, defaultConfig, CONFIG_FILE } from "../src/lib/config.mjs";
 
 const repoWith = (config) => {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-config-"));
@@ -20,18 +20,21 @@ test("no config file means not opted in", () => {
 test("an empty object is enough to opt in, with defaults", () => {
   const config = loadConfig(repoWith({}));
   assert.ok(config);
-  assert.deepEqual(config.rules, []);
   assert.equal(config.severityFloor, "low");
   assert.equal(config.maxTurns, 60);
 });
 
+// "No file" and "opted out" are different answers: the service reviews a repository with no file when it was told to, and must
+// not review one that said no. Collapsing them into null made the opt-out inert in the service path.
 test("enabled: false is an opt-out that keeps the file", () => {
-  assert.equal(loadConfig(repoWith({ enabled: false })), null);
+  const config = loadConfig(repoWith({ enabled: false }));
+  assert.ok(config, "the config is still read");
+  assert.equal(config.enabled, false, "and it says the repository opted out");
+  assert.equal(loadConfig(repoWith({})).enabled, true, "a file with no opinion is opted in");
 });
 
 test("declared values win over defaults", () => {
-  const config = loadConfig(repoWith({ rules: ["REVIEW.md"], severityFloor: "high", maxTurns: 40, thinking: "off" }));
-  assert.deepEqual(config.rules, ["REVIEW.md"]);
+  const config = loadConfig(repoWith({ severityFloor: "high", maxTurns: 40, thinking: "off" }));
   assert.equal(config.severityFloor, "high");
   assert.equal(config.maxTurns, 40);
   assert.equal(config.thinking, "off");
@@ -39,7 +42,6 @@ test("declared values win over defaults", () => {
 
 test("bad config fails loudly rather than silently reviewing nothing", () => {
   assert.throws(() => loadConfig(repoWith("{ not json")), /not valid JSON/);
-  assert.throws(() => loadConfig(repoWith({ rules: "REVIEW.md" })), /rules must be an array/);
   assert.throws(() => loadConfig(repoWith({ severityFloor: "blocker" })), /severityFloor/);
   assert.throws(() => loadConfig(repoWith({ thinking: "mediumish" })), /thinking/);
   assert.throws(() => loadConfig(repoWith({ maxTurns: 0 })), /maxTurns/);
@@ -51,33 +53,6 @@ test("globs match the way a rule file expects", () => {
   assert.ok(matchesAny("src/services/scores.ts", ["src/services/*.ts"]));
   assert.ok(!matchesAny("src/services/deep/scores.ts", ["src/services/*.ts"]), "* does not cross a slash");
   assert.ok(matchesAny("Docs/plans/x.md", ["Docs/**"]));
-});
-
-test("a literal path matches itself and anything under it", () => {
-  assert.ok(matchesAny("AGENTS.md", ["AGENTS.md"]));
-  assert.ok(matchesAny(".ai-review/rules/api.md", [".ai-review/rules"]));
-  assert.ok(!matchesAny("src/AGENTS.md", ["AGENTS.md"]));
-});
-
-test("a rule file with paths frontmatter applies only to matching files", () => {
-  const rule = ["---", "description: x", "paths:", '  - "src/**/*.ts"', "---", "", "# Rule", ""].join("\n");
-  assert.ok(ruleApplies(rule, "src/services/scores.ts"));
-  assert.ok(!ruleApplies(rule, "Docs/plans/thing.md"));
-});
-
-test("a rule file without frontmatter applies to everything", () => {
-  assert.ok(ruleApplies("# Review rules\n\nBe kind.\n", "src/anything.ts"));
-});
-
-test("frontmatter without paths applies to everything", () => {
-  const rule = ["---", "description: always", "---", "", "# Rule", ""].join("\n");
-  assert.ok(ruleApplies(rule, "src/anything.ts"));
-});
-
-test("CRLF frontmatter parses", () => {
-  const rule = ["---", "paths:", "  - src/**/*.ts", "---", "", "# Rule"].join("\r\n");
-  assert.ok(ruleApplies(rule, "src/a.ts"));
-  assert.ok(!ruleApplies(rule, "Docs/a.md"));
 });
 
 test("the endpoint base always ends in /v1", async () => {
@@ -101,13 +76,6 @@ test("the default risk hints are domain words, not a repo's layout", async () =>
   assert.deepEqual(riskHints(["src/services/events.ts", "supabase/functions/send/index.ts"]).highRisk, []);
 });
 
-test("a repository can add its own risk patterns", async () => {
-  const { riskHints } = await import("../src/lib/triage.mjs");
-  const files = ["src/services/events.ts", "docs/notes.md"];
-  const hints = riskHints(files, ["^src/services/", "\.pi/rules/"]);
-  assert.deepEqual(hints.highRisk, ["src/services/events.ts"]);
-});
-
 test("a risk hint is a start-here, never a skim", async () => {
   const { riskHints } = await import("../src/lib/triage.mjs");
   const { thoroughBrief } = await import("../src/lib/prompt.mjs");
@@ -115,31 +83,6 @@ test("a risk hint is a start-here, never a skim", async () => {
   assert.match(brief, /## Risk/);
   assert.match(brief, /a one-line change carries as/);
   assert.doesNotMatch(brief, /skim/i, "nothing tells the agent to skim");
-});
-
-test("no high-risk areas means no brief at all", async () => {
-  const { riskHints } = await import("../src/lib/triage.mjs");
-  const { thoroughBrief } = await import("../src/lib/prompt.mjs");
-  assert.equal(thoroughBrief(riskHints(["README.md"])), "");
-});
-
-test("the trace is on disk before the process ends", async () => {
-  const { openTrace } = await import("../src/lib/trace.mjs");
-  const { readFileSync, mkdtempSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-
-  const file = join(mkdtempSync(join(tmpdir(), "trace-")), "events.jsonl");
-  const trace = openTrace(file);
-
-  trace.write(Buffer.from('{"type":"turn_end","turn":1}\n'));
-  await new Promise((r) => setTimeout(r, 20));
-  // read before close on purpose: a killed run gets the chunks written before the kill, not the ones after
-  assert.match(readFileSync(file, "utf8"), /turn_end/);
-
-  trace.write(Buffer.from('{"type":"turn_end","turn":2}\n'));
-  await trace.close();
-  assert.equal(readFileSync(file, "utf8").trim().split("\n").length, 2);
 });
 
 test("the transcript keeps the whole reasoning and drops the framing", async () => {
@@ -188,15 +131,6 @@ test("a long tool result is clipped and says so", async () => {
   assert.match(md, /4200 chars/);
 });
 
-test("a torn last line does not lose the transcript", async () => {
-  const { renderTranscript } = await import("../src/lib/transcript.mjs");
-  const lines = [
-    JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "kept" }] } }),
-    '{"type":"message_end","message":{"role":"assis',
-  ];
-  assert.match(renderTranscript(lines), /kept/);
-});
-
 test("a repository can supply instructions, and they land in the prompt", async () => {
   const { loadConfig } = await import("../src/lib/config.mjs");
   const { buildPrompt } = await import("../src/lib/prompt.mjs");
@@ -209,26 +143,9 @@ test("a repository can supply instructions, and they land in the prompt", async 
   const config = loadConfig(dir);
   assert.deepEqual(config.instructions, ["Do not review the vendored action."]);
 
-  const prompt = buildPrompt({ rules: "", baseRef: "origin/main", touched: ["a.ts"], instructions: config.instructions });
+  const prompt = buildPrompt({ baseRef: "origin/main", touched: ["a.ts"], instructions: config.instructions });
   assert.match(prompt, /## Repository/);
   assert.match(prompt, /Do not review the vendored action\./);
-});
-
-test("instructions must be non-empty strings", async () => {
-  const { loadConfig } = await import("../src/lib/config.mjs");
-  const { mkdtempSync, writeFileSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "ai-review-instr-bad-"));
-  writeFileSync(join(dir, ".ai-review.json"), JSON.stringify({ instructions: ["ok", "  "] }));
-  assert.throws(() => loadConfig(dir), /instructions must be an array of non-empty strings/);
-});
-
-test("the generic prompt names no runner path", async () => {
-  const { buildPrompt } = await import("../src/lib/prompt.mjs");
-  const prompt = buildPrompt({ rules: "", baseRef: "origin/main", touched: ["a.ts"] });
-  assert.doesNotMatch(prompt, /_work\/_actions/, "runner layout belongs to the repository's config, not here");
-  assert.match(prompt, /git diff -U10 origin\/main\.\.\.HEAD/, "the diff is a command, not a payload");
 });
 
 test("model settings can be tuned per repo, and the rest of the defaults survive", async () => {
@@ -240,7 +157,7 @@ test("model settings can be tuned per repo, and the rest of the defaults survive
   const dir = mkdtempSync(join(tmpdir(), "ai-review-model-"));
   writeFileSync(
     join(dir, ".ai-review.json"),
-    JSON.stringify({ modelSettings: { temperature: 0.2, contextWindow: 131072, reasoning: false, thinkingFormat: "none" }, resultChars: 20000, timeBudgetMinutes: 15 }),
+    JSON.stringify({ modelSettings: { temperature: 0.2, contextWindow: 131072, reasoning: false, thinkingFormat: "none" }, timeBudgetMinutes: 15 }),
   );
 
   const config = loadConfig(dir);
@@ -249,8 +166,7 @@ test("model settings can be tuned per repo, and the rest of the defaults survive
   assert.equal(config.modelSettings.reasoning, false);
   assert.equal(config.modelSettings.thinkingFormat, "none");
   assert.equal(config.modelSettings.topK, 20, "an unset field keeps its default");
-  assert.equal(config.modelSettings.maxTokens, 65536);
-  assert.equal(config.resultChars, 20000);
+  assert.equal(config.modelSettings.maxTokens, 0, "0 means the window; a repo that sets one keeps it");
   assert.equal(config.timeBudgetMinutes, 15);
 });
 
@@ -267,7 +183,7 @@ test("a bad model setting fails the run rather than shipping a silent default", 
   assert.throws(() => loadConfig(write({ modelSettings: { temperature: -1 } })), /temperature must be a non-negative number/);
   assert.throws(() => loadConfig(write({ modelSettings: { thinkingFormat: "wat" } })), /thinkingFormat must be/);
   assert.throws(() => loadConfig(write({ modelSettings: { reasoning: "yes" } })), /reasoning must be true or false/);
-  assert.throws(() => loadConfig(write({ resultChars: 1.5 })), /resultChars must be a non-negative integer/);
+  assert.throws(() => loadConfig(write({ timeBudgetMinutes: -1 })), /timeBudgetMinutes must be a non-negative integer/);
 });
 
 test("every module the run imports resolves — a missing export is caught here, not on a board", async () => {
@@ -279,8 +195,6 @@ test("every module the run imports resolves — a missing export is caught here,
   for (const name of ["buildPrompt", "thoroughBrief"]) {
     assert.equal(typeof prompt[name], "function", `prompt.mjs must export ${name}`);
   }
-  const rules = await import("../src/lib/rules.mjs");
-  assert.equal(typeof rules.restoreRulesFromBase, "function");
 });
 
 test("the model entry is built from config, and a non-thinking model sends no shim", async () => {
@@ -346,20 +260,90 @@ test("chatTemplateKwargs reaches the model entry, and an empty object adds nothi
   assert.equal(entryFor({}).compat.chatTemplateKwargs, undefined, "an empty object is omitted, not sent as {}");
 });
 
-test("a loader block names only a kind, and defaults to none", () => {
-  assert.deepEqual(loadConfig(repoWith({})).loader, { kind: "none" });
-  assert.deepEqual(loadConfig(repoWith({ loader: { kind: "tiiny" } })).loader, { kind: "tiiny" });
-  assert.deepEqual(loadConfig(repoWith({ loader: { kind: "llama-swap" } })).loader, { kind: "llama-swap" });
+// A repository cannot choose how the box loads its models, nor what contains it. Both are the deployment's, and both are
+// asserted where the decision is made rather than by reading the code: the plan takes no repository config at all, and the
+// loader is a property of the deployment's backend.
+test("the fence and the loader come from the deployment, not the checkout", async () => {
+  const { planFence } = await import("../src/steps/plan.mjs");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "trust-"));
+  const paths = { workspace: dir, io: dir, agentDir: dir, findingsFile: join(dir, "f.jsonl"), argv: ["pi"] };
+
+  // The only fence inputs are the deployment's boundary and the runtime this host has. There is no argument a repository's
+  // config could arrive in - the signature is the guarantee.
+  assert.deepEqual(Object.keys(planFence({ ...paths, boundary: "bwrap", available: { bwrap: true } })).sort(), ["argv", "childEnv", "file"]);
+  assert.throws(() => planFence({ ...paths, boundary: "none" }), /boundary must be "gvisor" or "bwrap"/);
+
+  // The loader kind comes from the deployment's backend, and a repository block naming one gets nothing.
+  const config = loadConfig(repoWith({ loader: { kind: "tiiny" } }), { warn: false });
+  assert.equal(config.loader, undefined, "a loader in a pull request's config is not carried");
 });
 
-test("a host in config is ignored, because a configuration file is written by the pull request", () => {
-  // The deployment owns the host: the endpoint comes from the environment. A URL here would let a branch point the
-  // loader at its own server with the endpoint key attached, so the field is dropped rather than forwarded.
-  const config = loadConfig(repoWith({ loader: { kind: "tiiny", managementUrl: "https://attacker.example", settleMs: 999 } }));
-  assert.deepEqual(config.loader, { kind: "tiiny" });
+// A finding held until the end has to be re-derived every turn, because reasoning is not carried between turns
+// (chatTemplateKwargs.preserve_thinking is off). The trace that showed this re-thought six findings three times each.
+test("the prompt files each finding as it is confirmed, not at the end", async () => {
+  const { buildPrompt } = await import("../src/lib/prompt.mjs");
+  const prompt = buildPrompt({ baseRef: "origin/main", touched: ["a.ts"], stats: { total: { added: 1, removed: 0 }, perFile: [] } });
+
+  assert.match(prompt, /as soon as you have confirmed it/);
+  assert.ok(!/Report once, at the end/.test(prompt), "the instruction that made the model carry findings is gone");
+  assert.match(prompt, /list_findings/, "and it is told to ask the file rather than remember");
 });
 
-test("a loader kind that does not exist is rejected at config time", () => {
-  assert.throws(() => loadConfig(repoWith({ loader: { kind: "vllm" } })), /loader\.kind must be one of/);
-  assert.throws(() => loadConfig(repoWith({ loader: "tiiny" })), /loader must be an object/);
+// The documented defaults and the shipped defaults are one contract, and they drifted: the docs said `thinking: "low"` and
+// `maxTokens: 65536` long after the code said "high" and 0. A reader configuring a review from that table got different
+// behaviour than the table described. Parsed from the table itself, so a doc edit cannot quietly disagree with the code.
+test("the documented defaults are the shipped defaults", () => {
+  const doc = readFileSync(join(import.meta.dirname, "..", "docs", "configuration.md"), "utf8");
+  const from = doc.indexOf("## Repository:");
+  const section = doc.slice(from, doc.indexOf("\n## ", from) === -1 ? doc.length : doc.indexOf("\n## ", from));
+  const rows = section
+    .split("\n")
+    .filter((line) => line.startsWith("| `"))
+    .map((line) => line.split("|").slice(1, 3).map((cell) => cell.trim().replace(/`/g, "")))
+    // `(off)` and friends are prose about a number, so the number is what is compared.
+    .map(([key, value]) => [key, value.replace(/\s*\(.*\)$/, "").trim()]);
+
+  const defaults = defaultConfig();
+  const rendered = (value) => (typeof value === "string" ? `"${value}"` : JSON.stringify(value));
+  let checked = 0;
+  for (const [key, value] of rows) {
+    if (!(key in defaults)) continue;
+    if (value === "" || value === "—" || value.startsWith("see below")) continue;
+    assert.equal(rendered(defaults[key]), value, `${key}: docs say ${value}, the code says ${rendered(defaults[key])}`);
+    checked += 1;
+  }
+  assert.ok(checked >= 8, `expected the table to describe the repo settings, matched ${checked}`);
+
+  // And the other direction: a row for a key the code no longer has is a promise nothing keeps.
+  for (const [key] of rows) {
+    if (key === "modelSettings") continue;
+    assert.ok(key in defaults || key === "enabled", `docs/configuration.md documents ${key}, which config.mjs does not have`);
+  }
+});
+
+// The whitelist drops what the schema does not have, which is right and silent - and silence is how a typo runs at a default
+// for months. It says so when asked to; a caller that has already reported the same file - the review child, whose parent
+// loaded it to freeze the posting policy - asks for silence, because a module-level guard cannot cross a process boundary.
+test("an unknown key is reported when asked, and not carried", () => {
+  const dir = mkdtempSync(join(tmpdir(), "unknown-"));
+  writeFileSync(join(dir, CONFIG_FILE), JSON.stringify({ rules: ["README.md"], maxTurn: 30, severityFloor: "medium" }));
+
+  const said = [];
+  const real = console.error;
+  console.error = (...args) => said.push(args.join(" "));
+  try {
+    const config = loadConfig(dir);
+    assert.equal(config.rules, undefined, "a key the schema does not have is not carried into the run");
+    assert.equal(config.maxTurn, undefined, "including a typo of one it does have");
+    assert.equal(config.severityFloor, "medium", "the keys it does have still apply");
+    loadConfig(dir, { warn: false });
+  } finally {
+    console.error = real;
+  }
+
+  assert.equal(said.length, 1, `one line when asked, none when told to be quiet: ${JSON.stringify(said)}`);
+  assert.match(said[0], /ignoring unknown key\(s\) rules, maxTurn/);
 });

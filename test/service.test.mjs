@@ -675,3 +675,17 @@ test("a reviewed commit is recognised by the head the poll saw", () => {
   assert.equal(ledger.done("o/r", 7, "aaaaaaa"), true, "the head is what the poll compares");
   assert.equal(ledger.due("o/r", 7, "aaaaaaa"), true, "a done row is not queued again by due()");
 });
+
+// A mention that arrives while the worker is busy used to be answered "busy" and lost: the cursor had already moved past the
+// comment, so nothing retried it. The decision is a table: the commit under review needs nothing, a duplicate is already queued,
+// and anything else - including a newer commit on the same pull request - waits.
+test("a mention queues unless it names the commit under review", async () => {
+  const { queueDecision } = await import("../src/service/queue.mjs");
+  const current = { repo: "o/r", pr: 7, sha: "aaaaaaa" };
+  const pending = [{ repo: "o/r", pr: 8, sha: "ccccccc" }];
+
+  assert.equal(queueDecision({ current, pending, item: { repo: "o/r", pr: 7, sha: "aaaaaaa" } }), "already-running");
+  assert.equal(queueDecision({ current, pending, item: { repo: "o/r", pr: 8, sha: "ccccccc" } }), "already-queued");
+  assert.equal(queueDecision({ current, pending, item: { repo: "o/r", pr: 7, sha: "bbbbbbb" } }), "queue", "a newer commit is new work");
+  assert.equal(queueDecision({ current: null, pending: [], item: { repo: "o/r", pr: 9, sha: "ddddddd" } }), "queue");
+});

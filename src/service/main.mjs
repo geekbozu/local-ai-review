@@ -9,6 +9,7 @@ import { loadSettings, configFingerprint } from "./settings.mjs";
 import { github } from "./github.mjs";
 import { ledger as openLedger } from "./ledger.mjs";
 import { decide } from "./poll.mjs";
+import { queueDecision } from "./queue.mjs";
 import { worker } from "./worker.mjs";
 import { admin } from "./admin.mjs";
 
@@ -65,6 +66,12 @@ export async function main({ log = console.error, once = false, data = "/data" }
   // One review at a time, whichever way it was asked for: a poll, or the admin API. Two reviews on one model box do not
   // halve the wall time, they corrupt both, and they write the same ledger row.
   let busy = false;
+  // What the worker is on, so a mention that arrives during its own review is answered by that review rather than queued, and a
+  // mention for anything else waits instead of being dropped. A mention used to return "busy" and lose the request: the cursor
+  // had already advanced, so nothing retried it.
+  let current = null;
+  const pending = [];
+
 
   // The listing cache: the last pulls array per repository and the validator GitHub gave for it. A 304 means the listing has
   // not changed, which says nothing about whether a review is owed - the ledger says that - so decide() runs either way,
@@ -79,11 +86,26 @@ export async function main({ log = console.error, once = false, data = "/data" }
   const reviewNow = async (item) => {
     if (busy) return { ok: false, outcome: "busy", reason: "a review is already running" };
     busy = true;
+    current = item;
     try {
       return await reviewOne(item);
     } finally {
       busy = false;
+      current = null;
     }
+  };
+
+  // One tick's worth of queued mentions. The commit is part of the identity: a mention for a newer commit than the one being
+  // reviewed is new work, and a mention for the commit already under review needs nothing.
+  const enqueue = (item) => {
+    const decision = queueDecision({ current, pending, item });
+    if (decision === "already-running") {
+      log(`[poll] ${item.repo}#${item.pr}: asked for a review of the commit already under review`);
+      return;
+    }
+    if (decision === "already-queued") return;
+    pending.push(item);
+    log(`[poll] ${item.repo}#${item.pr}: queued a requested review until the worker is free`);
   };
 
   const reviewOne = async (item) => {
@@ -256,6 +278,10 @@ export async function main({ log = console.error, once = false, data = "/data" }
       const asked = await requested({ repo, pulls, listed });
       for (const item of asked) {
         try {
+          if (busy) {
+            enqueue(item);
+            continue;
+          }
           await reviewNow(item);
         } catch (err) {
           ledger.retry(item.repo, item.pr, item.sha, `request failed: ${String(err.message || err).slice(0, 200)}`);
@@ -300,13 +326,29 @@ export async function main({ log = console.error, once = false, data = "/data" }
   };
 
   if (once) return once$();
+  // A queued mention is answered before this tick's listing is even read: it was asked for while the worker was busy.
+  const drainPending = async () => {
+    while (!busy && pending.length) {
+      const item = pending.shift();
+      try {
+        await reviewNow(item);
+      } catch (err) {
+        ledger.retry(item.repo, item.pr, item.sha, `request failed: ${String(err.message || err).slice(0, 200)}`);
+        log(`[review] ${item.repo}#${item.pr} queued review failed: ${err.message}`);
+      }
+    }
+  };
+
   for (;;) {
+    await drainPending();
     try {
       await once$();
     } catch (err) {
       log(`[loop] ${err.message}`);
       if (/\b401\b/.test(String(err.message))) throw err;
     }
+    // A mention that arrived while this tick was reviewing is answered now, not after the poll interval.
+    await drainPending();
     await sleep(settings.pollSeconds * 1000);
   }
 }

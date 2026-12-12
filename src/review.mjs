@@ -91,7 +91,8 @@ export async function run(options = {}) {
   const apiKeyEnv = env.AI_REVIEW_API_KEY_ENV || "AI_REVIEW_API_KEY";
   if (!model) throw new Error("no model: set AI_REVIEW_MODEL or .ai-review.json's model");
   if (!baseUrl) throw new Error("no endpoint: set AI_REVIEW_BASE_URL");
-  if (!env[apiKeyEnv]) throw new Error(`${apiKeyEnv} is empty; the endpoint needs a key`);
+  // No key is a keyless endpoint, which the docs allow: the proxy adds an Authorization header only when there is one. What the
+  // child always gets is the per-run token standing in for it.
 
   // What holds the agent in. The launcher is trusted and says so in a file next to the run — the service always writes
   // one, and a deployment does not — so the choice is configuration rather than an environment variable that can be set by

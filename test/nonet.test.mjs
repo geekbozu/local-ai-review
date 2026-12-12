@@ -221,3 +221,38 @@ test("one retention key can be set without the other", async () => {
   writeFileSync(join(dir, "service.json"), JSON.stringify({ ...base, sessions: { days: 7 } }));
   assert.deepEqual(loadSettings(dir).sessions, { days: 7, max: 100 }, "the unset one keeps its default");
 });
+
+// A keyless endpoint is documented as supported, and "Bearer " with nothing after it is not the same request as no header at all.
+test("the proxy sends no authorization header to a keyless endpoint", { skip: win && "AF_UNIX is not on Windows" }, async () => {
+  const { startKeyProxy } = await import("../src/steps/proxy.mjs");
+  const { createServer } = await import("node:http");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { request } = await import("node:http");
+
+  let seen = "unset";
+  const upstream = createServer((req, res) => {
+    seen = req.headers.authorization ?? "none";
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  await new Promise((r) => upstream.listen(0, "127.0.0.1", r));
+  const dir = mkdtempSync(join(tmpdir(), "keyless-"));
+  const proxy = await startKeyProxy({ target: `http://127.0.0.1:${upstream.address().port}/v1`, realKey: "", socketPath: join(dir, "m.sock") });
+
+  const relay = (await import("node:child_process")).spawn(process.execPath, [join(import.meta.dirname, "..", "src", "steps", "relay.mjs"), join(dir, "m.sock"), "47831"], { stdio: "ignore" });
+  await new Promise((r) => setTimeout(r, 400));
+  await new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port: 47831, path: "/v1/chat/completions", method: "POST", headers: { authorization: `Bearer ${proxy.token}`, "content-length": 2 } }, (res) => {
+      res.resume();
+      res.on("end", resolve);
+    });
+    req.on("error", reject);
+    req.end("{}");
+  });
+  relay.kill();
+  proxy.server.close();
+  upstream.close();
+  assert.equal(seen, "none", "the endpoint saw no authorization header");
+});

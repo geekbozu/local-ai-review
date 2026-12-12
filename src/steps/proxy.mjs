@@ -37,7 +37,9 @@ export async function startKeyProxy({ target, realKey, socketPath = null }) {
         method: req.method,
         headers: {
           "content-type": req.headers["content-type"] || "application/json",
-          authorization: `Bearer ${realKey}`,
+          // A keyless endpoint (a local llama.cpp, say) is documented as supported: sending "Bearer undefined" to it is not the
+          // same as sending nothing.
+          ...(realKey ? { authorization: `Bearer ${realKey}` } : {}),
         },
         body: chunks.length ? Buffer.concat(chunks) : undefined,
       });

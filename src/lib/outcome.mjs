@@ -36,8 +36,13 @@ export function reviewOutcome(events, findings = 0) {
   // "Clean" means the change was read and nothing was found in it. A run that made no tool call at all read nothing, so
   // claiming clean is a claim about code it never opened - and the service records that commit as reviewed, so it is never
   // reviewed again. Silence is not evidence; that is the whole reason this function exists.
+  // What counts is a call that looked at the change. `finish_review` and the reporting tools are the claim, not the work, so a run
+  // whose only call is finish_review(clean) read nothing and is a stall - counting every tool call made that guard unfirable,
+  // because the claim was always one of the calls it counted.
+  const REPORTING = new Set(["report_finding", "list_findings", "finish_review"]);
+  const worked = calls.some((event) => !REPORTING.has(event.toolName));
   if (finish && finish.args?.clean === true) {
-    return calls.length > 0 ? { outcome: "clean", findings, ...ended } : { outcome: "stalled", findings, ...ended };
+    return worked ? { outcome: "clean", findings, ...ended } : { outcome: "stalled", findings, ...ended };
   }
   return { outcome: "stalled", findings, ...ended };
 }

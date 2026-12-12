@@ -56,3 +56,14 @@ test("a call written as prose is counted, and does not deliver anything", () => 
   assert.equal(result.outcome, "stalled");
   assert.equal(result.prose, 1);
 });
+
+// "Clean" is a claim about the change, and finish_review is the claim rather than the work. A run whose only call is
+// finish_review(clean: true) read nothing, and counting every tool call made the guard unfirable - the claim was always one of
+// the calls it counted.
+test("a clean claim with no reading at all is a stall", () => {
+  const stalled = reviewOutcome([call("finish_review", { clean: true })], 0);
+  assert.equal(stalled.outcome, "stalled", "finish_review is not evidence of having read the change");
+
+  const read = reviewOutcome([call("read", { path: "a.ts" }), call("finish_review", { clean: true })], 0);
+  assert.equal(read.outcome, "clean", "one call that looked at the change is");
+});

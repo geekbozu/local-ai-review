@@ -133,7 +133,9 @@ If the sentence does not tell a maintainer what to do next, it costs them time t
 
 - The repository is on disk at the working directory, and the change is in it. Never answer that you cannot reach the
   code, and never wait to be given the diff.
-- Read narrowly first: search for the name beside the change, then read the lines around it.
+- Read the files this change touches, whole. A hunk read in isolation is a hunk whose caller you have not seen, and the
+  defect is usually one line outside the hunk. Re-read anything you need to while a suspicion stands: the budget is turns,
+  not reads, and a file you have already opened costs nothing to open again.
 
 - Run anything you need to confirm a suspicion, then leave the repository exactly as you found it.
 - The subject is this repository, at the working directory. Tooling the harness adds around it — extensions, the

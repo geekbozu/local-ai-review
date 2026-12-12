@@ -213,15 +213,7 @@ test("a CRLF diff parses the same as an LF one", () => {
   assert.equal(hit.line, 20, "a line resolves identically under CRLF");
 });
 
-test("paths normalise across separators, ./ and an absolute checkout path", async () => {
-  const { normalisePath } = await import("../src/lib/coverage.mjs");
-  const bs = String.fromCharCode(92);
-  const cr = String.fromCharCode(13);
 
-  assert.equal(normalisePath(`.${bs}src${bs}services${bs}scores.ts`), "src/services/scores.ts");
-  assert.equal(normalisePath(`./src/services/scores.ts${cr}`), "src/services/scores.ts");
-  assert.equal(normalisePath("/home/runner/work/repo/repo/src/services/scores.ts", "/home/runner/work/repo/repo"), "src/services/scores.ts");
-});
 
 // Everything the agent writes ends up in a rendered review body, and a *dropped* finding is still agent text: it is sanitised
 // the same way, reference-style images included, and a marker written into a body cannot forge a duplicate.

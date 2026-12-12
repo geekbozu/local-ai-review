@@ -32,6 +32,7 @@ it says is judged after it stops.
 | `src/lib/diff.mjs` | diff → per-file line maps |
 | `src/lib/transcript.mjs`, `src/lib/trace.mjs` | event stream → a transcript and a trace |
 | `src/extensions/` | the finding tools, the completion tool, the budget |
+| `src/lib/events.mjs` | the one decoder for pi's event stream |
 | `tools/` | the eval and sweep harness behind `model-testing.md` |
 
 ## Decisions
@@ -59,6 +60,8 @@ it says is judged after it stops.
 | D20 | The agent's world is chosen by the **deployment**, never the repository | A pull request must not choose what contains it |
 | D21 | With `agentNetwork: "socket"` the agent has **no interface** and one unix socket | It removes the admin API as a reachable surface instead of guarding it, and one file is a smaller grant than one port |
 | D22 | The agent is told **when it has no network** | Otherwise the first thing it does is file the sandbox as nine defects |
+| D23 | **No reading guard.** Nothing steers the agent for re-reading a file or repeating a command | A repeated call is not evidence of spinning: the run that re-reads is usually the run working something out, and the costs that matter are already bounded by turns, wall clock and context budget |
+| D24 | **Files are read whole**, and re-read whenever a suspicion needs it | A hunk read in isolation is a hunk whose caller is unseen, and the defect is usually one line outside it |
 
 ## What is not solved
 

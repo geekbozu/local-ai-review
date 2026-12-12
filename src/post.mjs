@@ -6,7 +6,6 @@
 import { readFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { openedFiles } from "./lib/coverage.mjs";
 import { loadConfig, loadConfigFromRef } from "./lib/config.mjs";
 import { ANCHOR, anchorBelow, anchorBody, anchorEntries, anchorRow, anchorTotal, buildReview, existingMarkers, loadFindings, oursOnly, summarise } from "./lib/posting.mjs";
 
@@ -143,7 +142,9 @@ async function main() {
   // whole post: this used to throw and turn every retry into the same failure.
   let turns = 0;
   try {
-    turns = eventsFile ? openedFiles(eventsFile, { root: process.cwd() }).turns : 0;
+    // A turn is a turn_end event. This used to parse every tool argument into a set of paths to count "files opened", a check
+    // that was removed because `bash` reads files in ways the stream cannot see - the count is all that was ever used.
+    turns = eventsFile ? readFileSync(eventsFile, "utf8").split("\n").filter((line) => line.includes('"turn_end"')).length : 0;
   } catch {}
   const body = summarise({ posted: fresh, unplaced: outside, dropped, turns, clamped });
   const comments = fresh.map(({ path, line, start_line, start_side, side, body: text }) => ({

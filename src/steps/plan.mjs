@@ -23,7 +23,7 @@ export const DEFAULT_TOOLS = [...BUILTIN_TOOLS, ...FINDING_TOOLS];
 
 // Every extension file, by path. The list is written by hand: a new extension has to be added here, and `test/plan.test.mjs`
 // fails when a file in the directory is missing from it, which is what keeps the two in step.
-const EXTENSIONS = ["report-finding.js", "turn-cap.js", "no-progress.js"];
+const EXTENSIONS = ["report-finding.js", "turn-cap.js"];
 
 export function extensionFiles(extDir) {
   return EXTENSIONS.map((file) => join(extDir, file));

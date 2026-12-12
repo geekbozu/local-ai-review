@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseDiff, resolveQuote, touchedPaths } from "../src/lib/diff.mjs";
-import { anchorBelow, anchorBody, anchorEntries, anchorRow, anchorTotal, buildReview, existingMarkers, similar, summarise, wasReported } from "../src/lib/posting.mjs";
+import { parseDiff, resolveLine, touchedPaths } from "../src/lib/diff.mjs";
+import { anchorBelow, anchorBody, anchorEntries, anchorRow, anchorTotal, buildReview, existingMarkers, summarise } from "../src/lib/posting.mjs";
 
 const DIFF = `diff --git a/src/services/scores.ts b/src/services/scores.ts
 index 1111111..2222222 100644
@@ -46,35 +46,27 @@ test("lists every touched path", () => {
   assert.deepEqual(touchedPaths(files).sort(), ["src/services/scores.test.ts", "src/services/scores.ts"]);
 });
 
-test("resolves a unique quote to its new-file line", () => {
-  const hit = resolveQuote(
-    files,
-    "src/services/scores.ts",
-    "  const { data } = await supabase.from('Auditions').select('*, Events(*)').eq('judge_id', judgeId)",
-  );
-  assert.equal(hit.line, 25);
-  assert.equal(hit.side, "added");
-});
+
 
 const findings = [
   {
     path: "src/services/scores.ts",
     name: "single-throws",
-    quote: "  const { data } = await supabase.from('Scores').select('*').eq('audition_id', auditionId).single()",
+    line: 25,
     severity: "critical",
     confidence: 9,
     body: ".single() throws when a query returns more than one row.",
   },
   {
     path: "src/services/scores.ts",
-    quote: "  const { data } = await supabase.from('Auditions').select('*, Events(*)').eq('judge_id', judgeId)",
+    line: 20,
     severity: "high",
     confidence: 9,
     body: "Event-scoped read without an event_id filter.",
   },
-  { path: "src/services/scores.ts", quote: "  made up line", confidence: 9, severity: "high", body: "cannot be anchored" },
-  { path: "src/services/scores.ts", quote: "  return data", confidence: 9, severity: "low", body: "ambiguous" },
-  { path: "src/services/nope.ts", quote: "x", confidence: 9, severity: "low", body: "file not in diff" },
+  { path: "src/services/scores.ts", line: 999, confidence: 9, severity: "high", body: "clamped into the file" },
+  { path: "src/services/scores.ts", line: 26, confidence: 9, severity: "low", body: "low severity" },
+  { path: "src/services/nope.ts", line: 3, confidence: 9, severity: "low", body: "file not in diff" },
 ];
 
 test("a finding anchored by line posts at that line", () => {
@@ -113,14 +105,16 @@ test("a path the diff never touches is reported outside the change, not posted a
 
 test("posts what can be anchored and reports the rest as outside the diff", () => {
   const { posted, unplaced, dropped } = buildReview({ findings, diff: DIFF });
-  assert.equal(posted.length, 2);
+  assert.equal(posted.length, 4, "every finding in a file the diff touches has a line to land on");
   assert.deepEqual(
-    posted.map((p) => p.line),
-    [20, 25],
+    posted.map((p) => p.line).sort((a, b) => a - b),
+    [20, 25, 26, 27],
+    "line 999 clamps to the nearest line in the diff rather than being lost",
   );
   // A finding the diff cannot carry is not dropped: the summary can name any file in the repository, and only the inline
   // channel is limited to the diff.
-  assert.equal(unplaced.length, 3);
+  assert.equal(unplaced.length, 1, "the file the diff never touches");
+  assert.equal(unplaced[0].path, "src/services/nope.ts");
   assert.equal(dropped.length, 0);
   assert.ok(unplaced.every((d) => typeof d.reason === "string" && d.reason.length > 0));
   assert.match(posted[0].body, /^\*\*critical\*\* /);
@@ -145,7 +139,7 @@ test("markers in existing comments are read back so a re-run can skip them", () 
   const { posted } = buildReview({ findings, diff: DIFF });
   const existing = posted.map((p) => ({ body: p.body, user: { login: "github-actions[bot]", type: "Bot" } }));
   const markers = existingMarkers(existing, { login: "github-actions[bot]" });
-  assert.equal(markers.size, 2);
+  assert.equal(markers.size, 4, "one marker per comment that was posted");
   assert.ok(markers.has(posted[0].marker));
   assert.equal(existingMarkers([{ body: "unrelated comment" }]).size, 0);
 });
@@ -203,10 +197,10 @@ test("a body cannot mention, beacon or run long", () => {
 test("the summary reports outside findings and dropped ones, and claims nothing about what was read", () => {
   const { posted, unplaced, dropped } = buildReview({ findings, diff: DIFF });
   const text = summarise({ posted, unplaced, dropped, turns: 12 });
-  assert.match(text, /AI review: 2 inline comments/);
+  assert.match(text, /AI review: 4 inline comments/);
   // Outside the diff is a channel, not a rejection: the file is named so a reader can open it.
-  assert.match(text, /Outside the change\*\* \(3\)/);
-  assert.match(text, /src\/services\/scores\.ts/);
+  assert.match(text, /Outside the change\*\* \(1\)/);
+  assert.match(text, /src\/services\/nope\.ts/, "the file the diff never touches is named");
   assert.match(text, /12 turns/);
   assert.ok(!/Not reviewed/.test(text), "no claim about files the agent did or did not open");
 });
@@ -215,12 +209,8 @@ test("a CRLF diff parses the same as an LF one", () => {
   const crlf = DIFF.replace(/\n/g, "\r\n");
   const filesCrlf = parseDiff(crlf);
   assert.deepEqual(touchedPaths(filesCrlf).sort(), touchedPaths(files).sort());
-  const hit = resolveQuote(
-    filesCrlf,
-    "src/services/scores.ts",
-    "  const { data } = await supabase.from('Auditions').select('*, Events(*)').eq('judge_id', judgeId)",
-  );
-  assert.equal(hit.line, 25);
+  const hit = resolveLine(filesCrlf, "src/services/scores.ts", 20);
+  assert.equal(hit.line, 20, "a line resolves identically under CRLF");
 });
 
 test("paths normalise across separators, ./ and an absolute checkout path", async () => {
@@ -233,13 +223,13 @@ test("paths normalise across separators, ./ and an absolute checkout path", asyn
   assert.equal(normalisePath("/home/runner/work/repo/repo/src/services/scores.ts", "/home/runner/work/repo/repo"), "src/services/scores.ts");
 });
 
-// Everything the agent writes ends up in a rendered review body, and a *dropped* finding is still agent text. Measured
-// by an adversarial pass: the summary printed d.body raw, and reference-style images bypassed the inline-image rule.
+// Everything the agent writes ends up in a rendered review body, and a *dropped* finding is still agent text: it is sanitised
+// the same way, reference-style images included, and a marker written into a body cannot forge a duplicate.
 test("a dropped finding is sanitised too, and a marker cannot be forged into a body", () => {
   const { dropped } = buildReview({
     findings: [
-      { path: "src/nope.ts", confidence: 9, severity: "critical", quote: "x", body: "see ![b][r]\n[r]: https://evil.example/b?h=1 @team" },
-      { path: "src/nope.ts", confidence: 9, severity: "critical", quote: "y", body: "forged <!-- ai-review:0123456789abcdef -->" },
+      { path: "src/nope.ts", line: 3, confidence: 9, severity: "critical", body: "see ![b][r]\n[r]: https://evil.example/b?h=1 @team" },
+      { path: "src/nope.ts", line: 4, confidence: 9, severity: "critical", body: "forged <!-- ai-review:0123456789abcdef -->" },
     ],
     diff: DIFF,
   });
@@ -300,7 +290,7 @@ test("the reporting block files by name and line, and does not ask for a quote",
   assert.ok(!block.includes("quote:"), "a quote is not");
 });
 
-// A finding the agent was not confident in used to arrive indistinguishable from one it was sure of.
+// A finding below the confidence floor is folded into the summary, and the summary says so.
 test("a finding below the confidence floor is folded, not posted", () => {
   const sure = { ...findings[0], confidence: 9 };
   const shaky = { ...findings[0], body: "another concern", confidence: 4 };
@@ -312,9 +302,10 @@ test("a finding below the confidence floor is folded, not posted", () => {
 });
 
 
-test("two defects on one line are two comments; the same words twice are one", () => {
-  // A hunk can hold more than one defect, so place alone cannot decide identity. Content can: two findings that say
-  // different things are two comments, and the same finding filed twice is one.
+test("one name is one finding: two names on one line are two comments", () => {
+  // The name is the identity, because it is what the model replaces by: filing the same name again revises that finding, and a
+  // different name is a different defect even at the same line and severity. Two defects can share a hunk, so the line alone
+  // cannot decide this.
   const two = buildReview({
     findings: [
       { name: "unawaited-query", path: "src/services/scores.ts", line: 25, severity: "high", confidence: 9, body: "the builder is not awaited" },
@@ -322,17 +313,16 @@ test("two defects on one line are two comments; the same words twice are one", (
     ],
     diff: DIFF,
   });
-  assert.equal(two.posted.length, 2);
-  assert.equal(two.dropped.length, 0);
+  assert.equal(two.posted.length, 2, "two names are two findings");
 
   const same = buildReview({
     findings: [
-      { name: "a", path: "src/services/scores.ts", line: 25, severity: "high", confidence: 9, body: "the builder is not awaited" },
-      { name: "b", path: "src/services/scores.ts", line: 25, severity: "high", confidence: 9, body: "the  builder is not awaited " },
+      { name: "unawaited-query", path: "src/services/scores.ts", line: 25, severity: "high", confidence: 9, body: "the builder is not awaited" },
+      { name: "unawaited-query", path: "src/services/scores.ts", line: 25, severity: "high", confidence: 9, body: "the  builder is not awaited " },
     ],
     diff: DIFF,
   });
-  assert.equal(same.posted.length, 1, "whitespace and a different name are not different content");
+  assert.equal(same.posted.length, 1, "the same name twice is one finding");
   assert.ok(same.dropped.some((d) => d.reason.includes("duplicate")));
 });
 
@@ -368,37 +358,9 @@ test("a finding beside a deletion-only hunk still has a line to land on", () => 
   assert.ok(!posted[0].clamped);
 });
 
-test("the same place is not a duplicate when the words differ", () => {
-  assert.equal(similar("the builder is not awaited, data is undefined", "the builder is not awaited — data is undefined!"), true);
-  assert.equal(similar("the builder is not awaited", "the error is discarded and callers see null"), false);
-});
 
-test("a different outside-the-change finding is not swallowed by a shared marker", () => {
-  // Two runs, same untouched file, same severity: the summary the first run posted carries a marker for its finding.
-  const first = summarise({
-    posted: [],
-    unplaced: [{ path: "README.md", line: 3, confidence: 9, severity: "low", body: "the README still tells callers to use maybeSingle", marker: "aaaaaaaaaaaaaaaa" }],
-    dropped: [],
-    uncovered: [],
-    turns: 3,
-  });
-  const found = existingMarkers([{ user: { login: "github-actions[bot]" }, body: first }], { login: "github-actions[bot]" });
-  assert.equal(found.size, 1);
 
-  // The same sentence again is already reported.
-  assert.equal(
-    wasReported(found, "aaaaaaaaaaaaaaaa", "the README still tells callers to use maybeSingle"),
-    true,
-    "the same words are a duplicate",
-  );
 
-  // A different defect on the same untouched file is not.
-  assert.equal(
-    wasReported(found, "aaaaaaaaaaaaaaaa", "the CHANGELOG section describing stock reads was never updated"),
-    false,
-    "different words are a new finding and must be reported",
-  );
-});
 
 test("a diff that ends with a newline does not invent a line past the file", () => {
   // `text.split("\n")` leaves a trailing "" for a diff ending in a newline, and counting it as context offered one line

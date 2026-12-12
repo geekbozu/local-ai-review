@@ -432,7 +432,7 @@ test("the gvisor fence shares the container's network so the agent can reach the
 });
 
 // Rootless runsc needs a user namespace and the mappings to put this uid in it: without the namespace it cannot create its
-// gofer, and without the mappings it cannot set a uid. Measured on the apps VM, with these and nothing else changed.
+// gofer, and without the mappings it cannot set a uid. These three are the whole permission.
 test("the gvisor fence maps this process's uid into the sandbox", async () => {
   const { gvisorBundle } = await import("../src/steps/fence.mjs");
   const dir = mkdtempSync(join(tmpdir(), "fence-uid-"));

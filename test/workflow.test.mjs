@@ -118,8 +118,7 @@ test("a no-network run executes the launcher it builds", { skip: process.platfor
 // the values the product builds rather than as text in three files. The registry check survives here as behaviour: a real
 // run has to reach its ending.
 
-// Measured on gemma: five runs answered with token soup, made no tool call and filed nothing, and passed as a clean
-// review because stopReason was "stop" and nothing errored.
+// A run that makes no tool call and files nothing is a stall, not a clean review, even when the turn ended normally.
 test("a model that reads nothing and reports nothing fails the run", async () => {
   const repo = tempRepo();
   await assert.rejects(
@@ -150,8 +149,8 @@ test("a model that reads and stops without finishing stalls the run", async () =
   );
 });
 
-// Measured on a real board: a model that was not loaded answered 404, and the run went red even though nothing in the action
-// was wrong. A consumer needs to be able to say "skipped" for that, and "failed" for a missing sandbox or a bad config.
+// A consumer needs to be able to say "skipped" for a dead box, and "failed" for a missing sandbox or a bad config: the
+// difference is whether the next run could work.
 test("only failures the action cannot fix are environmental", async () => {
   const { environmental } = await import("../src/review.mjs");
   const environmentalMessages = [

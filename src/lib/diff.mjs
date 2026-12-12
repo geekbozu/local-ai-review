@@ -123,37 +123,6 @@ export function resolveRange(files, path, from, to, options = {}) {
   return { start, end };
 }
 
-export function resolveQuote(files, path, quote) {
-  const file = files.get(normalise(path));
-  if (!file) return null;
-
-  const postable = new Set(file.added.map((l) => l.line));
-  for (const at of [...file.added.map((l) => l.line), ...(file.removedAt || [])]) {
-    for (let d = 0; d <= 3; d += 1) {
-      postable.add(at - d);
-      postable.add(at + d);
-    }
-  }
-  const candidates = [
-    ...file.added.map((l) => ({ ...l, side: "added" })),
-    ...file.context.filter((l) => postable.has(l.line)).map((l) => ({ ...l, side: "context" })),
-  ];
-
-  // A model quoting two lines is quoting the line it means plus the one under it. Only the first can carry the
-  // anchor, and the uniqueness rules below still refuse to guess. Dropping multi-line quotes instead lost the one
-  // medium finding on the planted-defect run — it was reported, correct, and thrown away at posting.
-  const wanted = normalise(String(quote).split("\n")[0]);
-  if (!wanted) return null;
-
-  const exact = candidates.filter((c) => normalise(c.text) === wanted);
-  if (exact.length === 1) return exact[0];
-  if (exact.length > 1) return null;
-
-  const loose = wanted.trimStart();
-  const trimmed = candidates.filter((c) => normalise(c.text).trimStart() === loose);
-  return trimmed.length === 1 ? trimmed[0] : null;
-}
-
 // Every file the diff touches. Reported for the run's own record; a review that
 // read one third of a change cannot present itself as a review of the change.
 export function touchedPaths(files) {

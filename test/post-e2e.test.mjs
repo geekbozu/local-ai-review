@@ -1,9 +1,8 @@
 // The poster, end to end, against a stand-in GitHub.
 //
-// test/post.test.mjs covers what is postable; nothing executed post.mjs's main(), so \`coverage.turns\` survived a
-// refactor that deleted \`coverage\` and the whole step threw after the review had already found something. Measured on
-// the service's own review of #47: thirteen turns, one finding, nothing posted. A ReferenceError in this file costs a
-// full review, so it runs for real.
+// test/post.test.mjs covers what is postable; this file runs the poster itself against a stand-in GitHub. A ReferenceError
+// anywhere in this path costs a whole review - the agent's budget is spent before the poster runs - so the step runs for real
+// rather than being mocked.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -26,7 +25,7 @@ const DIFF = `diff --git a/src/scores.ts b/src/scores.ts
 
 const FINDING = {
   path: "src/scores.ts",
-  quote: "const { data } = await db.from('Scores').select('*').eq('audition_id', auditionId).single()",
+  line: 10,
   severity: "critical",
   confidence: 9,
   body: ".single() throws when the query returns more than one row.",

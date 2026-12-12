@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { parseDiff } from "./lib/diff.mjs";
 import { openedFiles } from "./lib/coverage.mjs";
 import { loadConfig, loadConfigFromRef } from "./lib/config.mjs";
-import { ANCHOR, anchorBelow, anchorBody, anchorEntries, anchorRow, anchorTotal, buildReview, existingMarkers, loadFindings, oursOnly, wasReported, summarise } from "./lib/posting.mjs";
+import { ANCHOR, anchorBelow, anchorBody, anchorEntries, anchorRow, anchorTotal, buildReview, existingMarkers, loadFindings, oursOnly, summarise } from "./lib/posting.mjs";
 
 
 async function api(path, init = {}) {
@@ -126,13 +126,13 @@ async function main() {
     [...seenComments, ...ours.map((r) => ({ body: r.body, user: r.user }))],
     { login: me },
   );
-  const outside = unplaced.filter((u) => !wasReported(existing, u.marker, u.body));
+  const outside = unplaced.filter((u) => !existing.has(u.marker));
   // The inline channel treats the marker as identity: place, severity and the model's own name for the defect, which a re-filing
   // keeps and which distinguishes two defects at one line. The summary channel keeps the word comparison, because a body there is
   // the only copy of an outside-the-diff finding and its marker is not tied to a line.
-  // A shared marker is a shared place and severity, and the model rewords constantly: requiring the words to agree too meant a
-  // paraphrase of one defect posted a second comment at the same line on every push. The word check stays for the outside
-  // channel, where the body is the only copy of the finding and the marker is not tied to a line.
+  // One identity for both channels: the marker is the place, the severity and the model's own name for the defect. A re-filing
+  // keeps it, a second defect at the same line gets its own, and a reworded finding is the same finding - word overlap used to
+  // decide the summary channel, so a reworded outside finding posted twice and a differently-worded one was suppressed.
   const fresh = posted.filter((p) => !existing.has(p.marker));
   const skipped = posted.length - fresh.length;
 

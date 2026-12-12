@@ -39,7 +39,7 @@ test("a failed report_finding is not counted", () => {
 });
 
 // The sandbox sets its own PATH, so a bare "pi" is found by the parent and not by the child. Resolved to an absolute
-// path, the same command works in both. Measured on a board as "bwrap: execvp pi: No such file or directory".
+// path, the same command works in both.
 test("an executable is resolved against the path it is given", () => {
   const looksAbsolute = resolveExecutable("pi", "/nowhere");
   assert.equal(looksAbsolute, "pi", "nothing on that path, so the name is returned unchanged");

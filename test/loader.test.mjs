@@ -209,8 +209,8 @@ test("an endpoint that accepts a connection and then says nothing is a dead box,
 // 240-iteration burst that always failed. The interval default lives in the adapter, and the live proof is a smoke run
 // against the device (out/smoke-loader*.jsonl) rather than a unit test.
 test("the launch carries the headers the caller set, including content-type", async () => {
-  // `call()` used to spread init and then overwrite its headers with the auth set, silently dropping content-type. The
-  // device accepts the body without it, which is exactly why this needs asserting rather than observing.
+  // `call()` merges the caller's headers with the auth set, so content-type survives. The device accepts the body without it,
+  // which is why this is asserted rather than observed.
   let contentType = null;
   const seen = [];
   const fake = await gateway({});
@@ -253,7 +253,7 @@ test("a null or non-numeric active_request_count is unknown, and unknown is busy
 });
 
 test("an instance list the adapter cannot read is a skip, not an empty box", async () => {
-  // A renamed key used to read as "nothing is running", which is the opposite of safe.
+  // A shape the adapter cannot read is a skip, not an empty box: unknown is not safe.
   const fake = await gateway({});
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {

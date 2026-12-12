@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 // A queued user message is another prompt in print mode, so a reminder that fires on every turn is a run that cannot end.
-// Measured on a real review: finish_review at turn 55, then 62 turns of the model answering a reminder that kept coming back.
+// The reminder is sent twice and then not at all: a queued message is another prompt, so a reminder that fires on every turn
+// keeps the run alive after the model has answered it.
 process.env.AI_REVIEW_MAX_TURNS = "2";
 process.env.AI_REVIEW_TIME_BUDGET_MIN = "0";
 

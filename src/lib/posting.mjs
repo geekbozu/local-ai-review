@@ -190,9 +190,9 @@ export function buildReview({ findings: all = [], diff, floor = "low", ignore = 
 
 // Re-runs are normal: a push triggers another review. The hidden marker is the only reliable way to tell "we
 // already said this" from "we are saying it again", so it is written into every body and read back here.
-// Only comments this token wrote count as "we already said that". The marker is a hash of path, line and severity — values
-// readable from the diff — so anyone who can comment on the pull request can compute one and suppress a real finding by
-// posting it first. `login` is the account the token resolves to.
+// Only comments this token wrote count as "we already said that". The marker is a hash of path, line, severity and the model's
+// name for the defect, and the name is not in the diff: an attacker cannot compute a marker to post a finding first and suppress
+// it. The login check is the second half of the same guard - it is the account the token resolves to.
 //
 export function existingMarkers(comments, { login = null } = {}) {
   // Every marker in a body is read: a review summary can carry several, and a single match saw only the first, so all but one
@@ -288,7 +288,7 @@ export function anchorBelow(body) {
   }
 }
 
-export function anchorBody({ entries, cap = 10, total = entries.length, below = [], belowTotal = below.length }) {
+export function anchorBody({ entries, cap = 10, total = entries.length, below = [] }) {
   const recent = entries.slice(0, cap);
   const lines = [
     // The marker is how the next run finds this comment again, and it carries the count of reviews this table has ever held:
@@ -306,13 +306,14 @@ export function anchorBody({ entries, cap = 10, total = entries.length, below = 
   // comments the anchor exists to prevent. The list is cumulative and keyed by commit, because a finding reported for commit A
   // has no other durable copy: dropping it when B is reviewed loses it silently.
   if (below.length) {
-    // Stored whole (bounded), rendered in full only for the first few: the summary counts what is stored, so a count can never
-    // exceed the list behind it.
+    // Stored whole (bounded), rendered in full only for the first few. The summary counts what is stored, never what the run
+    // found, so it cannot claim entries the anchor does not hold; past twenty commits with something below the floor, the oldest
+    // entries fall off the end and the summary says twenty, which is the truth about the list.
     const stored = below.slice(0, 20);
     const recentBelow = stored.slice(0, 6);
     lines.push(
       "",
-      `<details><summary>${belowTotal} not posted</summary>`,
+      `<details><summary>${stored.length} not posted</summary>`,
       "",
       ...recentBelow.map((d) => {
         const sev = d.severity ? `**${inline(d.severity, 40)}** ` : "";
@@ -320,7 +321,7 @@ export function anchorBody({ entries, cap = 10, total = entries.length, below = 
         const why = d.reason ? ` _(${inline(d.reason, 40)})_` : "";
         return `- \`${inline(d.sha || "?", 7)}\` ${sev}${where}${inline(d.body || "", 300)}${why}`;
       }),
-      belowTotal > recentBelow.length ? `- …and ${belowTotal - recentBelow.length} more` : "",
+      stored.length > recentBelow.length ? `- …and ${stored.length - recentBelow.length} more` : "",
       "",
       "</details>",
       `<!-- ai-review:${ANCHOR}:below:${Buffer.from(JSON.stringify(stored)).toString("base64url")} -->`,

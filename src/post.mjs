@@ -243,7 +243,7 @@ async function main() {
     }
   }
 
-  const anchorText = anchorBody({ entries, total, below: folded, belowTotal: folded.length + Math.max(0, belowFloor.length - folded.length) });
+  const anchorText = anchorBody({ entries, total, below: folded });
   if (!me) {
     // Fail closed rather than duplicate: an unidentified run cannot tell its own comment from a stranger's, and one anchor per
     // run is worse than none.

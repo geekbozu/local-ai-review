@@ -21,7 +21,8 @@ import { FINDING_TOOLS } from "../extensions/tool-names.mjs";
 const BUILTIN_TOOLS = ["read", "bash", "edit", "write", "grep", "find", "ls", "codemode"];
 export const DEFAULT_TOOLS = [...BUILTIN_TOOLS, ...FINDING_TOOLS];
 
-// Every extension file, by path. The list is read from the directory at the call site so a new file cannot be forgotten.
+// Every extension file, by path. The list is written by hand: a new extension has to be added here, and `test/plan.test.mjs`
+// fails when a file in the directory is missing from it, which is what keeps the two in step.
 const EXTENSIONS = ["report-finding.js", "turn-cap.js", "no-progress.js"];
 
 export function extensionFiles(extDir) {

@@ -12,6 +12,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
+import { frozenPolicy } from "../src/service/worker.mjs";
 
 const DIFF = `diff --git a/src/scores.ts b/src/scores.ts
 --- a/src/scores.ts
@@ -88,11 +89,13 @@ function runPost(env) {
   });
 }
 
-// A frozen diff and floor means no git and no checkout: the same inputs the review step freezes.
+// A frozen diff and floor means no git and no checkout. The policy object comes from the product's own `frozenPolicy`, not from a
+// copy of its shape here: a fixture that writes the keys itself keeps passing after the product renames one, which is the failure
+// this file exists to catch.
 function workspace(finding, floor = "low") {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-post-"));
   writeFileSync(join(dir, "diff.txt"), DIFF);
-  writeFileSync(join(dir, "meta.json"), JSON.stringify({ floor, ignore: [], confidenceFloor: 7 }));
+  writeFileSync(join(dir, "meta.json"), JSON.stringify(frozenPolicy({ severityFloor: floor })));
   writeFileSync(join(dir, "findings.jsonl"), finding ? JSON.stringify(finding) + "\n" : "");
   return dir;
 }

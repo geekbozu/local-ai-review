@@ -36,27 +36,28 @@ docker run --rm --user 0 --cap-add SYS_ADMIN --cap-add SYS_PTRACE \
 | `test/outcome.test.mjs` | `reported` / `clean` / `stalled` from an event stream |
 | `test/watch.test.mjs`, `test/loader.test.mjs`, `test/turncap.test.mjs` | the event watcher, backend loaders, the budget |
 
-## Four rules this suite earned
+## Rules
 
-Each one exists because a green suite shipped a defect, and each one is checkable before a commit rather than after.
+**The code under test is a black box.** A test calls the real implementation and asserts what it does. It never reads `src/` as
+text, never re-implements a line to check another line, and never writes out the shape of something the product produces.
 
-**A test must fail when the feature is removed.** Before calling a test done, delete the line it guards and run it. If it still
-passes, it is asserting something adjacent to the behaviour: the shape of an argv, the text of a source file, a hand-written
-copy of a script, or the one state the author had in mind. Tests that read `src/` as text are the most common form of this and
-they cannot fail on a defect the code will actually have.
+**Nothing is copied.** A fixture does not repeat real code. If the product writes a file, the test calls the function that writes
+it (`frozenPolicy`, `deploymentFile`); if the product builds an argv, the test calls the function that builds it. A copy keeps
+passing after the product changes, which is the one thing a fixture must never do.
 
-**A guard gets a state table, not an example.** Every condition with more than one input has a table: what arrives, what
-happens, what should. The case that matters most is the one that makes the guard *unfirable* - a counter that includes its own
-trigger, a wrapper that hides what it wraps, an error path that counts as success. Those read as correct in a diff and are
-found by enumerating states.
+The only fakes are at external boundaries - GitHub, the model client - and their shapes come from the real protocol, not from
+convenience. Where a fake's shape and the product's disagree, the test is measuring the fake.
 
-**Fixtures have the shape production has.** A stub that answers `[]` for a listing the product reads back cannot exercise
-de-duplication; a fixed turn count makes a whole-body comparison look stable when it never is. If the fixture differs from the
-real input in a way the logic under test depends on, the test is measuring the fixture.
+**A test must fail when the code is removed.** Delete the line it guards and run it. If the suite stays green, the test is
+asserting something adjacent to the behaviour: the shape of an argv, the text of a source file, a hand-written script, or the one
+state the author had in mind.
+
+**A guard is a state table.** Every condition with more than one input gets its states listed, and the row that matters most is the
+one where the guard cannot fire - a counter that includes its own trigger, a wrapper that hides what it wraps, an error path that
+counts as success. Those read as correct in a diff.
 
 **A decision with states is a function, not an inline condition.** `anchorRow`, `reviewOutcome` and `planFence` are testable
-because the decision was lifted out of the flow; every condition left inline is a condition whose states nobody enumerates.
-When a guard is hard to test, that is the design telling you where the seam goes.
+because the decision was lifted out of the flow. A guard that is hard to test is the design saying where the seam goes.
 
 ## What is worth a test, and what is not
 

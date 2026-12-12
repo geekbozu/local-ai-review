@@ -52,7 +52,17 @@ export function deploymentFile({ settings, resolved }) {
 
 // The review, as a child of this process. What holds the agent in is the boundary the deployment started this container
 // with: gVisor by default (no fence inside, unprivileged on the host), bubblewrap inside a plain container as the fallback.
-// The agent runs as a uid either way - under gVisor that uid is what keeps it out of /proc/1 and the key material.
+// The agent runs as the same uid as this process: an unprivileged process cannot change uid, so what keeps it out of /proc/1 and
+// the key material is the fence.
+// The posting policy's shape, and the only place it is decided. The poster reads these keys out of `meta.json`, so a test that
+// needs a frozen directory calls this rather than writing the object itself - a copy in a fixture cannot fail when the product's
+// shape changes, which is the one thing a fixture has to be able to do.
+export const frozenPolicy = (config = {}) => ({
+  floor: config.severityFloor || "low",
+  ignore: config.ignore || [],
+  confidenceFloor: config.confidenceFloor ?? 7,
+});
+
 export function reviewCommand({ settings, staged, item, resolved, boundary }) {
   const env = {
     ...process.env,
@@ -204,11 +214,7 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
     mkdirSync(dir, { recursive: true });
     writeFileSync(
       join(dir, "meta.json"),
-      JSON.stringify({
-        floor: config.severityFloor || "low",
-        ignore: config.ignore || [],
-        confidenceFloor: config.confidenceFloor ?? 7,
-      }),
+      JSON.stringify(frozenPolicy(config)),
     );
     writeFileSync(join(dir, "diff.txt"), git(["-C", staged.work, ...GIT_SAFE, "diff", "-U10", `${staged.base}...HEAD`], { maxBuffer: 64 * 1024 * 1024 }));
     return dir;

@@ -48,6 +48,11 @@ passing after the product changes, which is the one thing a fixture must never d
 The only fakes are at external boundaries - GitHub, the model client - and their shapes come from the real protocol, not from
 convenience. Where a fake's shape and the product's disagree, the test is measuring the fake.
 
+**A scenario that is a property of an external protocol is recorded, not invented.** The shapes pi emits - a `codemode` wrapper,
+a tool the model spells `tools.list_findings`, an end event carrying `isError` and its start's id - are not ours to decide, so
+`test/fixtures/events/` holds unmodified slices of real runs and `test/events.test.mjs` decodes them. Our own rules (given these
+events, is the review clean?) stay unit tests; the protocol shapes behind them come from a recording.
+
 **A test must fail when the code is removed.** Delete the line it guards and run it. If the suite stays green, the test is
 asserting something adjacent to the behaviour: the shape of an argv, the text of a source file, a hand-written script, or the one
 state the author had in mind.

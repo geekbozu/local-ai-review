@@ -68,6 +68,11 @@ test("a clean claim with no reading at all is a stall", () => {
   assert.equal(read.outcome, "clean", "one call that looked at the change is");
 });
 
+// These two assert *our* rule - given decoded events, is this clean? - and the events are written here on purpose, because the rule
+// is ours to decide. The shapes they are written in are not: `test/events.test.mjs` decodes a recorded stream and asserts that
+// pi actually emits a codemode wrapper, a tools.-prefixed name, and end events carrying isError and the id of their start. A rule
+// tested against invented shapes proves the rule matches the invention.
+//
 // A codemode run wraps its inner calls in one `codemode` start, so counting the wrapper made the guard unfirable in the mode the
 // sweeps use: any script at all was "work", including one whose only inner call was finish_review.
 test("a codemode wrapper is not work; the call inside it is", () => {

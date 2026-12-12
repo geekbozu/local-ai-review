@@ -15,6 +15,7 @@ import { reviewOutcome } from "./lib/outcome.mjs";
 import { parseDiff, touchedPaths, diffStats } from "./lib/diff.mjs";
 import { buildPrompt } from "./lib/prompt.mjs";
 import { renderTranscript } from "./lib/transcript.mjs";
+import { decodeEvents } from "./lib/events.mjs";
 import { resolveExecutable } from "./steps/sandbox.mjs";
 import { bwrapAvailable, runscAvailable } from "./steps/fence.mjs";
 import { agentArgs, innerArgv, planFence } from "./steps/plan.mjs";
@@ -360,18 +361,7 @@ export async function run(options = {}) {
 
   // A run that produces nothing must say why in the log. Without this, "0 findings" is indistinguishable from
   // "the endpoint refused, the model was not loaded, or the model refused" — and all three read as a clean review.
-  const decoded = Buffer.concat(events)
-    .toString("utf8")
-    .split(String.fromCharCode(10))
-    .filter(Boolean)
-    .map((line) => {
-      try {
-        return JSON.parse(line);
-      } catch {
-        return null;
-      }
-    })
-    .filter(Boolean);
+  const decoded = decodeEvents(Buffer.concat(events).toString("utf8"));
 
   const failures = decoded
     .filter((e) => e.type === "message_end" && e.message?.role === "assistant")

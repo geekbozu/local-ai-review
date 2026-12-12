@@ -9,7 +9,6 @@ import { join, dirname, delimiter } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { defaultConfig, loadConfig, loadConfigFromRef } from "./lib/config.mjs";
 import { normaliseBaseUrl } from "./lib/url.mjs";
-import { openedFiles } from "./lib/coverage.mjs";
 import { reviewOutcome } from "./lib/outcome.mjs";
 
 import { parseDiff, touchedPaths, diffStats } from "./lib/diff.mjs";
@@ -441,9 +440,6 @@ export async function run(options = {}) {
     config,
   };
 
-  const coverage = openedFiles(eventsFile, { root: workspace });
-  const opened = coverage.opened;
-  const turns = coverage.turns;
 
   // Nothing the run created should outlive it. The proxy is unref'd, so it cannot hold the process open — that was the
   // difference between a review that finishes and a process that hangs until it is killed — and the per-run agent dir is

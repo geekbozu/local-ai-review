@@ -256,7 +256,7 @@ export function summarise({ posted, unplaced = [], dropped, turns, clamped = 0 }
         // is not a safe finding, and an uncapped list of them is a way to make the POST fail entirely.
         if (d.body) return `- ${head}\n  ${sanitise(d.body).slice(0, 400)}`;
         if (d.raw) return `- ${head}: \`${inline(d.raw, 200)}\``;
-        return `- ${head}${d.quote ? `: \`${inline(d.quote, 120)}\`` : ""}`;
+        return `- ${head}`;
       }),
       dropped.length > 25 ? `- …and ${dropped.length - 25} more` : "",
       "",

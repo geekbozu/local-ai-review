@@ -28,8 +28,9 @@ export function sameGithubClient(previous, settings) {
   );
 }
 
+// `data` is where the state lives - the mount, and the only sane deployment value. It is a parameter rather than configuration
+// because the entrypoint below passes it and a test passes its own directory: no environment variable, no flag.
 export async function main({ log = console.error, once = false, data = "/data" } = {}) {
-  // The default above is the mount and the only sane deployment value; everything below works from `data`.
   // Read once to fail early on a bad file, then kept current: the admin API edits the file and the loop picks it up on the
   // next tick, so adding a repository does not mean restarting the service.
   let settings = loadSettings(data);

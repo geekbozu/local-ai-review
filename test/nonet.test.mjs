@@ -256,3 +256,28 @@ test("the proxy sends no authorization header to a keyless endpoint", { skip: wi
   upstream.close();
   assert.equal(seen, "none", "the endpoint saw no authorization header");
 });
+
+// The relay's entry guard was the hand-built `file://${argv[1]}` form, which does not match a path containing a space: main()
+// never ran, the process exited 0, and the no-network mode had a relay that never listened. Running it from a directory with a
+// space in the name is the only way to see that, and a usage error is the observable that proves main() ran.
+test("the relay starts from a path with a space in it", async () => {
+  const { spawn } = await import("node:child_process");
+  const { mkdirSync, copyFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+
+  const dir = join(mkdtempSync(join(tmpdir(), "relay space-")), "with space");
+  mkdirSync(dir, { recursive: true });
+  const copy = join(dir, "relay.mjs");
+  copyFileSync(join(import.meta.dirname, "..", "src", "steps", "relay.mjs"), copy);
+
+  const result = await new Promise((resolve) => {
+    const child = spawn(process.execPath, [copy], { stdio: ["ignore", "pipe", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("close", (code) => resolve({ code, stderr }));
+  });
+
+  assert.equal(result.code, 2, `main() ran and refused the missing arguments (${result.stderr.slice(0, 120)})`);
+  assert.match(result.stderr, /usage/);
+});

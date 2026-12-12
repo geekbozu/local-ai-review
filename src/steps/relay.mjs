@@ -5,6 +5,7 @@
 // learns the real key and has no policy of its own.
 import { connect } from "node:net";
 import { createServer } from "node:net";
+import { pathToFileURL } from "node:url";
 
 // The shell that starts this relay and then execs the agent. It is the FENCE's argv, not a wrapper around the fence: the
 // sandbox is what gives the relay its loopback, so a relay started outside it would listen where the agent cannot reach.
@@ -22,7 +23,9 @@ export function relayLaunch({ node, relay, sockPath, port, logFile, argv }) {
   ].join("\n");
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) main();
+// pathToFileURL, not string surgery: a path with a space or a `#` in it makes the hand-built form disagree with import.meta.url,
+// and a relay whose main() never runs is a review with no route to a model. review.mjs and post.mjs guard the same way.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
 
 async function main() {
 const [sockPath, portArg] = process.argv.slice(2);

@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { rmSync } from "node:fs";
 import { buildFixture } from "../tools/eval/fixture.mjs";
 
 // The harness's own git init/commit path, run against the fixture: if this passes, `--fixture vending-busy` builds the

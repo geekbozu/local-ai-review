@@ -327,16 +327,6 @@ test("one name is one finding: two names on one line are two comments", () => {
 });
 
 // Two hunks in one file, three added lines in the second: a range that starts in the first must not span them.
-const TWO_HUNKS = `diff --git a/src/two.ts b/src/two.ts
---- a/src/two.ts
-+++ b/src/two.ts
-@@ -1,2 +1,2 @@
-+const first = 1;
- const keep = 2;
-@@ -40,2 +40,2 @@
-+const second = 40;
- const tail = 41;
-`;
 
 test("a finding beside a deletion-only hunk still has a line to land on", () => {
   const deletionOnly = `diff --git a/src/gone.ts b/src/gone.ts

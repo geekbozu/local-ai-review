@@ -3,9 +3,9 @@
 // Kept apart from the process that calls them, because this is the part worth testing and the part where every security
 // decision lives — floors, anchoring, sanitising, markers.
 
-import { closeSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, openSync, readSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { parseDiff, resolveLine, resolveRange, normalise } from "./diff.mjs";
+import { parseDiff, resolveRange, normalise } from "./diff.mjs";
 import { matchesAny } from "./config.mjs";
 
 // The findings file is a writable bind inside the sandbox, so it is attacker-controlled in size as well as content. A read cap

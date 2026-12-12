@@ -6,7 +6,6 @@
 import { readFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { parseDiff } from "./lib/diff.mjs";
 import { openedFiles } from "./lib/coverage.mjs";
 import { loadConfig, loadConfigFromRef } from "./lib/config.mjs";
 import { ANCHOR, anchorBelow, anchorBody, anchorEntries, anchorRow, anchorTotal, buildReview, existingMarkers, loadFindings, oursOnly, summarise } from "./lib/posting.mjs";

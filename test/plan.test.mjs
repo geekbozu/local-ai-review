@@ -99,7 +99,7 @@ test("the fence carries the mode, and refuses when its runtime is missing", () =
 });
 
 test("a fence binds the model socket, and a test seam runs the command unfenced", () => {
-  const gvisor = planFence({ ...base, boundary: "gvisor", available: { runsc: true } });
+  planFence({ ...base, boundary: "gvisor", available: { runsc: true } });
   const spec = JSON.parse(readFileSync(join(paths.io, "gvisor-bundle", "config.json"), "utf8"));
   assert.ok(spec.mounts.some((m) => m.destination === paths.modelSocket), "the sandbox can reach the socket");
 
@@ -134,8 +134,7 @@ test("the fence wraps the launcher, and binds everything the agent needs", () =>
     "bwrap binds the checkout writable, then the agent dir, the findings file and the socket",
   );
   assert.ok(fenced.argv.includes("/data"), "and masks the state directory");
-
-  const gvisor = planFence({ ...base, argv: inner, boundary: "gvisor", hides: ["/data"], available: { runsc: true } });
+  planFence({ ...base, argv: inner, boundary: "gvisor", hides: ["/data"], available: { runsc: true } });
   const spec = JSON.parse(readFileSync(join(paths.io, "gvisor-bundle", "config.json"), "utf8"));
   const bound = spec.mounts.filter((m) => m.type === "bind").map((m) => m.destination);
   assert.deepEqual(bound, [paths.workspace, paths.io, paths.findingsFile, paths.agentDir, paths.modelSocket]);
@@ -173,8 +172,7 @@ test("both fences give the agent the run's io, read-only", () => {
   const fenced = planFence({ ...base, boundary: "bwrap", hides: ["/data"], available: { bwrap: true } });
   const ro = fenced.argv.flatMap((arg, i) => (arg === "--ro-bind" ? [fenced.argv[i + 1]] : []));
   assert.ok(ro.includes(paths.io), "bubblewrap binds the run's io read-only");
-
-  const gvisor = planFence({ ...base, boundary: "gvisor", hides: ["/data"], available: { runsc: true } });
+  planFence({ ...base, boundary: "gvisor", hides: ["/data"], available: { runsc: true } });
   const spec = JSON.parse(readFileSync(join(paths.io, "gvisor-bundle", "config.json"), "utf8"));
   const io = spec.mounts.find((m) => m.destination === paths.io);
   assert.deepEqual(io.options, ["rbind", "ro"], "and so does gVisor");

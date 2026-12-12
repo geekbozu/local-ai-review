@@ -112,6 +112,12 @@ export function ledger(file) {
       if (row.state === "retry" && sameCommit && row.nextAt && Date.parse(row.nextAt) > Date.now()) return false;
       return true;
     },
+    // The row was started before the clone, and a stale entry never runs: forget it rather than leave a "running" row for a review
+    // that was skipped, so the next poll queues the current head with a fresh ladder.
+    forget(repo, pr) {
+      delete rows[key(repo, pr)];
+      save();
+    },
     all() {
       return rows;
     },

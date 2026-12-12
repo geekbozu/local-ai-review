@@ -50,7 +50,7 @@ export async function main({ log = console.error, once = false, data = "/data" }
   const ledger = openLedger(join(settings.workdir, "ledger.json"));
   let gh = github({ appId: settings.app.id, keyFile: settings.app.keyFile, owners: settings.owners, allowAnyInstallation: settings.allowAnyInstallation, log });
   const tokenFor = (repo) => gh.tokenFor(repo);
-  let run = worker({ settings, tokenFor, loginFor: () => gh.botLogin(), log });
+  let run = worker({ settings, tokenFor, loginFor: () => gh.botLogin() });
 
   // What a change to service.json takes effect on. Anything holding the old settings is rebuilt; the ledger is not,
   // because the work it records is not a setting.
@@ -116,6 +116,13 @@ export async function main({ log = console.error, once = false, data = "/data" }
     // The commit that was fetched and reviewed, which is not always the one the listing named: a force-push between the
     // poll and the fetch would otherwise record one sha as reviewed and post the comments on another.
     const reviewed = result?.sha || item.sha;
+    if (result.superseded) {
+      // The head moved between the listing and the clone: nothing was reviewed, and the next poll queues the commit that is now
+      // current. The row is dropped rather than left running, so the skip does not look like work in progress.
+      ledger.forget(item.repo, item.pr);
+      log(`[review] ${item.repo}#${item.pr}: superseded by ${String(result.sha).slice(0, 8)} before it started, skipped`);
+      return { ok: false, outcome: "superseded", reason: `the head moved to ${result.sha}` };
+    }
     if (result.blocked) {
       // The pull request never learns about this one: it is the service's own configuration that is wrong.
       ledger.block(item.repo, item.pr, reviewed, result.blocked, configKey());
@@ -181,7 +188,7 @@ export async function main({ log = console.error, once = false, data = "/data" }
 
   // A comment that mentions the bot, from somebody the deployment trusts, is a request. Only comments newer than the last
   // review of that pull request count, so one comment cannot start two reviews; `since` keeps the call cheap.
-  const requested = async ({ repo, pulls, listed }) => {
+  const requested = async ({ repo, pulls }) => {
     let login;
     try {
       login = await gh.botLogin();
@@ -276,7 +283,7 @@ export async function main({ log = console.error, once = false, data = "/data" }
         etags.set(repo, listed.etag);
       }
 
-      const asked = await requested({ repo, pulls, listed });
+      const asked = await requested({ repo, pulls });
       for (const item of asked) {
         try {
           if (busy) {

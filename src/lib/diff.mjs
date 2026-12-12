@@ -15,7 +15,6 @@ export function parseDiff(text) {
   const files = new Map();
   let file = null;
   let newLine = 0;
-  let oldLine = 0;
   let hunkSeen = false;
 
   for (const line of text.split("\n")) {
@@ -36,7 +35,6 @@ export function parseDiff(text) {
 
     const hunk = HUNK.exec(raw);
     if (hunk) {
-      oldLine = Number(hunk[1]);
       newLine = Number(hunk[2]);
       hunkSeen = true;
       file.hunks += 1;
@@ -53,7 +51,6 @@ export function parseDiff(text) {
       continue;
     }
     if (raw.startsWith("-")) {
-      oldLine++;
       file.removed += 1;
       // The new-file position a removal sits at. A deletion-only hunk adds nothing, and a comment still belongs
       // beside the deletion.

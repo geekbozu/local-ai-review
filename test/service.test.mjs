@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appJwt } from "../src/service/github.mjs";
@@ -184,7 +184,6 @@ test("an installation from an account that is not listed is refused before a tok
 });
 
 test("a dry run is recorded as dry, not as reviewed", async () => {
-  const { dryAt } = await import("../src/service/ledger.mjs");
   const l = freshLedger();
   l.dry("geek/repo", 7, "f".repeat(40));
   assert.equal(l.done("geek/repo", 7, "f".repeat(40)), false, "a dry run leaves the commit to be reviewed for real");
@@ -341,7 +340,7 @@ test("the admin API serves the page, the configuration, and refuses an edit it c
   );
   const { loadSettings } = await import("../src/service/settings.mjs");
   let settings = loadSettings(dir);
-  const server = admin({ // eslint-disable-line
+  const server = admin({
     getSettings: () => settings,
     dir,
     reload: () => {
@@ -688,4 +687,14 @@ test("a mention queues unless it names the commit under review", async () => {
   assert.equal(queueDecision({ current, pending, item: { repo: "o/r", pr: 8, sha: "ccccccc" } }), "already-queued");
   assert.equal(queueDecision({ current, pending, item: { repo: "o/r", pr: 7, sha: "bbbbbbb" } }), "queue", "a newer commit is new work");
   assert.equal(queueDecision({ current: null, pending: [], item: { repo: "o/r", pr: 9, sha: "ddddddd" } }), "queue");
+});
+
+// The queue is built from a listing that can be minutes old by the time the worker is free. A review of a commit that is no
+// longer the head costs the whole budget to produce something obsolete on arrival, so the fetched head decides.
+test("a queued entry is stale only when the head has moved", async () => {
+  const { superseded } = await import("../src/service/worker.mjs");
+  assert.equal(superseded({ sha: "aaaaaaa" }, "aaaaaaa"), false, "the same commit is not stale");
+  assert.equal(superseded({ sha: "aaaaaaa" }, "bbbbbbb"), true, "a moved head makes it stale");
+  assert.equal(superseded({ sha: undefined }, "bbbbbbb"), false, "a forced review asked for the pull request, not a commit");
+  assert.equal(superseded({ sha: "aaaaaaa" }, ""), false, "no fetched head is not evidence of a move");
 });

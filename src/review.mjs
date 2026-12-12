@@ -2,7 +2,7 @@
 //
 // Nothing here knows which repository it is in.
 
-import { spawn, execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { writeFileSync, readFileSync, existsSync, rmSync, lstatSync, mkdirSync, readdirSync, cpSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, delimiter } from "node:path";
@@ -19,7 +19,6 @@ import { resolveExecutable } from "./steps/sandbox.mjs";
 import { bwrapAvailable, runscAvailable } from "./steps/fence.mjs";
 import { agentArgs, innerArgv, planFence } from "./steps/plan.mjs";
 import { startKeyProxy } from "./steps/proxy.mjs";
-import { relayLaunch } from "./steps/relay.mjs";
 import { loader as makeLoader } from "./steps/loader.mjs";
 import { seedAgentDir, writeAgentDir } from "./steps/agent-dir.mjs";
 import { runAgent } from "./steps/agent-run.mjs";

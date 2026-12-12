@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+import { writeFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildFixture, fixtureDir } from "../tools/eval/fixture.mjs";
@@ -13,7 +13,6 @@ const { work, expect } = buildFixture("vending-python");
 const git = (...args) => execFileSync("git", ["-C", work, ...args], { encoding: "utf8" });
 const numstat = git("diff", "--numstat", "refs/remotes/origin/main").trim().split("\n").map((l) => l.split("\t"));
 const changed = numstat.map((n) => n[2]).sort();
-const head = (path) => readFileSync(join(fixtureDir("vending-python"), "head", path), "utf8");
 
 
 test("every expectation names a path that is both in the diff and in head/", () => {

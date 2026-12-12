@@ -86,13 +86,17 @@ export function pruneLogs(workdir, settings = {}) {
   for (const old of kept.slice(max)) rmSync(old.path, { force: true });
 }
 
+// A queued entry is stale when the head has moved since the listing named it. An entry with no sha (a forced review) is never
+// stale: it asked for "this pull request", not for a commit.
+export const superseded = (item, fetchedHead) => Boolean(item?.sha && fetchedHead && fetchedHead !== item.sha);
+
 export const frozenPolicy = (config = {}) => ({
   floor: config.severityFloor || "low",
   ignore: config.ignore || [],
   confidenceFloor: config.confidenceFloor ?? 7,
 });
 
-export function reviewCommand({ settings, staged, item, resolved, boundary }) {
+export function reviewCommand({ settings, staged, item, resolved }) {
   const env = {
     ...process.env,
     // Resolved by the service from its own backends, so nothing here is configured twice.
@@ -180,7 +184,7 @@ const runChild = (file, argv, options) =>
     child.stderr?.on("data", (chunk) => process.stderr.write(chunk));
   });
 
-export function worker({ settings, tokenFor, loginFor = async () => null, log = console.error, spawn = runChild }) {
+export function worker({ settings, tokenFor, loginFor = async () => null, spawn = runChild }) {
   const { workdir } = settings;
   // A review that never ends holds the queue, and the repository controls maxTurns and its own time budget. The bound is
   // the poller's.
@@ -252,6 +256,13 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
   return {
     async review(item) {
       const staged = await stage({ repo: item.repo, pr: item.pr, base: item.base || "main" });
+      // The queue was built from the listing, and a push between the poll and this clone makes that entry stale. The fetched head
+      // is the first reliable answer, and a review of a commit that is no longer the head costs the whole budget to produce
+      // something obsolete on arrival: skip it, and let the next poll queue the commit that is current.
+      if (superseded(item, staged.head)) {
+        rmSync(staged.root, { recursive: true, force: true });
+        return { ok: false, root: staged.root, sha: staged.head, superseded: item.sha };
+      }
       let sessionOutcome = "failed";
       const keep = (text) => {
         try {

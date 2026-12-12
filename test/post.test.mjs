@@ -528,3 +528,21 @@ test("a findings file is bounded in size and in count", async () => {
   const review = buildReview({ findings: many, diff: DIFF });
   assert.ok(review.posted.length <= FINDINGS_MAX, `at most ${FINDINGS_MAX} findings reach one review`);
 });
+
+// The turn count is read from a stream the agent can write into: a tool result that mentions the word must not be counted as a
+// turn. Decoding is exact; looking for the string in the stream is a heuristic that holds only while every quote in a tool payload
+// is escaped.
+test("a turn count counts turns, not mentions of the word", async () => {
+  const { countTurns } = await import("../src/lib/events.mjs");
+  const stream = [
+    { type: "tool_execution_start", toolName: "bash", args: { command: "grep -rn turn_end src/" } },
+    { type: "tool_execution_end", toolCallId: "1", result: { content: [{ type: "text", text: '{"type":"turn_end"}' }] } },
+    { type: "turn_end", message: { usage: {} } },
+    { type: "turn_end", message: { usage: {} } },
+  ]
+    .map((event) => JSON.stringify(event))
+    .join("\n");
+
+  assert.equal(countTurns(stream), 2, "a mention inside a tool result is not a turn");
+  assert.equal(countTurns(""), 0, "and an empty stream is no turns");
+});

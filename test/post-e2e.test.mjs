@@ -129,6 +129,7 @@ test("post.mjs posts one review with its inline comment, and an anchor that says
     const out = await runPost(env(workspace(FINDING), "9c7c3a1"));
 
     assert.equal(requests.posted.event, "COMMENT");
+    assert.equal(requests.posted.commit_id, "9c7c3a1", "the review names the commit it reviewed, not the head at submission");
     assert.equal(requests.posted.comments.length, 1, "the finding posted inline");
     assert.equal(requests.posted.comments[0].path, "src/scores.ts");
     assert.match(requests.posted.body, /AI review: 1 inline comment/);

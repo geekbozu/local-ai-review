@@ -227,7 +227,7 @@ async function main() {
     try {
       await api(`/repos/${repo}/pulls/${pr}/reviews`, {
         method: "POST",
-        body: JSON.stringify({ event: "COMMENT", body, comments }),
+        body: JSON.stringify({ event: "COMMENT", body, comments, commit_id: full }),
       });
       inline = comments.length;
     } catch (err) {
@@ -239,7 +239,7 @@ async function main() {
       const fallback = `${body}\n\n**Inline comments could not be posted** (${String(err?.message || err).slice(0, 200)}):\n\n${listed}`;
       await api(`/repos/${repo}/pulls/${pr}/reviews`, {
         method: "POST",
-        body: JSON.stringify({ event: "COMMENT", body: fallback, comments: [] }),
+        body: JSON.stringify({ event: "COMMENT", body: fallback, comments: [], commit_id: full }),
       });
     }
   }

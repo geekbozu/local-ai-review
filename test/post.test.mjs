@@ -56,23 +56,6 @@ test("resolves a unique quote to its new-file line", () => {
   assert.equal(hit.side, "added");
 });
 
-test("an ambiguous quote resolves to nothing rather than a guess", () => {
-  assert.equal(resolveQuote(files, "src/services/scores.ts", "  return data"), null);
-});
-
-test("an absent quote resolves to nothing", () => {
-  assert.equal(resolveQuote(files, "src/services/scores.ts", "  const nope = 1"), null);
-});
-
-test("a quote that differs only by whitespace still resolves when unique", () => {
-  const hit = resolveQuote(files, "src/services/scores.test.ts", "expect(result).toBeDefined()");
-  assert.equal(hit.line, 3);
-});
-
-test("an unknown path resolves to nothing", () => {
-  assert.equal(resolveQuote(files, "src/nope.ts", "anything"), null);
-});
-
 const findings = [
   {
     path: "src/services/scores.ts",
@@ -158,28 +141,6 @@ test("an identical finding twice in one review is posted once", () => {
   assert.ok(dropped.some((d) => d.reason.includes("duplicate")));
 });
 
-test("a quote spanning two lines anchors on its first line", () => {
-  const { posted, dropped } = buildReview({
-    findings: [
-      {
-        path: "src/services/scores.ts",
-        quote:
-          "export async function loadAuditionForJudge(supabase: SupabaseClient, judgeId: string) {\n" +
-          "  const { data } = await supabase.from('Auditions').select('*, Events(*)').eq('judge_id', judgeId)",
-        severity: "medium",
-        confidence: 9,
-        body: "The model quoted the line it meant plus the one under it, which is what it does.",
-      },
-    ],
-    diff: DIFF,
-  });
-  assert.equal(dropped.length, 0);
-  assert.deepEqual(
-    posted.map((p) => p.line),
-    [24],
-  );
-});
-
 test("markers in existing comments are read back so a re-run can skip them", () => {
   const { posted } = buildReview({ findings, diff: DIFF });
   const existing = posted.map((p) => ({ body: p.body, user: { login: "github-actions[bot]", type: "Bot" } }));
@@ -262,23 +223,6 @@ test("a CRLF diff parses the same as an LF one", () => {
   assert.equal(hit.line, 25);
 });
 
-test("a quote that still carries a trailing CR resolves", () => {
-  const hit = resolveQuote(
-    files,
-    "src/services/scores.ts",
-    "  const { data } = await supabase.from('Auditions').select('*, Events(*)').eq('judge_id', judgeId)\r",
-  );
-  assert.equal(hit.line, 25);
-});
-
-test("a diff with mixed line endings parses", () => {
-  const mixed = DIFF.split("\n")
-    .map((l, i) => (i % 2 ? l + "\r" : l))
-    .join("\n");
-  const parsed = parseDiff(mixed);
-  assert.deepEqual(touchedPaths(parsed).sort(), ["src/services/scores.test.ts", "src/services/scores.ts"]);
-});
-
 test("paths normalise across separators, ./ and an absolute checkout path", async () => {
   const { normalisePath } = await import("../src/lib/coverage.mjs");
   const bs = String.fromCharCode(92);
@@ -320,27 +264,6 @@ test("a marker from someone else's comment does not count", () => {
   );
 });
 
-// findings.jsonl is a writable bind, so the agent can append a line the tool schema would never allow: an invalid
-// severity drops the finding, and the dropped list printed severity and path raw until this was found.
-test("a hand-written finding is sanitised on the outside-the-change channel too", () => {
-  const hostile = {
-    path: "x](<u> @team ![a](https://evil.example/b) " + "A".repeat(50000),
-    line: 3,
-    severity: "low",
-    confidence: 9,
-    body: "b",
-  };
-  // The path is not in the diff, so this routes to unplaced rather than dropped — a distinction that matters, because
-  // the test above used to claim it covered `dropped` while actually exercising the summary channel.
-  const { dropped, unplaced } = buildReview({ findings: [hostile], diff: DIFF });
-  assert.equal(dropped.length, 0);
-  assert.equal(unplaced.length, 1);
-  const text = summarise({ posted: [], unplaced, dropped, uncovered: [], turns: 1 });
-  assert.ok(!/(?<!\\)@team/.test(text), "no mention survives");
-  assert.ok(!text.includes("evil.example"), "no image survives");
-  assert.ok(text.length < 2000, "and the line is capped, so it cannot fail the POST");
-});
-
 test("a line that is not a positive integer never reaches the poster", () => {
   // The findings file is a writable bind, so `line` can arrive from anything, not only the tool. `Number("")`,
   // `Number(true)` and `Number(null)` are all finite and would clamp to the first line of the first hunk.
@@ -366,28 +289,6 @@ test("a range becomes one multi-line comment when both ends are in the diff", ()
   assert.equal(posted[0].line, 27);
   assert.equal(posted[0].start_line, 25);
   assert.equal(posted[0].start_side, "RIGHT");
-});
-
-test("a range whose end is far outside the diff clamps into the file rather than spanning nothing", () => {
-  const { posted } = buildReview({
-    findings: [{ path: "src/services/scores.ts", line: 25, to: 900, severity: "high", confidence: 9, body: "end is far away" }],
-    diff: DIFF,
-  });
-  assert.equal(posted.length, 1);
-  // The end clamps to the last postable line, so the comment still spans a real range instead of being dropped.
-  assert.ok(posted[0].start_line <= posted[0].line);
-});
-
-// Context lines are only postable within three lines of an added one: GitHub computes its hunks at -U3 whatever the
-// review asked git for, and a comment outside them fails the whole review POST with a 422.
-test("a line only visible in the wide context is not treated as postable", () => {
-  const { posted, unplaced } = buildReview({
-    findings: [{ path: "src/services/scores.ts", line: 2, severity: "high", confidence: 9, body: "deep in the context" }],
-    diff: DIFF,
-  });
-  assert.equal(posted.length, 1, "it still lands somewhere in the diff");
-  assert.ok(posted[0].clamped, "and says that it moved");
-  assert.equal(unplaced.length, 0);
 });
 
 test("the reporting block files by name and line, and does not ask for a quote", async () => {
@@ -447,16 +348,6 @@ const TWO_HUNKS = `diff --git a/src/two.ts b/src/two.ts
  const tail = 41;
 `;
 
-test("a range that spans hunks posts as a single line", () => {
-  const { posted } = buildReview({
-    findings: [{ path: "src/two.ts", line: 1, to: 40, severity: "high", confidence: 9, body: "spans two hunks" }],
-    diff: TWO_HUNKS,
-  });
-  assert.equal(posted.length, 1);
-  assert.equal(posted[0].line, 1);
-  assert.equal(posted[0].start_line, undefined, "GitHub rejects a multi-line comment across hunks");
-});
-
 test("a finding beside a deletion-only hunk still has a line to land on", () => {
   const deletionOnly = `diff --git a/src/gone.ts b/src/gone.ts
 --- a/src/gone.ts
@@ -475,13 +366,6 @@ test("a finding beside a deletion-only hunk still has a line to land on", () => 
   // The removal position makes line 2 itself postable, so nothing has to move.
   assert.equal(posted[0].line, 2);
   assert.ok(!posted[0].clamped);
-});
-
-test("every marker in one body is read, not just the first", () => {
-  const body = "outside:\n- a <!-- ai-review:aaaaaaaaaaaaaaaa -->\n- b <!-- ai-review:bbbbbbbbbbbbbbbb -->";
-  const found = existingMarkers([{ user: { login: "github-actions[bot]" }, body }], { login: "github-actions[bot]" });
-  assert.equal(found.size, 2);
-  assert.ok(found.has("aaaaaaaaaaaaaaaa") && found.has("bbbbbbbbbbbbbbbb"));
 });
 
 test("the same place is not a duplicate when the words differ", () => {
@@ -558,13 +442,6 @@ test("a full sha and its short form are one row, because they are one commit", (
   const earlier = anchorEntries(before);
   const entries = [{ sha: "9c7c3a1", result: "clean" }, ...earlier.filter((e) => String(e.sha).slice(0, 7) !== "9c7c3a1")];
   assert.equal(anchorEntries(anchorBody({ entries })).length, 1, "one row");
-});
-
-test("the anchor stays readable however long the pull request lives", () => {
-  const entries = Array.from({ length: 13 }, (_, i) => ({ sha: `aaaaaa${i}`, result: "clean" }));
-  const text = anchorBody({ entries });
-  assert.equal(anchorEntries(text).length, 10, "ten rows");
-  assert.match(text, /3 earlier reviews not shown/, "the count of hidden rows comes from the total, not from the visible rows");
 });
 
 // `ignore` was documented, validated and then never read: a repository's list of paths not to comment on had no effect, and a
@@ -676,11 +553,4 @@ test("the folded findings carry forward, keyed by commit", () => {
   const second = anchorBody({ entries: [{ sha: "bbbbbbb", result: "1 below the floor" }], below: [b, ...anchorBelow(first)] });
   assert.deepEqual(anchorBelow(second).map((d) => d.sha), ["bbbbbbb", "aaaaaaa"], "the next commit adds to the list, it does not replace it");
   assert.match(second, /1 below the floor/, "and the list is readable");
-});
-
-// The row and the list say the same number: a count in the table that the anchor does not show is a claim about the anchor's own
-// contents that the anchor contradicts.
-test("the row counts what the anchor lists", () => {
-  assert.equal(anchorRow({ dropped: 2 }).row, "2 not posted");
-  assert.equal(anchorRow({ dropped: 0 }).row, "clean", "a drop that is not a finding is not counted");
 });

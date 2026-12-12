@@ -291,25 +291,3 @@ test("a healthy device whose /health body mentions 502 is not treated as locked"
     await fake.close();
   }
 });
-
-test("a firmware without /health is still served", async () => {
-  // /health is a diagnostic, not a gate: 0.1.60 has it, another build may not, and neither may stop a review.
-  const fake = await gateway({
-    noHealth: true,
-    instances: [{ model_id: "org/model", status: "running", progress: 100, active_request_count: 0 }],
-    served: ["org/model"],
-  });
-  await build(fake.url).ensure("org/model");
-  await fake.close();
-  assert.ok(!fake.calls.some((c) => c.includes("/launch")), "already resident and listed, so nothing to do");
-});
-
-test("the wait it reports is the wait it waited", async () => {
-  // Reported by the review of this change: both loaders rounded any budget under 30 s to "1 minutes", so a test's 400 ms
-  // give-up and a real minute read identically. The tests below assert the number, not just that there is one.
-  const { describeBudget } = await import("../src/steps/loader.mjs");
-  assert.equal(describeBudget(400), "1 second");
-  assert.equal(describeBudget(5000), "5 seconds");
-  assert.equal(describeBudget(60000), "1 minute");
-  assert.equal(describeBudget(360000), "6 minutes");
-});

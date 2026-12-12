@@ -9,7 +9,7 @@ npm test                                   # everything
 node --test test/fence.test.mjs            # the fences, for real - needs bwrap or runsc
 ```
 
-Six tests skip where the runtime is missing: the two fence suites and the relay round trip exist only on a host with a
+Seven tests skip where the runtime is missing: the two fence suites and the relay round trip exist only on a host with a
 sandbox, and one unix-socket test skips on Windows. `npm test` on a laptop therefore reports passes and skips, and the
 skips are the sandbox tests rather than a gap.
 

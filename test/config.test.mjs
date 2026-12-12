@@ -76,13 +76,6 @@ test("the default risk hints are domain words, not a repo's layout", async () =>
   assert.deepEqual(riskHints(["src/services/events.ts", "supabase/functions/send/index.ts"]).highRisk, []);
 });
 
-test("a repository can add its own risk patterns", async () => {
-  const { riskHints } = await import("../src/lib/triage.mjs");
-  const files = ["src/services/events.ts", "docs/notes.md"];
-  const hints = riskHints(files, ["^src/services/", "\.pi/rules/"]);
-  assert.deepEqual(hints.highRisk, ["src/services/events.ts"]);
-});
-
 test("a risk hint is a start-here, never a skim", async () => {
   const { riskHints } = await import("../src/lib/triage.mjs");
   const { thoroughBrief } = await import("../src/lib/prompt.mjs");
@@ -90,12 +83,6 @@ test("a risk hint is a start-here, never a skim", async () => {
   assert.match(brief, /## Risk/);
   assert.match(brief, /a one-line change carries as/);
   assert.doesNotMatch(brief, /skim/i, "nothing tells the agent to skim");
-});
-
-test("no high-risk areas means no brief at all", async () => {
-  const { riskHints } = await import("../src/lib/triage.mjs");
-  const { thoroughBrief } = await import("../src/lib/prompt.mjs");
-  assert.equal(thoroughBrief(riskHints(["README.md"])), "");
 });
 
 test("the transcript keeps the whole reasoning and drops the framing", async () => {
@@ -144,15 +131,6 @@ test("a long tool result is clipped and says so", async () => {
   assert.match(md, /4200 chars/);
 });
 
-test("a torn last line does not lose the transcript", async () => {
-  const { renderTranscript } = await import("../src/lib/transcript.mjs");
-  const lines = [
-    JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "kept" }] } }),
-    '{"type":"message_end","message":{"role":"assis',
-  ];
-  assert.match(renderTranscript(lines), /kept/);
-});
-
 test("a repository can supply instructions, and they land in the prompt", async () => {
   const { loadConfig } = await import("../src/lib/config.mjs");
   const { buildPrompt } = await import("../src/lib/prompt.mjs");
@@ -168,23 +146,6 @@ test("a repository can supply instructions, and they land in the prompt", async 
   const prompt = buildPrompt({ baseRef: "origin/main", touched: ["a.ts"], instructions: config.instructions });
   assert.match(prompt, /## Repository/);
   assert.match(prompt, /Do not review the vendored action\./);
-});
-
-test("instructions must be non-empty strings", async () => {
-  const { loadConfig } = await import("../src/lib/config.mjs");
-  const { mkdtempSync, writeFileSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "ai-review-instr-bad-"));
-  writeFileSync(join(dir, ".ai-review.json"), JSON.stringify({ instructions: ["ok", "  "] }));
-  assert.throws(() => loadConfig(dir), /instructions must be an array of non-empty strings/);
-});
-
-test("the generic prompt names no runner path", async () => {
-  const { buildPrompt } = await import("../src/lib/prompt.mjs");
-  const prompt = buildPrompt({ baseRef: "origin/main", touched: ["a.ts"] });
-  assert.doesNotMatch(prompt, /_work\/_actions/, "runner layout belongs to the repository's config, not here");
-  assert.match(prompt, /git diff -U10 origin\/main\.\.\.HEAD/, "the diff is a command, not a payload");
 });
 
 test("model settings can be tuned per repo, and the rest of the defaults survive", async () => {

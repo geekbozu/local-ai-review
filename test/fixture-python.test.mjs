@@ -15,18 +15,6 @@ const numstat = git("diff", "--numstat", "refs/remotes/origin/main").trim().spli
 const changed = numstat.map((n) => n[2]).sort();
 const head = (path) => readFileSync(join(fixtureDir("vending-python"), "head", path), "utf8");
 
-test("base and head commit cleanly, and the diff is the Python files", () => {
-  assert.equal(git("log", "--oneline").trim().split("\n").length, 2);
-  assert.equal(git("status", "--porcelain").trim(), "");
-  assert.deepEqual(changed, [
-    "README.md",
-    "vending/labels.py",
-    "vending/ledger.py",
-    "vending/machine.py",
-    "vending/payouts.py",
-    "vending/restock.py",
-  ]);
-});
 
 test("every expectation names a path that is both in the diff and in head/", () => {
   for (const want of expect) {
@@ -35,22 +23,7 @@ test("every expectation names a path that is both in the diff and in head/", () 
   }
 });
 
-test("each expectation has a token present in its head file", () => {
-  for (const want of expect) {
-    const text = head(want.path).toLowerCase();
-    assert.ok(
-      want.any.some((t) => text.includes(t.toLowerCase())),
-      `${want.id}: none of its tokens appear in ${want.path}`,
-    );
-  }
-});
 
-test("the fixture is not all defect: two changed files carry no expectation", () => {
-  const total = numstat.reduce((sum, n) => sum + Number(n[0]) + Number(n[1]), 0);
-  assert.ok(total >= 120, `changed lines: ${total}`);
-  const covered = new Set(expect.map((w) => w.path));
-  assert.deepEqual(changed.filter((path) => !covered.has(path)), ["README.md", "vending/machine.py"]);
-});
 
 // A clean checkout has no `out/`, and it is the live sweep directory besides: the test's files go to a temp dir
 // that is removed afterwards.

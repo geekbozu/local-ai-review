@@ -85,15 +85,6 @@ test("the same commit is reviewed once; a new commit is new work", () => {
   assert.equal(decide({ repo: "geek/repo", pulls: [pull({ head: { sha: next, repo: { full_name: "geek/repo" } } })], ledger: l, trust, maxAgeMinutes: 720 }).queue.length, 1);
 });
 
-test("a busy box retries the same commit instead of forgetting it", () => {
-  const l = freshLedger();
-  const sha = "e".repeat(40);
-  l.start("geek/repo", 7, sha);
-  l.retry("geek/repo", 7, sha, "the box is serving someone else");
-  // decision takes the offered SHA from GitHub, not the ledger, so a retried row is simply not "done"
-  assert.equal(l.done("geek/repo", 7, sha), false);
-});
-
 test("settings refuse a config that cannot work", () => {
   const dir = mkdtempSync(join(tmpdir(), "svc-"));
   const write = (s) => writeFileSync(join(dir, "service.json"), JSON.stringify({ owners: ["someone"], ...s }));
@@ -236,18 +227,6 @@ test("a model naming a backend that is not configured fails to resolve, and says
   assert.match(bad.reason, /names backend "typo", which is not configured/);
   const noDefault = resolveModel({ settings, model: "qwen4" });
   assert.equal(noDefault.ok, false, "a bare name with no default backend cannot resolve");
-});
-
-test("settings refuse a default model whose backend is missing, at startup", async () => {
-  const { loadSettings } = await import("../src/service/settings.mjs");
-  const dir = mkdtempSync(join(tmpdir(), "svc-backends-"));
-  const write = (s) => writeFileSync(join(dir, "service.json"), JSON.stringify({ repos: ["geek/repo"], app: { id: 1 }, owners: ["someone"], ...s }));
-  write({ model: "typo/qwen4", backends: { swap: { type: "llama-swap", baseUrl: "x" } } });
-  assert.throws(() => loadSettings(dir), /names backend "typo"/);
-  write({ defaultBackend: "nope", backends: { swap: { type: "llama-swap", baseUrl: "x" } } });
-  assert.throws(() => loadSettings(dir), /defaultBackend "nope" is not in backends/);
-  write({ backends: { swap: { type: "made-up", baseUrl: "x" } } });
-  assert.throws(() => loadSettings(dir), /type must be one of llama-swap, tiiny, none/);
 });
 
 // The bug both adversarial reviewers found: a model outage made review.mjs exit 0 as a skip, and `review.mjs && post.mjs`

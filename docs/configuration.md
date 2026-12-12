@@ -15,7 +15,7 @@ cannot change the floors it is judged by.
 | `instructions` | `[]` | Lines appended to the prompt verbatim |
 | `riskHints` | `[]` | Regexes that order attention; they do not scale effort |
 | `severityFloor` | `"low"` | Nothing below this is posted inline |
-| `confidenceFloor` | `7` | The agent's 0–10 certainty; below it a finding is folded into the summary |
+| `confidenceFloor` | `7` | The agent's 0–10 certainty; below it a finding is listed in the anchor comment, not posted inline |
 | `maxTurns` | `60` | Advisory turn cap; two reminders, then the wall clock is the bound |
 | `contextBudget` | `0` (off) | Wrap up past this many tokens of context |
 | `providerTimeoutMs` | `300000` | How long the client waits for the model to say anything; `0` for no limit |

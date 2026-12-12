@@ -38,7 +38,6 @@ export function ledger(file) {
     // force-push lands between the poll and the fetch. Every gate below compares the *listed* head (`head`, falling back to
     // `sha` for rows written before it existed), so a stale listing cannot make a reviewed commit look unreviewed or the other
     // way round. `sha` stays the record of what was read.
-    listed: (row) => row?.head ?? row?.sha,
     // Reviewed at this commit and finished: never again for the same SHA.
     done(repo, pr, sha) {
       const row = rows[key(repo, pr)];

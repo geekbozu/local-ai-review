@@ -112,7 +112,9 @@ export function planFence({
       writable: writable(modelSocket),
       hides,
       envForChild,
-      bundleDir: join(agentDir, "gvisor-bundle"),
+      // Under the run's io, which is bound read-only: the bundle describes the sandbox and runsc's state holds the control
+      // socket, so neither may be inside the one bind the agent can write.
+      bundleDir: join(io, "gvisor-bundle"),
       runscPath,
       noNetwork,
       uid,

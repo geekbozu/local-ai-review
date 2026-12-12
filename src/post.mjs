@@ -16,6 +16,8 @@ async function api(path, init = {}) {
   // GITHUB_API_URL is what GitHub Actions sets, and what a stand-in server needs to be reachable.
   const res = await fetch(`${process.env.GITHUB_API_URL || "https://api.github.com"}${path}`, {
     ...init,
+    // The worker is the only one there is: a request that never answers must not hold it until the container's timeout.
+    signal: init.signal || AbortSignal.timeout(30_000),
     headers: {
       authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
       accept: "application/vnd.github+json",
@@ -220,14 +222,29 @@ async function main() {
   // The summary carries what the inline channel cannot: findings the diff cannot hold. What is below the floor goes in the
   // anchor instead - a review cannot be edited, so a gate that counted folded findings would add a comment per push, and this
   // service answers to a bot that posts too much far more than to one that posts too little.
+  let inline = 0;
   if (comments.length || outside.length) {
-    await api(`/repos/${repo}/pulls/${pr}/reviews`, {
-      method: "POST",
-      body: JSON.stringify({ event: "COMMENT", body, comments }),
-    });
+    try {
+      await api(`/repos/${repo}/pulls/${pr}/reviews`, {
+        method: "POST",
+        body: JSON.stringify({ event: "COMMENT", body, comments }),
+      });
+      inline = comments.length;
+    } catch (err) {
+      // One comment GitHub will not place loses the whole review, because a review is one request. The findings are the thing
+      // worth keeping, so the fallback posts the same summary with the comments written into its body instead.
+      const listed = comments
+        .map((c) => `- \`${c.path}:${c.line}\` — ${String(c.body || "").replace(/<!--[\s\S]*?-->/g, "").trim().slice(0, 300)}`)
+        .join("\n");
+      const fallback = `${body}\n\n**Inline comments could not be posted** (${String(err?.message || err).slice(0, 200)}):\n\n${listed}`;
+      await api(`/repos/${repo}/pulls/${pr}/reviews`, {
+        method: "POST",
+        body: JSON.stringify({ event: "COMMENT", body: fallback, comments: [] }),
+      });
+    }
   }
 
-  const anchorText = anchorBody({ entries, total, below: folded });
+  const anchorText = anchorBody({ entries, total, below: folded, belowTotal: folded.length + Math.max(0, belowFloor.length - folded.length) });
   if (!me) {
     // Fail closed rather than duplicate: an unidentified run cannot tell its own comment from a stranger's, and one anchor per
     // run is worse than none.
@@ -246,7 +263,10 @@ async function main() {
   }
 
   const report = {
-    posted: fresh.length,
+    // What reached the pull request inline, not what this run wanted to post: the fallback below delivers the findings in the
+    // summary instead, and a report that says "1 inline comment" for that is a claim about the pull request that is false.
+    posted: inline,
+    fallback: comments.length > 0 && inline === 0,
     alreadyPresent: skipped,
     outside: outside.length,
     outsideAlreadyReported: unplaced.length - outside.length,

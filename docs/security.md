@@ -30,7 +30,7 @@ be argued around; a mount that is read-only cannot.
 | path | access |
 |---|---|
 | the workspace | read-write: a reviewer that suspects a quadratic loop should be able to write a benchmark |
-| the run's `io` | read-only, except two named files |
+| the run's `io` | read-only, except the findings file, the model socket and the agent's own directory |
 | `findings.jsonl` | read-write, because the agent files findings |
 | the run's model socket | the one route out |
 | everything else | read-only, and `/data` masked |

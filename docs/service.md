@@ -149,7 +149,7 @@ and keeps it in the browser.
 | | |
 |---|---|
 | `GET /` | status, repositories, defaults, backends, review-now, the ledger |
-| `GET /health` | liveness, and how many rows are done / running / retrying / blocked / dry |
+| `GET /health` | liveness, and how many rows are done / running / retry / blocked / dry |
 | `GET /state` | the ledger |
 | `GET /config` | the effective settings, each backend key replaced by `hasKey` |
 | `PUT /repos` | replace the watched repositories. Reads come from `GET /config` |
@@ -172,7 +172,7 @@ the count.
 | `running` | a review holds the only worker |
 | `done` | posted, with the commit it reviewed |
 | `dry` | reviewed, nothing posted; the same commit is still reviewed for real later |
-| `retrying` | failed, and owed again: 2, 5, 15, 60, 240 minutes |
+| `retry` | failed, and owed again: 2, 5, 15, 60, 240 minutes |
 | `failed` | eight attempts |
 | `blocked` | the deployment cannot resolve a model for this repository; quiet until the configuration changes |
 

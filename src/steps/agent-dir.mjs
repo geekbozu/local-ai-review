@@ -21,7 +21,7 @@ export function seedAgentDir() {
 }
 
 export function writeAgentDir({ model, baseUrl, apiKeyEnv, settings }) {
-  // Set by the worker so pi's `-e` package cache survives between runs on the same host.
+  // Set by the worker: one directory per run, so nothing a previous run wrote is read by this one.
   const dir = process.env.PI_CODING_AGENT_DIR || join(tmpdir(), `ai-review-agent-${process.pid}`);
   mkdirSync(dir, { recursive: true });
 

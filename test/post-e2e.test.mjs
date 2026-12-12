@@ -64,6 +64,8 @@ function stub() {
       }
       if (req.url === "/repos/geek/repo/pulls/7/reviews" && req.method === "POST") {
         requests.posted = JSON.parse(raw);
+        requests.reviews = [...(requests.reviews || []), requests.posted];
+        if (state.refuseComments && (requests.posted.comments || []).length) return send(422, { message: "Unprocessable Entity" });
         requests.reviewsPosted = (requests.reviewsPosted || 0) + 1;
         state.reviews.push({ body: requests.posted.body, user: me });
         // The inline comments persist too: a re-run meets them, which is the only way the marker de-duplication is exercised.
@@ -237,5 +239,24 @@ test("a re-run that files nothing does not retract what the commit's review foun
 
     await runPost(env(workspace(null), "9c7c3a1"));
     assert.match(state.anchor.body, /\| `9c7c3a1` \| 1 inline comment \|/, "the row still says what was found");
+  });
+});
+
+// A review is one request, so a single comment GitHub will not place loses every finding with it. The fallback posts the same
+// summary with the comments written into the body: the findings land, the inline channel is what is lost.
+test("a refused inline comment does not lose the findings", async () => {
+  await withStub(async ({ requests, env, state }) => {
+    state.refuseComments = true;
+    const out = await runPost(env(workspace(FINDING), "9c7c3a1"));
+
+    assert.equal(requests.reviews.length, 2, "the comment-bearing post, then the fallback");
+    assert.equal(requests.reviews[0].comments.length, 1);
+    assert.equal(requests.reviews[1].comments.length, 0, "the fallback carries no comments");
+    assert.match(requests.reviews[1].body, /Inline comments could not be posted/, "and says why");
+    assert.match(requests.reviews[1].body, /src\/scores\.ts:10/, "with the finding it could not place inline");
+
+    const report = JSON.parse(out.trim().split("\n").pop());
+    assert.equal(report.posted, 0, "nothing went inline");
+    assert.equal(report.fallback, true, "and the report says the summary carried them");
   });
 });

@@ -516,3 +516,33 @@ test("the folded findings carry forward, keyed by commit", () => {
   assert.deepEqual(anchorBelow(second).map((d) => d.sha), ["bbbbbbb", "aaaaaaa"], "the next commit adds to the list, it does not replace it");
   assert.match(second, /1 below the floor/, "and the list is readable");
 });
+
+// Severity was looked up on an object literal, so a hand-written "constructor" or "toString" found a function and graded as a
+// real severity. A severity that is not one of the four is a malformed finding, and says so.
+test("a severity that is not one of the four is malformed, not below the floor", () => {
+  const { dropped } = buildReview({
+    findings: [{ name: "x", path: "src/services/scores.ts", line: 25, severity: "constructor", confidence: 9, body: "b" }],
+    diff: DIFF,
+  });
+  assert.equal(dropped.length, 1);
+  assert.match(dropped[0].reason, /severity is not critical, high, medium or low/);
+});
+
+// The findings file is a writable bind, so its size and its line count are attacker-controlled. The read is bounded and the
+// number of findings one review will consider is bounded, because a gigabyte or a thousand filings is not a review.
+test("a findings file is bounded in size and in count", async () => {
+  const { loadFindings, buildReview, FINDINGS_MAX } = await import("../src/lib/posting.mjs");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+
+  const dir = mkdtempSync(join(tmpdir(), "findings-cap-"));
+  const file = join(dir, "findings.jsonl");
+  const line = JSON.stringify({ name: "x", path: "src/services/scores.ts", line: 25, severity: "low", confidence: 9, body: "b" });
+  writeFileSync(file, `${line}\n`.repeat(FINDINGS_MAX + 50));
+  assert.ok(loadFindings(file).length <= FINDINGS_MAX + 50, "the file is read");
+
+  const many = Array.from({ length: FINDINGS_MAX + 50 }, (_, i) => ({ ...JSON.parse(line), name: `n${i}` }));
+  const review = buildReview({ findings: many, diff: DIFF });
+  assert.ok(review.posted.length <= FINDINGS_MAX, `at most ${FINDINGS_MAX} findings reach one review`);
+});

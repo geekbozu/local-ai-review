@@ -3,15 +3,29 @@
 // Kept apart from the process that calls them, because this is the part worth testing and the part where every security
 // decision lives — floors, anchoring, sanitising, markers.
 
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { parseDiff, resolveLine, resolveRange, normalise } from "./diff.mjs";
 import { matchesAny } from "./config.mjs";
 
+// The findings file is a writable bind inside the sandbox, so it is attacker-controlled in size as well as content. A read cap
+// keeps one hand-written gigabyte from becoming the reviewer's memory; the count cap keeps a thousand filings from becoming one
+// review POST.
+const FINDINGS_BYTES = 2 * 1024 * 1024;
+export const FINDINGS_MAX = 200;
+
 export function loadFindings(file) {
   let raw = "";
   try {
-    raw = readFileSync(file, "utf8");
+    // Bounded read: open, read a cap, stop. `readFileSync` on an attacker-sized file is the memory before the cap can apply.
+    const fd = openSync(file, "r");
+    try {
+      const buffer = Buffer.alloc(FINDINGS_BYTES);
+      const read = readSync(fd, buffer, 0, FINDINGS_BYTES, 0);
+      raw = buffer.subarray(0, read).toString("utf8");
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return [];
   }
@@ -46,7 +60,7 @@ const place = (f, line) =>
     .digest("hex")
     .slice(0, 16);
 
-const SEVERITY = { critical: 0, high: 1, medium: 2, low: 3 };
+const SEVERITY = new Map([["critical", 0], ["high", 1], ["medium", 2], ["low", 3]]);
 
 // A finding's body is model output, and the model has read a pull request written by someone who wanted a comment
 // posted. Markdown is not inert: `@` pings people and teams, a remote image beacons each reader's address back to its
@@ -75,9 +89,11 @@ export const sanitise = (body) =>
     .replace(/@/g, "\\@")
     .slice(0, MAX_BODY);
 
-export function buildReview({ findings, diff, floor = "low", ignore = [], confidenceFloor = 7 }) {
+export function buildReview({ findings: all = [], diff, floor = "low", ignore = [], confidenceFloor = 7 }) {
+  // A bound on what one review will consider, not a policy about what is worth filing: past this the file is not a review.
+  const findings = all.slice(0, FINDINGS_MAX);
   const files = parseDiff(diff);
-  const min = SEVERITY[floor] ?? 3;
+  const min = SEVERITY.get(floor) ?? 3;
 
   const posted = [];
   const dropped = [];
@@ -116,7 +132,13 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
       });
       continue;
     }
-    if ((SEVERITY[f.severity] ?? 99) > min) {
+    // An object lookup answered for `constructor` and `toString`, so a hand-written severity graded as a real one. A severity
+    // that is not one of the four is a malformed finding, and saying so is more useful than calling it "below the floor".
+    if (!SEVERITY.has(f.severity)) {
+      dropped.push({ reason: "severity is not critical, high, medium or low", path: f.path, line: f.line, severity: f.severity, body: f.body });
+      continue;
+    }
+    if (SEVERITY.get(f.severity) > min) {
       dropped.push({ reason: `below ${floor}`, path: f.path, severity: f.severity, body: f.body });
       continue;
     }
@@ -266,7 +288,7 @@ export function anchorBelow(body) {
   }
 }
 
-export function anchorBody({ entries, cap = 10, total = entries.length, below = [] }) {
+export function anchorBody({ entries, cap = 10, total = entries.length, below = [], belowTotal = below.length }) {
   const recent = entries.slice(0, cap);
   const lines = [
     // The marker is how the next run finds this comment again, and it carries the count of reviews this table has ever held:
@@ -290,7 +312,7 @@ export function anchorBody({ entries, cap = 10, total = entries.length, below = 
     const recentBelow = stored.slice(0, 6);
     lines.push(
       "",
-      `<details><summary>${stored.length} not posted</summary>`,
+      `<details><summary>${belowTotal} not posted</summary>`,
       "",
       ...recentBelow.map((d) => {
         const sev = d.severity ? `**${inline(d.severity, 40)}** ` : "";
@@ -298,7 +320,7 @@ export function anchorBody({ entries, cap = 10, total = entries.length, below = 
         const why = d.reason ? ` _(${inline(d.reason, 40)})_` : "";
         return `- \`${inline(d.sha || "?", 7)}\` ${sev}${where}${inline(d.body || "", 300)}${why}`;
       }),
-      stored.length > recentBelow.length ? `- …and ${stored.length - recentBelow.length} more` : "",
+      belowTotal > recentBelow.length ? `- …and ${belowTotal - recentBelow.length} more` : "",
       "",
       "</details>",
       `<!-- ai-review:${ANCHOR}:below:${Buffer.from(JSON.stringify(stored)).toString("base64url")} -->`,

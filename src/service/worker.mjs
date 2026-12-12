@@ -13,7 +13,7 @@
 // happened, and it is the only process given a GitHub token.
 
 import { execFile, execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { resolveModel } from "./backends.mjs";
@@ -57,6 +57,35 @@ export function deploymentFile({ settings, resolved }) {
 // The posting policy's shape, and the only place it is decided. The poster reads these keys out of `meta.json`, so a test that
 // needs a frozen directory calls this rather than writing the object itself - a copy in a fixture cannot fail when the product's
 // shape changes, which is the one thing a fixture has to be able to do.
+// One log and one findings copy per commit, forever, is a disk that fills: keep the newest, drop what is past the retention the
+// deployment already chose for sessions.
+export function pruneLogs(workdir, settings = {}) {
+  const dir = join(workdir, "logs");
+  let names;
+  try {
+    names = readdirSync(dir).filter((name) => name.endsWith(".log") || name.endsWith(".findings.jsonl"));
+  } catch {
+    return;
+  }
+  const days = Number(settings.sessions?.days ?? 30);
+  const max = Number(settings.sessions?.max ?? 100) * 2;
+  const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+  const kept = [];
+  for (const name of names) {
+    const path = join(dir, name);
+    try {
+      const { mtimeMs } = statSync(path);
+      if (mtimeMs < cutoff) {
+        rmSync(path, { force: true });
+        continue;
+      }
+      kept.push({ path, mtimeMs });
+    } catch {}
+  }
+  kept.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const old of kept.slice(max)) rmSync(old.path, { force: true });
+}
+
 export const frozenPolicy = (config = {}) => ({
   floor: config.severityFloor || "low",
   ignore: config.ignore || [],
@@ -227,6 +256,7 @@ export function worker({ settings, tokenFor, loginFor = async () => null, log = 
       const keep = (text) => {
         try {
           mkdirSync(join(workdir, "logs"), { recursive: true });
+          pruneLogs(workdir, settings);
           const name = `${item.repo.replace("/", "__")}-${item.pr}-${staged.head.slice(0, 8)}`;
           writeFileSync(join(workdir, "logs", `${name}.log`), text);
           // The findings are the only record of what the model said, and a failed post must not delete them.

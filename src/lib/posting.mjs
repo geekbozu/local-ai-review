@@ -210,7 +210,7 @@ export function summarise({ posted, unplaced = [], dropped, turns, clamped = 0 }
         const where = u.path ? `\`${inline(u.path, 200)}\` ` : "";
         // The marker lets the next run tell "already reported" from "new", so this paragraph is not repeated every push.
         const marker = u.marker ? ` <!-- ai-review:${u.marker} -->` : "";
-        return `- ${sev}${where}${quote}\n  ${sanitise(u.body || "").slice(0, 400)}${marker}`;
+        return `- ${sev}${where}\n  ${sanitise(u.body || "").slice(0, 400)}${marker}`;
       }),
       unplaced.length > 15 ? `- …and ${unplaced.length - 15} more` : "",
     );
@@ -220,7 +220,7 @@ export function summarise({ posted, unplaced = [], dropped, turns, clamped = 0 }
       "",
       `<details><summary>${dropped.length} finding${dropped.length === 1 ? "" : "s"} not posted</summary>`,
       "",
-      // The body, not just the quote: severity is the model's own rating and it is not stable — the same defect came
+      // The body, not a one-line label: severity is the model's own rating and it is not stable — the same defect came
       // back medium, medium and low across three runs of one diff. A low that is really a medium has to be readable
       // here, because the artifact is not where anyone looks.
       ...dropped.slice(0, 25).map((d) => {

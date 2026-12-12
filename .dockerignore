@@ -1,0 +1,4 @@
+.git
+out
+node_modules
+tools/eval/fixtures

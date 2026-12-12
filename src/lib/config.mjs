@@ -1,19 +1,17 @@
 // Repo-agnostic by construction: everything specific to a repo comes from `.ai-review.json` at its root, and
-// everything specific to a deployment comes from the action's inputs. No path in this file names a repo.
+// everything specific to a deployment comes from its own settings. No path in this file names a repo.
 //
 // No config file means no review. That is the opt-in: a file you can see in a diff, next to the decision to be
-// reviewed, rather than a workflow someone copied by hand.
+// reviewed, rather than a separate job somebody wired up by hand.
 
 import { readFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { kinds as LOADER_KINDS } from "../steps/loader.mjs";
 
 export const CONFIG_FILE = ".ai-review.json";
 
 const DEFAULTS = {
-  rules: [], // paths or globs, relative to the repo root, read from the base ref
   ignore: [], // paths the review should not comment on
-  // Repo-specific risk patterns (regular expressions, case-insensitive). The action's own defaults are domain
+  // Repo-specific risk patterns (regular expressions, case-insensitive). The built-in defaults are domain
   // words only; anything naming a layout belongs here, in the repository that has that layout.
   riskHints: [],
   // Lines appended to the prompt verbatim. Anything a repository wants the reviewer told that is not a rule
@@ -33,14 +31,25 @@ const DEFAULTS = {
   // is five minutes, which is shorter than a slow device needs to read a large prompt — so it abandons runs that were
   // working. This is the timeout to raise first, before shortening a review to fit under it.
   providerTimeoutMs: 300000,
-  thinking: "low", // off | minimal | low | medium | high
-  model: null, // null = the action input decides
+  // off | minimal | low | medium | high | xhigh. Which of these a model honours is the model's: Qwen4 documents
+  // xhigh / high / low / off and defaults to high, so `minimal` and `medium` fall through to its default. The wire format
+  // is modelSettings.thinkingFormat, and "openai" sends reasoning_effort, which is the documented control for Qwen4.
+  thinking: "high",
+  model: null, // null = the deployment's model decides
   // Everything the model call needs that is a property of the model rather than of the repository's policy. These are
   // the numbers that change when the model changes, so they belong where they can be edited without a release.
   modelSettings: {
-    contextWindow: 262144,
-    maxTokens: 65536, // the client's output budget: a ceiling against a runaway turn, not a review budget
-    temperature: 0.6, // the serving card's recommendation for general tasks; too cold repeats an angle
+    contextWindow: 262144, // 256k: the equipment's limit, not the model's (Qwen4 is native 1M)
+    // The output budget is the window: a turn truncated mid-thought returns no tool call at all, and the model card asks
+    // for 262,144 tokens of reasoning content on agentic tasks. 0 means "whatever the window is", so raising one raises
+    // the other. Qwen4-35B-A3B's card, thinking mode: temperature 1.0, top_p 0.95, top_k 20, min_p 0, presence 0,
+    // repetition 1.0 — every one of these except temperature was already right.
+    maxTokens: 0,
+    // Null means: send no samplers at all, and let the server choose. That is what a SmallTide deployment needs — it
+    // samples by phase (0.9 inside <think>, 0.6 after) and only while the request omits samplers, so sending a
+    // temperature measures sampling the deployment does not run. A model with no phase-aware sampling of its own takes
+    // its card's numbers instead: Qwen4-35B-A3B thinking mode is 1.0 / 0.95 / 20 / 0 / 0 / 1.0.
+    temperature: null,
     topP: 0.95,
     topK: 20,
     minP: 0,
@@ -54,20 +63,23 @@ const DEFAULTS = {
     // Fields handed to the server's chat template verbatim, e.g. { "enable_thinking": false }. `thinking` cannot express
     // this: some templates reason by default and take no effort parameter, so "off" has to be said in the template's own
     // vocabulary. Empty means send nothing.
-    chatTemplateKwargs: {},
+    // Qwen4's template takes preserve_thinking, and it is on by default: carrying the reasoning of every past turn into
+    // the next one is context we pay for repeatedly in a hundred-turn review and never read. Off.
+    chatTemplateKwargs: { preserve_thinking: false },
     reasoning: true, // does the template accept a thinking/reasoning parameter at all
     thinkingFormat: "openai", // how it is spelled: openai | qwen-chat-template | chat-template | none
   },
-  // Character cap on a single tool result. A backstop against one whole-file read owning the run, not a reading policy.
-  // Above `read`'s own ceiling (2000 lines / 50 KB), because below it this cut legitimate whole-file reads: the only
-  // truncation in a measured run was DEFERRED.md, a 59 KB ledger, trimmed to 39 KB. At 64k this fires only on `bash`
-  // output — a recursive grep, a whole-file cat — which is what the backstop is for.
-  resultChars: 64000,
   // Wall clock in minutes, 0 = off. Effort is allocated by the turn budget; this is for a genuinely wedged run.
   timeBudgetMinutes: 0,
 };
 
-export function loadConfig(dir = process.cwd()) {
+// A repository with no config: an unattended review would treat that as "not opted in", but the service was told which repositories to
+// watch, so the absence of a file means defaults rather than nothing to do.
+export function defaultConfig() {
+  return { ...DEFAULTS, modelSettings: { ...DEFAULTS.modelSettings } };
+}
+
+export function loadConfig(dir = process.cwd(), { warn = true } = {}) {
   const path = `${dir}/${CONFIG_FILE}`;
   if (!existsSync(path)) return null;
 
@@ -78,14 +90,14 @@ export function loadConfig(dir = process.cwd()) {
     throw new Error(`${CONFIG_FILE} is not valid JSON: ${err.message}`);
   }
 
-  return validate(raw, path);
+  return validate(raw, path, { warn });
 }
 
 // The poster reads the configuration from a commit, never from the working tree. The agent can write files, and the
 // severity floor that decides what gets posted must not be one of them: an injected agent that raises the floor to
 // `critical` suppresses its own findings. A PR's config change takes effect when it is merged, which is also when it
 // would take effect for rules.
-export function loadConfigFromRef(ref, dir = process.cwd()) {
+export function loadConfigFromRef(ref, dir = process.cwd(), { warn = true } = {}) {
   let text;
   try {
     text = execFileSync("git", ["-C", dir, "show", `${ref}:${CONFIG_FILE}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -100,36 +112,37 @@ export function loadConfigFromRef(ref, dir = process.cwd()) {
     throw new Error(`${ref}:${CONFIG_FILE} is not valid JSON: ${err.message}`);
   }
 
-  return validate(raw, `${ref}:${CONFIG_FILE}`);
+  return validate(raw, `${ref}:${CONFIG_FILE}`, { warn });
 }
 
 // Loader: which backend to make ready before the agent runs. Only the kind is configuration — the host is the
 // deployment's `base-url`, because a configuration file is written by the pull request under review, and a host in it
 // would point this code at a server of the branch's choosing with the endpoint key attached.
-function validateLoader(raw, path) {
-  if (raw === undefined) return { kind: "none" };
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error(`${path}: loader must be an object`);
-  if (!LOADER_KINDS.includes(raw.kind)) {
-    throw new Error(`${path}: loader.kind must be one of ${LOADER_KINDS.join(", ")}; got ${JSON.stringify(raw.kind)}`);
-  }
-  // Anything else in the block is ignored rather than forwarded: there is nothing else it may say.
-  return { kind: raw.kind };
-}
-
-function validate(raw, path) {
+function validate(raw, path, { warn = true } = {}) {
   // Nested objects merge field by field: a repo that sets only `temperature` keeps every other default, which is
   // the difference between a config file and a trap.
-  const config = {
-    ...DEFAULTS,
-    ...raw,
-    modelSettings: { ...DEFAULTS.modelSettings, ...(raw.modelSettings || {}) },
-    loader: validateLoader(raw.loader, path),
-    path,
-  };
-  if (config.enabled === false) return null;
+  // Known keys only, never the raw object: a key this file does not name is a key nothing reads, and a checkout that sets
+  // one (a fence, a loader, a cap from an older release) must not have it carried into the run as if it meant something.
+  const known = new Set([...Object.keys(DEFAULTS), "enabled"]);
+  const unknown = Object.keys(raw).filter((key) => !known.has(key));
+  // The deployment loads this file first and reports it; the review child loads the same file again in its own process, where a
+  // module-level guard cannot reach, and asks for silence instead. A warning a reader learns to skip is worse than one line.
+  if (warn && unknown.length) console.error(`${path}: ignoring unknown key(s) ${unknown.join(", ")}`);
+  const config = { path };
+  // The one key whose default is a policy rather than a value: a file exists to opt in, and `enabled: false` opts out while
+  // keeping the file so the workflow's presence is unchanged.
+  config.enabled = raw.enabled !== false;
+  for (const key of Object.keys(DEFAULTS)) {
+    if (key === "modelSettings") {
+      config.modelSettings = { ...DEFAULTS.modelSettings, ...(raw.modelSettings || {}) };
+      continue;
+    }
+    config[key] = raw[key] === undefined ? DEFAULTS[key] : raw[key];
+  }
+  // `enabled: false` returns the config, not null: "no file" and "opted out" are different answers, and the service reviews
+  // a repository with no file when it was told to. Collapsing them made the opt-out inert.
 
 
-  if (!Array.isArray(config.rules)) throw new Error(`${CONFIG_FILE}: rules must be an array of paths or globs`);
   if (!Array.isArray(config.ignore)) throw new Error(`${CONFIG_FILE}: ignore must be an array of paths or globs`);
   if (!Array.isArray(config.instructions) || config.instructions.some((i) => typeof i !== "string" || !i.trim())) {
     throw new Error(`${CONFIG_FILE}: instructions must be an array of non-empty strings`);
@@ -145,7 +158,7 @@ function validate(raw, path) {
   const numbers = [
     "contextWindow",
     "maxTokens",
-    "temperature",
+    "temperature", // null = send none
     "topP",
     "topK",
     "minP",
@@ -157,6 +170,8 @@ function validate(raw, path) {
   ];
   for (const key of numbers) {
     const value = config.modelSettings[key];
+    // temperature: null is how a deployment says "send no samplers", for a model that samples by phase.
+    if (key === "temperature" && value === null) continue;
     if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
       throw new Error(`${CONFIG_FILE}: modelSettings.${key} must be a non-negative number`);
     }
@@ -170,7 +185,7 @@ function validate(raw, path) {
   if (typeof config.modelSettings.reasoning !== "boolean") {
     throw new Error(`${CONFIG_FILE}: modelSettings.reasoning must be true or false`);
   }
-  for (const key of ["resultChars", "timeBudgetMinutes"]) {
+  for (const key of ["timeBudgetMinutes"]) {
     if (!Number.isInteger(config[key]) || config[key] < 0) {
       throw new Error(`${CONFIG_FILE}: ${key} must be a non-negative integer`);
     }
@@ -187,8 +202,8 @@ function validate(raw, path) {
   if (!["low", "medium", "high", "critical"].includes(config.severityFloor)) {
     throw new Error(`${CONFIG_FILE}: severityFloor must be low, medium, high or critical`);
   }
-  if (!["off", "minimal", "low", "medium", "high"].includes(config.thinking)) {
-    throw new Error(`${CONFIG_FILE}: thinking must be off, minimal, low, medium or high`);
+  if (!["off", "minimal", "low", "medium", "high", "xhigh"].includes(config.thinking)) {
+    throw new Error(`${CONFIG_FILE}: thinking must be off, minimal, low, medium, high or xhigh`);
   }
   if (!Number.isInteger(config.maxTurns) || config.maxTurns < 1) {
     throw new Error(`${CONFIG_FILE}: maxTurns must be a positive integer`);
@@ -197,8 +212,8 @@ function validate(raw, path) {
   return config;
 }
 
-// Globs are deliberately tiny: `**` and `*` only. A dependency for brace expansion or negation would be the
-// largest thing in this repo, and the alternative — listing rule files explicitly — is always available.
+// Globs are deliberately tiny: `**` and `*` only. A dependency for brace expansion or negation would be the largest thing
+// in this repo, and the alternative — listing the paths explicitly — is always available.
 //
 // Escaped and expanded in one pass on purpose: substituting `**` first and `*` after rewrites the `.*` that the
 // first substitution inserted, which silently turned `Docs/**` into `Docs/.[^/]*`.
@@ -232,21 +247,3 @@ export function matchesAny(path, globs) {
   });
 }
 
-// A rule file with `paths:` frontmatter applies only to matching files; one without applies to the whole review.
-// This is the same test pi-rules applies, so the reviewer and the coding agent judge by the same selection.
-// Not called by the review: the rule matching that matters happens in the pinned pi-rules extension, against the base
-// ref. This exists so a test can assert the two agree, and it is only ever correct for the commit that is pinned.
-export function ruleApplies(content, file) {
-  const fence = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  if (!fence) return true;
-
-  const paths = /^paths:\s*\r?\n((?:\s*-\s*.*\r?\n?)+)/m.exec(fence[1]);
-  if (!paths) return true;
-
-  const globs = paths[1]
-    .split("\n")
-    .map((l) => l.replace(/^\s*-\s*/, "").trim().replace(/^["']|["']$/g, ""))
-    .filter(Boolean);
-
-  return globs.length === 0 || matchesAny(file, globs);
-}

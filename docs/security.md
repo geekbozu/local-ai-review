@@ -1,102 +1,110 @@
 # Security model
 
-This action checks out a pull request and lets a language model run commands inside that checkout. The pull request is
+The service checks out a pull request and lets a language model run commands inside that checkout. The pull request is
 written by someone who may want the model to do something other than review it. Everything below follows from that.
 
-The design rule: **a boundary the OS enforces, never a boundary a command string is read for.** An agent that is
-argued with can be argued around; a mount that is read-only cannot.
+The rule: **a boundary the OS enforces, never a boundary a command string is read for.** An agent that is argued with can
+be argued around; a mount that is read-only cannot.
 
-## What a hostile pull request is trying to do
+## What a hostile pull request wants
 
 | Goal | Why it is worth doing |
 |---|---|
-| Reach a credential | the endpoint key, a runner registration token, `~/.ssh`, `~/.config/gh`, a container socket |
-| Persist past the run | the runner is self-hosted, so its workspace, cache and home survive the job |
-| Publish through the bot | a comment carries the repository's trust: mentions, remote images, links |
+| Reach a credential | the App key, a backend key, the admin token, another repository's session |
+| Persist past the run | the host and the volume outlive one review |
+| Publish through the bot | the bot's comment carries the repository's trust: mentions, images, links |
 | Silence the review | whatever decides which findings are posted is worth editing |
 
-## Three properties, and where each is enforced
+## Nothing worth stealing is reachable
 
-### 1 · Nothing worth stealing is reachable
+- **The App key and backend keys stay in the poller.** The review child gets a per-run token that only the key proxy
+  accepts; the proxy adds the real key outside the sandbox.
+- **The environment is a whitelist.** The child starts with `--clearenv` and a fixed list: no backend key, no App key, no
+  admin token, nothing inherited by accident.
+- **`/data` is masked** from the agent in both fences: the App key, the backend keys, the ledger, other repositories'
+  sessions and logs.
+- **The admin token never reaches the child**, and in `agentNetwork: "socket"` the admin API is not even routable from it.
 
-- **The endpoint key never enters the agent's process.** A loopback proxy in the review step holds it and forwards; the
-  child gets a per-run random token that only that proxy accepts.
-- **The environment is cleared.** The child starts with `--clearenv` plus a whitelist: no runner environment, no token.
-- **The filesystem is read-only outside the checkout.** Root is bound read-only, so `$HOME/.ssh`, the docker socket and
-  the runner's own configuration can be read but not used to persist.
-- **`GITHUB_TOKEN` is not in this step at all.** It exists only where posting happens.
+## Writes are confined
 
-### 2 · Writes are confined
+| path | access |
+|---|---|
+| the workspace | read-write: a reviewer that suspects a quadratic loop should be able to write a benchmark |
+| the run's `io` | read-only, except the findings file, the model socket and the agent's own directory |
+| `findings.jsonl` | read-write, because the agent files findings |
+| the run's model socket | the one route out |
+| everything else | read-only, and `/data` masked |
 
-`bwrap` binds four writable paths: the workspace, the per-job agent directory, and **two files** in the runner's temp —
-findings and notes. `/tmp` is a fresh tmpfs. The shared agent cache is never mounted; each job gets a copy.
+Two files rather than their directory matters: `outcome.json` decides whether anything is posted, and `events.jsonl` feeds
+the turn count and the trace. A writable `io` would let a review report on files it never opened, or claim it finished.
 
-Writes inside the checkout are **allowed on purpose**: a reviewer that suspects a quadratic loop should be able to write
-a benchmark and run it. Binding two files rather than their directory matters — the coverage report is computed from the
-event stream, and a writable stream would let a review report on files it never opened.
-
-### 3 · What the agent says is untrusted
+## What the agent says is untrusted
 
 - **The policy is frozen before the agent runs.** The diff, the severity floor, the confidence floor and `ignore` are
-  resolved against the **base ref** and written to the per-job temp, which is outside every writable bind. This matters
-  because `.git` lives in the tree the agent may write: otherwise a pull request sets its own floors and grades itself.
-- **Posting is inert.** Bodies are capped, `@` is escaped, image and raw-HTML syntax is stripped, and our own marker
-  comment is removed — a forged marker would otherwise suppress a real finding forever. Dropped findings are sanitised
-  and capped too.
-- **Markers only count from our own identity.** Anyone who can comment can compute a marker, so a comment that is not
-  ours is ignored.
+  resolved against the base commit and written outside every mount the agent can see. `.git` lives in the tree the agent
+  may write, so a policy read afterwards is a policy the pull request wrote.
+- **Posting is inert.** Bodies are capped, `@` is escaped, image and raw-HTML syntax is stripped, and our own marker is
+  removed — a forged marker would suppress a real finding forever. Dropped findings are sanitised and capped too.
+- **Markers count only from our own identity**, where the identity is known.
+- **A clean verdict is earned.** `finish_review(clean: true)` with no tool call is a stall, not a clean review: an injected
+  "report nothing" produces a retry rather than a stamp.
 
-## The sandbox
+## The fence
 
-Required. If `bwrap` is not on the runner the job **fails** — it does not skip, and it does not run unsandboxed.
+| | `gvisor` (default) | `bwrap` |
+|---|---|---|
+| what holds the agent | `runsc` for that one process: its own kernel, its own namespaces | bubblewrap inside this container |
+| root | this container's filesystem, read-only; the state directory masked, the workspace bound read-write, the run's `io` read-only | `/` read-only, then the state directory, `/root`, `/run`, `/tmp` masked |
+| capabilities | none granted | all dropped after bubblewrap builds its namespaces |
+| cost to the deployment | `runsc` + sidecars, `uidmap`, subuid range, unconfined seccomp and apparmor | `SYS_ADMIN` and `SYS_PTRACE` on the container |
+| `/proc` | the sandbox's own | a fresh one |
 
-```bash
-apt-get update && apt-get install -y bubblewrap   # once per runner
-bwrap --ro-bind / / true && echo ok               # verify: needs CAP_SYS_ADMIN or unprivileged userns
+Neither mode runs as root: the container is an unprivileged user, and an unprivileged process cannot change uid anyway.
+What holds instead is the sandbox — no capability, no writable path but the binds above, and `/data` out of reach.
+
+There is no unfenced boundary. An agent without a fence is a test seam — `run({ sandbox: false })` — and a deployment cannot reach it.
+
+## The agent's network
+
+`agentNetwork: "socket"`, the default, gives the agent no interface. Its only route out is a unix socket the parent
+serves, reached through a relay on the sandbox's own loopback:
+
+```
+sandbox: no interfaces → relay on 127.0.0.1 → model.sock (parent) → key proxy → the endpoint
 ```
 
-This action does not install it: a step that installs a sandbox runs outside the sandbox.
+Two consequences, and they are the reason for the shape: the admin API is unreachable because the agent's `127.0.0.1` is
+the sandbox's own, and the per-run token stops being the only thing between the agent and the admin surface.
 
-```
---ro-bind / /                                 readable, not writable
---bind "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE"  the one writable tree
---bind findings, notes                        exactly two files, not their directory
---bind "<per-job agent dir>"                  the seeded cache copy and its scratch
---tmpfs /tmp /run /root /_work/_actions       scratch, runtime sockets, the runner's home, the action's own source
---dev /dev --proc /proc
---unshare-pid --die-with-parent --clearenv --cap-drop ALL
-```
+`agentNetwork: "full"` shares this container's network. The admin API is then reachable from the agent, and three things
+stand between it and a change:
 
-**No uid drop**, and that is measured rather than preferred: a runner container usually runs as root, and `--unshare-user`
-then maps root to root, so `--uid 1000` lands on the overflow uid and can write nowhere. Dropping privileges needs a
-non-root runner user, which is the runner's decision. What is enforced instead: every capability dropped — so no DAC
-override, no mount, no ptrace across the pid namespace — nothing writable but the binds above, and the paths worth
-reading hidden by a mount.
+- the token is never in the child's environment and `/proc/1` is the sandbox's own, so it cannot be read — only guessed;
+- it is compared in constant time, and ten wrong attempts from one address cost that address five minutes, the right token
+  included;
+- the API's writes are validated by the same code that loads `service.json`, and `app` and the image are not writable through it.
 
-**Network stays.** With no credentials in the child there is nothing left to send that the attacker did not already write.
-It does not cover runner-local services: a self-hosted runner exposes an `ACTIONS_RUNTIME_TOKEN` over a metadata socket.
+None of that is isolation: a same-namespace process reaches every address the container has, so the source address says
+nothing about who is asking. Choose `full` when a repository must install packages during a review, and know what it gives up.
 
 ## What is deliberately not built
 
-**No command inspection.** There is no guard that reads a `bash` command and decides whether it is allowed. Such a guard
-loses to `..`, a variable, a subshell, an alias, a relative path, or a program nobody considered — and it lost in
-practice: an absolute-path check held, and the same file was read through a relative one. Path hiding is done by the
-mount.
+**No command inspection.** No guard reads a `bash` command and decides whether it is allowed. Such a guard loses to `..`,
+a variable, a subshell, a relative path, or a program nobody considered. Hiding is done by the mount.
+
+**No uid split.** An unprivileged process cannot change uid; the separation is the sandbox, not a second user.
 
 ## Supply chain
 
-- Consumers should pin a **commit SHA**. A tag can move, and a self-hosted runner caches the action under its ref, so what
-  a moved tag means is "a change that arrives at a time nobody chose".
-- Release tags are for a human reading the list; they are not what a consumer pins.
+Pin a commit SHA. A tag can move, and a cached action arrives at a time nobody chose. Release tags are for reading the
+list, not for pinning.
 
 ## Limits, stated rather than implied
 
-- **The model can be convinced.** These properties bound what a convinced model can *do*, not whether it can be.
-- **A read-only mount is still readable.** A world-readable file the sandbox does not hide remains readable.
-- **The child runs as root inside the sandbox, minus every capability.** No `CAP_DAC_OVERRIDE` follows, so it cannot
-  create a file in a directory owned by another uid; the two files it writes are created by the parent first.
-- **An extension that fails ends the run.** A review that cannot record a finding is not a review.
-- **The posted body is a bounded exfiltration channel.** Nothing stops a convinced agent pasting a file's contents into
-  a finding body, up to the cap. What the sandbox removes is the credential worth stealing and the beacon.
-- **Rules are restored before the agent runs, not protected from it afterwards.** The rule loader re-reads files as
-  tools run, and the checkout is writable.
+- **The model can be convinced.** These properties bound what a convinced model can do, not whether it can be.
+- **A read-only mount is still readable.** A world-readable file the fence does not mask remains readable.
+- **The posted body is a bounded exfiltration channel.** Nothing stops a convinced agent pasting a file into a finding
+  body up to the cap. What the sandbox removes is the credential worth stealing and the beacon.
+- **`agentNetwork: "full"` is a real trade**, and the token is the whole of what stands behind the admin API there.
+- **Secrets are read once at start.** A provider that reads its secret from disk at boot keeps it in memory for the
+  container's life, which is the deployment's to protect.

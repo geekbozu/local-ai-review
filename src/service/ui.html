@@ -1,0 +1,910 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>AI review</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9; --card: #fff; --fg: #18181b; --muted: #6b7280; --line: #e4e4e7;
+    --accent: #2563eb; --accent-fg: #fff; --good: #15803d; --warn: #b45309; --bad: #b91c1c;
+    --good-bg: #dcfce7; --warn-bg: #fef3c7; --bad-bg: #fee2e2; --info-bg: #dbeafe;
+    --radius: .7rem; --shadow: 0 1px 2px rgb(0 0 0 / .04), 0 4px 12px rgb(0 0 0 / .04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111113; --card: #1b1b1f; --fg: #ececf1; --muted: #9ca3af; --line: #2f2f36;
+      --accent: #4f8ef7; --good: #4ade80; --warn: #fbbf24; --bad: #f87171;
+      --good-bg: #052e16; --warn-bg: #3b2a06; --bad-bg: #3f1414; --info-bg: #172554;
+      --shadow: 0 1px 2px rgb(0 0 0 / .3);
+    }
+  }
+  * { box-sizing: border-box; }
+  /* `display: flex` on a card outranks the user-agent rule for [hidden], so a panel meant to be absent was always drawn —
+     an empty trace column sitting there from page load. */
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  main { max-width: 88rem; margin: 0 auto; padding: 1.5rem 1.25rem 5rem; }
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; }
+  @media (min-width: 68rem) { .layout { grid-template-columns: minmax(0, 1fr) minmax(24rem, 30rem); } }
+  .trace-panel { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); display: flex; flex-direction: column; }
+  @media (max-width: 67.99rem) { .trace-panel { position: static; max-height: none; } }
+  .trace-body { overflow: auto; padding: .2rem 1rem .8rem; overflow-anchor: none; }
+  h1 { font-size: 1.3rem; margin: 0; letter-spacing: -.01em; }
+  h2 { font-size: .95rem; margin: 0; }
+  .muted { color: var(--muted); }
+  .small { font-size: .82rem; }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85em; }
+
+  header.bar { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+  header.bar .sub { color: var(--muted); font-size: .85rem; }
+  .actions { display: flex; gap: .5rem; align-items: center; }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 1rem; overflow: hidden; }
+  .card > .head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .8rem 1rem; border-bottom: 1px solid var(--line); }
+  .card > .body { padding: .9rem 1rem 1rem; }
+  .card > .body.flush { padding: 0; }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: .6rem; }
+  .stat { background: var(--bg); border: 1px solid var(--line); border-radius: .5rem; padding: .55rem .7rem; }
+  .stat b { display: block; font-size: 1.25rem; line-height: 1.2; font-weight: 600; }
+  .stat span { color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; padding: .5rem .8rem; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--card); }
+  td { padding: .55rem .8rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  tr:hover td { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+
+  .badge { display: inline-flex; align-items: center; gap: .3rem; font-size: .76rem; font-weight: 600; padding: .12rem .45rem; border-radius: 999px; white-space: nowrap; }
+  .badge.done { color: var(--good); background: var(--good-bg); }
+  .badge.retry, .badge.blocked, .badge.failed { color: var(--bad); background: var(--bad-bg); }
+  .badge.running { color: var(--accent); background: var(--info-bg); }
+  .badge.dry { color: var(--warn); background: var(--warn-bg); }
+  .badge.never { color: var(--muted); background: var(--bg); }
+
+  button, .button { font: inherit; cursor: pointer; border-radius: .45rem; border: 1px solid var(--line); background: var(--card); color: var(--fg); padding: .3rem .6rem; }
+  button:hover, .button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); border-color: transparent; color: var(--accent-fg); }
+  button.primary:hover { filter: brightness(1.07); }
+  button.ghost { background: transparent; }
+  button.danger { background: transparent; color: var(--bad); }
+  button.tiny { padding: .15rem .45rem; font-size: .82rem; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  textarea { font: .8rem/1.5 ui-monospace, monospace; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: .45rem; padding: .5rem; width: 100%; resize: vertical; }
+  textarea:focus { border-color: var(--accent); }
+  input, select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: .45rem; padding: .35rem .5rem; width: 100%; }
+  input:focus, select:focus { border-color: var(--accent); }
+  input::placeholder { color: var(--muted); }
+
+  .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .8rem 1rem; }
+  label.field { display: flex; flex-direction: column; gap: .25rem; font-size: .85rem; }
+  label.field > .hint { color: var(--muted); font-size: .78rem; }
+  .check { display: flex; align-items: flex-start; gap: .5rem; font-size: .88rem; }
+  .check input { width: auto; margin-top: .15rem; }
+
+  .row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1 1 10rem; min-width: 6rem; }
+
+  .inline-edit { display: grid; grid-template-columns: 7rem 8rem 1fr 9rem auto; gap: .4rem; align-items: center; }
+  @media (max-width: 720px) { .inline-edit { grid-template-columns: 1fr 1fr; } }
+
+  .filters { display: flex; gap: .4rem; flex-wrap: wrap; }
+  .chip { border-radius: 999px; padding: .15rem .6rem; font-size: .8rem; border: 1px solid var(--line); background: transparent; color: var(--muted); }
+  .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
+
+  .empty { padding: 1.2rem 1rem; color: var(--muted); font-size: .9rem; }
+  .alert { border-radius: var(--radius); padding: .7rem .9rem; margin-bottom: 1rem; font-size: .9rem; border: 1px solid transparent; }
+  .alert.warn { background: var(--warn-bg); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+  .alert.bad { background: var(--bad-bg); color: var(--bad); border-color: color-mix(in srgb, var(--bad) 30%, transparent); }
+  .alert ul { margin: .3rem 0 0; padding-left: 1.1rem; }
+
+  #toast { position: fixed; left: 50%; bottom: 1.25rem; transform: translateX(-50%); display: flex; flex-direction: column; gap: .4rem; z-index: 10; }
+  #toast div { background: var(--fg); color: var(--bg); padding: .5rem .8rem; border-radius: .5rem; box-shadow: var(--shadow); font-size: .88rem; max-width: 32rem; }
+  #toast div.bad { background: var(--bad); color: #fff; }
+
+  .save-bar { position: sticky; bottom: 0; display: none; gap: .6rem; align-items: center; padding: .6rem 1rem; background: var(--card); border-top: 1px solid var(--line); }
+  .save-bar.show { display: flex; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  #viewer-body { margin: 0; padding: 0 1rem 1rem; overflow: auto; }
+  .turn { padding: .55rem 0 .55rem .65rem; border-left: 2px solid var(--line); margin-left: .1rem; content-visibility: auto; contain-intrinsic-size: 0 6rem; }
+  .turn.live { border-left-color: var(--accent); }
+  .turn-head { display: flex; gap: .45rem; align-items: baseline; cursor: pointer; user-select: none; line-height: 1.35; }
+  .turn-head .n { font-size: .78rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .turn-head .meta { color: var(--muted); font-size: .74rem; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .turn-head .tools { margin-left: auto; color: var(--muted); font-size: .72rem; font-family: ui-monospace, monospace; white-space: nowrap; }
+  .turn-body { margin: .35rem 0 0 1.1rem; display: flex; flex-direction: column; gap: .4rem; border-left: 1px solid var(--line); padding-left: .7rem; }
+  .turn.collapsed .turn-body { display: none; }
+  .blk-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9rem; }
+  .blk-think { color: var(--muted); font-size: .8rem; }
+  .blk-think summary { cursor: pointer; list-style: none; }
+  .blk-think summary::before { content: "▸ "; }
+  .blk-think[open] summary::before { content: "▾ "; }
+  .blk-think > div { font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 2px solid var(--line); padding-left: .55rem; margin-top: .3rem; }
+  .tool-row { display: flex; gap: .4rem; align-items: baseline; font: .74rem ui-monospace, monospace; line-height: 1.5; padding: .05rem 0; }
+  .tool-row .name { color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .tool-row .args { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .tool-row .glyph { font-size: .7rem; color: var(--good); white-space: nowrap; }
+  .tool-row.failed .glyph { color: var(--bad); }
+  .tool-row.failed .name { color: var(--bad); }
+  .chev { display: inline-block; width: .8rem; color: var(--muted); transition: transform .12s ease; }
+  .collapsed > .turn-head .chev, details:not([open]) > summary .chev { transform: rotate(-90deg); }
+  .tool-run { border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .5rem; display: flex; flex-direction: column; gap: .2rem; }
+  .tool-run > summary { cursor: pointer; list-style: none; color: var(--muted); font-size: .76rem; font-family: ui-monospace, monospace; }
+  .tool-run > summary::before { content: "▸ "; }
+  .tool-run[open] > summary::before { content: "▾ "; }
+  details.result > summary { cursor: pointer; list-style: none; color: var(--muted); font-size: .74rem; font-family: ui-monospace, monospace; padding-left: .2rem; }
+  details.result > summary::before { content: "▸ result · "; }
+  details.result[open] > summary::before { content: "▾ result · "; }
+  details.result > .blk-result { margin-top: .25rem; }
+  .blk-result { font: .74rem/1.45 ui-monospace, monospace; color: var(--muted); background: var(--bg); border-radius: .35rem; padding: .4rem .55rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .blk-result.error { color: var(--bad); background: var(--bad-bg); }
+  .prompt { border: 1px solid var(--line); border-radius: .4rem; padding: .4rem .6rem; margin-bottom: .8rem; color: var(--muted); font-size: .8rem; }
+  .prompt summary { cursor: pointer; }
+  .prompt pre { margin: .5rem 0 0; font: .74rem/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; }
+</style>
+
+<main>
+  <header class="bar">
+    <div>
+      <h1>AI review</h1>
+      <div class="sub" id="subtitle">loading…</div>
+    </div>
+    <div class="actions">
+      <span class="small muted" id="updated"></span>
+      <button class="ghost" data-action="reload">refresh</button>
+    </div>
+  </header>
+
+  <div class="layout">
+  <div class="col">
+  <div id="auth" hidden>
+    <div class="card body" style="display:flex; gap:.6rem; align-items:end; flex-wrap:wrap">
+      <label class="field" style="flex:1 1 18rem">admin token
+        <input id="tokenInput" type="password" autocomplete="current-password" placeholder="AI_REVIEW_ADMIN_TOKEN">
+        <span class="hint">kept in this browser only; sent as a bearer token</span>
+      </label>
+      <button class="primary" data-action="save-token">unlock</button>
+    </div>
+  </div>
+
+  <div id="alerts"></div>
+
+  <section class="card" aria-labelledby="status-h">
+    <div class="head"><h2 id="status-h">Status</h2><span class="small muted" id="running"></span></div>
+    <div class="body"><div class="stats" id="stats"></div></div>
+  </section>
+
+  <section class="card" aria-labelledby="repos-h">
+    <div class="head">
+      <h2 id="repos-h">Repositories</h2>
+      <span class="small muted">one review at a time, oldest queued first</span>
+    </div>
+    <div class="body flush">
+      <table>
+        <thead><tr><th>repository</th><th>last review</th><th>state</th><th style="width:1%"></th></tr></thead>
+        <tbody id="repos"></tbody>
+      </table>
+    </div>
+    <div class="body" style="border-top:1px solid var(--line)">
+      <form class="row" data-form="add-repo">
+        <input class="grow mono" name="repo" placeholder="owner/name" required pattern="[^/\s]+/[^/\s]+" aria-label="repository to watch">
+        <button class="primary" type="submit">watch</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="model-h">
+    <div class="head"><h2 id="model-h">Model</h2><span class="small muted">a name carries its backend: <code>swap/qwen4</code></span></div>
+    <div class="body">
+      <div class="form-grid">
+        <label class="field">default model
+          <input class="mono" id="modelInput" name="model" placeholder="swap/smalltide-qwen4">
+          <span class="hint">used by every repository that does not name its own</span>
+        </label>
+        <label class="field">default backend
+          <select name="defaultBackend" id="backendSelect"></select>
+          <span class="hint">answers for a model name with no prefix</span>
+        </label>
+      </div>
+      <div class="row" style="margin-top:.75rem"><button class="primary" data-action="save-model">save model</button></div>
+    </div>
+    <div class="head" style="border-top:1px solid var(--line)"><h2>Backends</h2><span class="small muted">addresses and keys live here, never in a repository</span></div>
+    <div class="body flush">
+      <table>
+        <thead><tr><th>name</th><th>type</th><th>address</th><th>key</th><th style="width:1%"></th></tr></thead>
+        <tbody id="backends"></tbody>
+      </table>
+    </div>
+    <div class="body" style="border-top:1px solid var(--line)">
+      <form class="inline-edit" data-form="add-backend">
+        <input class="mono" name="name" placeholder="swap" required aria-label="backend name">
+        <select name="type" aria-label="backend type"><option>llama-swap</option><option>tiiny</option><option>none</option></select>
+        <input class="mono" name="baseUrl" placeholder="https://swap.example.internal/v1" aria-label="backend address">
+        <input name="key" type="password" placeholder="key (optional)" aria-label="backend key">
+        <button class="primary" type="submit">add</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="behaviour-h">
+    <div class="head"><h2 id="behaviour-h">Behaviour</h2><span class="small muted">what gets reviewed, and how hard</span></div>
+    <div class="body">
+      <form data-form="behaviour" id="behaviour">
+        <fieldset style="border:0;padding:0;margin:0 0 .5rem">
+          <legend class="small muted" style="margin-bottom:.5rem">Who counts</legend>
+          <div class="form-grid">
+            <label class="field">authors (comma separated)
+              <input name="authors" placeholder="leave empty for anyone">
+              <span class="hint">a review from anyone else is skipped, and logged</span>
+            </label>
+            <label class="field">watched accounts (owners)
+              <input name="owners" placeholder="leave empty for any installation">
+              <span class="hint">an installation from any other account is refused before a token is minted</span>
+            </label>
+          </div>
+          <label class="check" style="margin-top:.75rem"><input type="checkbox" name="sameRepo"> only review branches in the same repository — a fork is somebody else's code</label>
+          <label class="check" style="margin-top:.4rem"><input type="checkbox" name="dryRun"> dry run — review, keep the findings in <code>/data/logs</code>, post nothing</label>
+        </fieldset>
+        <fieldset style="border:0;padding:0;margin:1rem 0 0">
+          <legend class="small muted" style="margin-bottom:.5rem">How hard</legend>
+          <div class="form-grid">
+            <label class="field">poll every (seconds)
+              <input name="pollSeconds" type="number" min="10" step="1">
+              <span class="hint">a quiet poll costs no rate limit</span>
+            </label>
+            <label class="field">skip pull requests older than (minutes)
+              <input name="maxAgeMinutes" type="number" min="1" step="1">
+              <span class="hint">a late review of stale code is not worth the card</span>
+            </label>
+            <label class="field">review clock budget (minutes)
+              <input name="timeBudgetMinutes" type="number" min="0" step="1">
+              <span class="hint">0 = none; the model is told to wrap up when this is spent</span>
+            </label>
+            <label class="field">container timeout (minutes)
+              <input name="reviewTimeoutMinutes" type="number" min="0" step="1">
+              <span class="hint">0 = no bound. The hard stop when a review never ends</span>
+            </label>
+          </div>
+        </fieldset>
+      </form>
+    </div>
+    <div class="save-bar" id="saveBar">
+      <span class="small">Unsaved changes</span>
+      <div class="row" style="margin-left:auto">
+        <button class="ghost" data-action="discard">discard</button>
+        <button class="primary" data-action="save-behaviour">save</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="sessions-h">
+    <div class="head">
+      <h2 id="sessions-h">Sessions</h2>
+      <span class="small muted">the agent's own trace, kept 30 days</span>
+    </div>
+    <div class="body flush">
+      <table>
+        <thead><tr><th>pull request</th><th>commit</th><th>outcome</th><th>turns</th><th>when</th><th style="width:1%"></th></tr></thead>
+        <tbody id="sessions"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="activity-h">
+    <div class="head">
+      <h2 id="activity-h">Activity</h2>
+      <div class="filters" id="filters">
+        <button class="chip" data-filter="problems" aria-pressed="true">needs a look</button>
+        <button class="chip" data-filter="all" aria-pressed="false">everything</button>
+        <button class="chip" data-filter="running" aria-pressed="false">running</button>
+      </div>
+    </div>
+    <div class="body flush" style="max-height: 24rem; overflow: auto">
+      <table>
+        <thead><tr><th>pull request</th><th>commit</th><th>state</th><th>when</th><th>detail</th></tr></thead>
+        <tbody id="activity"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <p class="small muted">The token you unlocked with is held in this browser only, and every request carries it.</p>
+  </div>
+
+  <aside class="card trace-panel" id="tracePanel" hidden aria-labelledby="viewer-h">
+    <div class="head">
+      <div>
+        <h2 id="viewer-h">trace</h2>
+        <div class="small muted" id="viewer-sub"></div>
+      </div>
+      <div class="row" style="gap:.4rem">
+        <button class="tiny ghost" data-action="fold-all" title="Fold every turn">fold all</button>
+        <button class="tiny ghost" data-action="unfold-all" title="Unfold every turn">unfold all</button>
+        <button class="tiny" data-action="follow" id="followBtn" hidden>jump to latest ↓</button>
+        <button class="tiny ghost" data-action="copy-trace">copy</button>
+        <button class="tiny ghost" data-action="close-viewer">close</button>
+      </div>
+    </div>
+    <div id="viewer-summary" class="small muted" style="padding:.5rem 1rem; border-bottom:1px solid var(--line)"></div>
+    <div class="trace-body" id="viewer-body"></div>
+  </aside>
+  </div>
+</main>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const $ = (sel, root = document) => root.querySelector(sel);
+const el = (tag, props = {}) => Object.assign(document.createElement(tag), props);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const state = { config: null, ledger: {}, health: null, filter: "problems", dirty: false, loadedAt: null };
+
+function toast(text, bad = false) {
+  const node = el("div", { className: bad ? "bad" : "", textContent: text });
+  $("#toast").append(node);
+  setTimeout(() => node.remove(), bad ? 8000 : 4000);
+}
+
+const token = () => localStorage.getItem("ai-review-token") || "";
+
+function showAuth(message) {
+  $("#auth").hidden = false;
+  $("#tokenInput").value = token();
+  if (message) toast(message, true);
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    headers: { "content-type": "application/json", ...(token() ? { authorization: `Bearer ${token()}` } : {}) },
+    ...options,
+  });
+  if (res.status === 401) {
+    localStorage.removeItem("ai-review-token");
+    showAuth("that token was refused");
+    throw new Error("the admin token is required");
+  }
+  const text = await res.text();
+  let payload = null;
+  try { payload = text ? JSON.parse(text) : null; } catch { payload = { error: text }; }
+  if (!res.ok) throw new Error(payload?.error || `${res.status} ${res.statusText}`);
+  return payload;
+}
+
+const ago = (iso) => {
+  if (!iso) return "—";
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return "just now";
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 172800) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
+};
+
+const rowsFor = (repo) => Object.entries(state.ledger)
+  .filter(([k]) => k.startsWith(repo + "#"))
+  .map(([k, v]) => ({ key: k, pr: Number(k.split("#")[1]), ...v }))
+  .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+
+const badge = (label, cls) => `<span class="badge ${cls}">${esc(label)}</span>`;
+
+function repoRow(repo) {
+  const rows = rowsFor(repo);
+  const last = rows[0];
+  const problems = rows.filter((r) => ["retry", "blocked", "failed"].includes(r.state));
+  const stateBadge = !last
+    ? badge("never reviewed", "never")
+    : ["retry", "blocked", "failed"].includes(last.state)
+    ? badge(last.state, last.state)
+    : badge(last.state, last.state);
+
+  const prLink = last
+    ? `<a class="mono" href="https://github.com/${esc(repo)}/pull/${last.pr}" target="_blank" rel="noreferrer">#${last.pr}</a> <span class="muted small">${esc(String(last.sha || "").slice(0, 7))}</span>`
+    : `<span class="muted">—</span>`;
+
+  return `<tr>
+    <td><span class="mono">${esc(repo)}</span></td>
+    <td>${last ? `${esc(ago(last.at))}<div class="small muted">${prLink}</div>` : `<span class="muted">never</span>`}</td>
+    <td>${stateBadge}${problems.length ? `<div class="small muted">${problems.length} needing a look</div>` : ""}</td>
+    <td class="row" style="justify-content:flex-end">
+      <button class="tiny" data-action="review" data-repo="${esc(repo)}" data-pr="${last ? last.pr : ""}">review…</button>
+      <button class="tiny danger" data-action="unwatch" data-repo="${esc(repo)}">stop</button>
+    </td>
+  </tr>`;
+}
+
+function backendRows() {
+  const backends = state.config.backends || {};
+  const names = Object.keys(backends);
+  if (!names.length) return `<tr><td colspan="5" class="empty">No backend yet. A model name cannot resolve without one.</td></tr>`;
+  return names.map((name) => {
+    const b = backends[name];
+    return `<tr>
+      <td class="mono">${esc(name)}${name === state.config.defaultBackend ? ` <span class="badge" style="background:var(--info-bg);color:var(--accent)">default</span>` : ""}</td>
+      <td>${esc(b.type)}</td>
+      <td class="mono" style="overflow-wrap:anywhere">${esc(b.baseUrl)}</td>
+      <td>${b.hasKey ? "set" : `<span class="muted">none</span>`}</td>
+      <td style="text-align:right">
+        <button class="tiny ghost" data-action="edit-sampling" data-name="${esc(name)}">sampling</button>
+        <button class="tiny danger" data-action="drop-backend" data-name="${esc(name)}">remove</button>
+      </td>
+    </tr>
+    <tr class="sampling-row" data-sampling="${esc(name)}" hidden>
+      <td colspan="5">
+        <p class="small muted" style="margin:.2rem 0 .4rem">Model settings for this backend, as JSON. These win over
+        a repository's own <code>modelSettings</code>, because they describe the server.</p>
+        <textarea class="sampling-editor" data-name="${esc(name)}" rows="8" spellcheck="false"
+          placeholder='{ "temperature": 0.6, "thinking": "minimal", "chatTemplateKwargs": { "enable_thinking": false } }'></textarea>
+        <div class="row" style="margin-top:.4rem">
+          <button class="tiny primary" data-action="save-sampling" data-name="${esc(name)}">save sampling</button>
+          <span class="small muted">keys: temperature, topP, topK, minP, maxTokens, contextWindow, thinking, thinkingFormat,
+            reasoning, frequencyPenalty, presencePenalty, repeatPenalty, dryMultiplier, chatTemplateKwargs</span>
+        </div>
+      </td>
+    </tr>`;
+  }).join("");
+}
+
+function activityRow(row) {
+  const repo = row.key.split("#")[0];
+  return `<tr>
+    <td><a class="mono" href="https://github.com/${esc(repo)}/pull/${esc(row.pr)}" target="_blank" rel="noreferrer">${esc(row.key)}</a></td>
+    <td class="mono">${esc(String(row.sha || "").slice(0, 7))}</td>
+    <td>${badge(row.state + (row.outcome ? ` · ${row.outcome}` : ""), ["retry", "blocked", "failed"].includes(row.state) ? "retry" : row.state)}</td>
+    <td class="muted small">${esc(ago(row.at))}</td>
+    <td class="muted small" style="max-width:24rem;overflow-wrap:anywhere">${esc(row.reason || "")}</td>
+  </tr>`;
+}
+
+function render() {
+  // Every element here reads `health` and `config`. The chips are clickable before a token has loaded anything, and a future
+  // handler will be too, so the guard belongs at the top of the render rather than in each caller.
+  if (!state.health || !state.config) return;
+  const { health, config, ledger } = state;
+  const rows = Object.entries(ledger).map(([key, v]) => ({ key, pr: Number(key.split("#")[1]), ...v }));
+
+  $("#subtitle").textContent = health
+    ? `${health.repos} repositor${health.repos === 1 ? "y" : "ies"} watched · polling every ${config.pollSeconds}s`
+    : "not answering";
+  $("#updated").textContent = state.loadedAt ? `updated ${ago(state.loadedAt.toISOString())}` : "";
+
+  $("#stats").innerHTML = [
+    ["reviewed", health.reviews], ["running", health.running], ["retrying", health.retrying],
+    ["blocked", health.blocked], ["dry runs", health.dry],
+  ].map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join("");
+
+  const running = rows.filter((r) => r.state === "running");
+  $("#running").textContent = running.length
+    ? `reviewing ${running[0].key} — ${ago(running[0].at).replace(" ago", "")} in`
+    : "idle";
+
+  const problems = rows.filter((r) => ["retry", "blocked", "failed"].includes(r.state));
+  const blockedConfig = problems.filter((r) => r.state === "blocked");
+  $("#alerts").innerHTML = blockedConfig.length
+    ? `<div class="alert bad"><strong>${blockedConfig.length} pull request${blockedConfig.length === 1 ? "" : "s"} cannot be reviewed.</strong>
+        The service could not resolve a model for ${blockedConfig.length === 1 ? "it" : "them"}, so nothing was posted and the
+        pull request was not told. Fix the model name or the backend above; the next poll retries once the configuration changes.
+        <ul>${blockedConfig.slice(0, 4).map((r) => `<li><span class="mono">${esc(r.key)}</span> — ${esc(r.reason || "")}</li>`).join("")}</ul></div>`
+    : "";
+
+  $("#repos").innerHTML = config.repos.map(repoRow).join("") ||
+    `<tr><td colspan="4" class="empty">Nothing watched yet. Add <span class="mono">owner/name</span> below and the next poll picks it up.</td></tr>`;
+
+  $("#backends").innerHTML = backendRows();
+  $("#backendSelect").innerHTML = [`<option value="">— none —</option>`, ...Object.keys(config.backends || {})
+    .map((n) => `<option${n === config.defaultBackend ? " selected" : ""}>${esc(n)}</option>`)].join("");
+  $("#modelInput").value = config.model || "";
+
+  const form = $("#behaviour");
+  if (!state.dirty) {
+    form.authors.value = (config.trust.authors || []).join(", ");
+    form.owners.value = (config.owners || []).join(", ");
+    form.sameRepo.checked = Boolean(config.trust.sameRepo);
+    form.dryRun.checked = Boolean(config.dryRun);
+    form.pollSeconds.value = config.pollSeconds;
+    form.maxAgeMinutes.value = config.maxAgeMinutes;
+    form.timeBudgetMinutes.value = config.timeBudgetMinutes;
+    form.reviewTimeoutMinutes.value = config.reviewTimeoutMinutes;
+  }
+
+  const filtered = rows
+    .filter((r) => state.filter === "all" ? true : state.filter === "running" ? r.state === "running" : ["retry", "blocked", "failed"].includes(r.state))
+    .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")))
+    .slice(0, 100);
+  $("#sessions").innerHTML = sessionRows(state.sessions || []);
+
+  $("#activity").innerHTML = filtered.length
+    ? filtered.map(activityRow).join("")
+    : `<tr><td colspan="5" class="empty">${state.filter === "problems" ? "Nothing needs a look." : "Nothing here yet."}</td></tr>`;
+}
+
+function sessionRows(sessions) {
+  if (!sessions.length) return `<tr><td colspan="6" class="empty">No reviews yet. A completed review keeps its trace here.</td></tr>`;
+  return sessions.slice(0, 30).map((x) => {
+    const when = x.live ? `<span class="badge running">live</span>` : esc(ago(x.at));
+    return `<tr>
+      <td><span class="mono">${esc(x.repo || "?")}</span> <a class="mono" href="https://github.com/${esc(x.repo || "")}/pull/${esc(x.pr)}" target="_blank" rel="noreferrer">#${esc(x.pr)}</a></td>
+      <td class="mono">${esc(String(x.sha || "").slice(0, 7))}</td>
+      <td>${esc(x.outcome || (x.live ? "running" : ""))}</td>
+      <td class="muted">${esc(x.turns ?? "")}</td>
+      <td class="muted small">${when}</td>
+      <td style="text-align:right"><button class="tiny" data-action="view-session" data-id="${esc(x.id)}">open</button></td>
+    </tr>`;
+  }).join("");
+}
+
+async function load({ quiet = false } = {}) {
+  try {
+    const [health, ledger, config, sessions] = await Promise.all([api("/health"), api("/state"), api("/config"), api("/sessions")]);
+    Object.assign(state, { health, ledger, config, sessions, loadedAt: new Date() });
+    $("#auth").hidden = true;
+    if (!quiet) state.dirty = false;
+    render();
+    $("#saveBar").classList.toggle("show", state.dirty);
+  } catch (err) {
+    if (/token/i.test(err.message)) {
+      $("#subtitle").textContent = "locked";
+      return;
+    }
+    $("#alerts").innerHTML = `<div class="alert bad">${esc(err.message)}. The service may be restarting; this page retries on refresh.</div>`;
+    $("#subtitle").textContent = "not answering";
+  }
+}
+
+async function savePatch(patch, message) {
+  state.config = await api("/config", { method: "PATCH", body: JSON.stringify(patch) });
+  state.dirty = false;
+  toast(message);
+  await load();
+}
+
+document.addEventListener("click", async (event) => {
+  const target = event.target.closest("[data-action], [data-filter]");
+  if (!target) return;
+
+  if (target.dataset.filter) {
+    // The chips live outside #auth, so they are clickable before a token has produced any state. Filtering nothing is not an
+    // error, but rendering before the first load is: there is no data to render.
+    if (!state.loadedAt) return toast("enter a token to load the review state");
+    state.filter = target.dataset.filter;
+    for (const chip of document.querySelectorAll("#filters .chip")) chip.setAttribute("aria-pressed", String(chip.dataset.filter === state.filter));
+    return render();
+  }
+
+  const { action } = target.dataset;
+  try {
+    if (action === "reload") return await load();
+    if (action === "save-token") {
+      localStorage.setItem("ai-review-token", $("#tokenInput").value.trim());
+      $("#auth").hidden = true;
+      return await load();
+    }
+    if (action === "close-viewer") return closeViewer();
+    if (action === "follow") return followLatest();
+    if (action === "fold-all" || action === "unfold-all") {
+      const all = (currentSession?.turns || []).map((t) => t.n);
+      collapsed = new Set(action === "fold-all" ? all : []);
+      lastTrace = null;
+      if (currentSession) renderTrace(currentSession);
+      return undefined;
+    }
+    if (action === "copy-trace") {
+      if (!currentSession) return undefined;
+      try {
+        await navigator.clipboard.writeText(currentSession.markdown || "");
+        toast("trace copied");
+      } catch (err) {
+        toast(err.message, true);
+      }
+      return undefined;
+    }
+    if (action === "view-session") {
+      await openViewer(target.dataset.id);
+      if (window.matchMedia("(max-width: 67.99rem)").matches) $("#tracePanel").scrollIntoView({ behavior: "smooth", block: "start" });
+      return undefined;
+    }
+    if (action === "toggle-turn") {
+      const n = Number(target.dataset.n);
+      if (collapsed.has(n)) collapsed.delete(n);
+      else collapsed.add(n);
+      target.parentElement.classList.toggle("collapsed");
+      return undefined;
+    }
+    if (action === "unwatch") {
+      if (!confirm(`Stop watching ${target.dataset.repo}? Its ledger rows are kept.`)) return;
+      state.config = await api("/repos", { method: "PUT", body: JSON.stringify({ repos: state.config.repos.filter((r) => r !== target.dataset.repo) }) });
+      toast(`stopped watching ${target.dataset.repo}`);
+      return await load();
+    }
+    if (action === "review") {
+      const asked = prompt(`Review which pull request in ${target.dataset.repo}?`, target.dataset.pr || "");
+      if (!asked) return;
+      toast(`reviewing ${target.dataset.repo}#${asked} — this takes as long as a review takes`);
+      const outcome = await api("/review", { method: "POST", body: JSON.stringify({ repo: target.dataset.repo, pr: Number(asked) }) });
+      toast(`${target.dataset.repo}#${asked}: ${outcome.outcome}${outcome.reason ? ` — ${outcome.reason}` : ""}`, !outcome.ok);
+      return await load();
+    }
+    if (action === "edit-sampling") {
+      const row = document.querySelector(`[data-sampling="${CSS.escape(target.dataset.name)}"]`);
+      const editor = row.querySelector("textarea");
+      const backend = state.config.backends[target.dataset.name] || {};
+      if (!editor.value.trim()) editor.value = JSON.stringify(backend.sampling || {}, null, 2);
+      row.hidden = !row.hidden;
+      if (!row.hidden) editor.focus();
+      return undefined;
+    }
+    if (action === "save-sampling") {
+      const name = target.dataset.name;
+      const editor = document.querySelector(`textarea.sampling-editor[data-name="${CSS.escape(name)}"]`);
+      let sampling;
+      try {
+        sampling = editor.value.trim() ? JSON.parse(editor.value) : {};
+      } catch (err) {
+        return toast(`that is not JSON: ${err.message}`, true);
+      }
+      if (typeof sampling !== "object" || Array.isArray(sampling)) return toast("sampling must be a JSON object", true);
+      return await savePatch({ backends: { [name]: { sampling } } }, `sampling saved for ${name}`);
+    }
+    if (action === "drop-backend") {
+      if (!confirm(`Remove backend ${target.dataset.name}? A model that names it stops resolving.`)) return;
+      await savePatch({ backends: { [target.dataset.name]: null } }, `backend ${target.dataset.name} removed`);
+      return;
+    }
+    if (action === "save-model") {
+      const model = $("#modelInput").value.trim() || null;
+      return await savePatch({ model, defaultBackend: $("#backendSelect").value || null }, "model saved; the next poll uses it");
+    }
+    if (action === "save-behaviour") return await saveBehaviour();
+    if (action === "discard") {
+      state.dirty = false;
+      $("#saveBar").classList.remove("show");
+      return render();
+    }
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+async function saveBehaviour() {
+  const form = $("#behaviour");
+  const numbers = ["pollSeconds", "maxAgeMinutes", "timeBudgetMinutes", "reviewTimeoutMinutes"];
+  const patch = {
+    trust: {
+      sameRepo: form.sameRepo.checked,
+      authors: form.authors.value.split(",").map((a) => a.trim()).filter(Boolean),
+    },
+    owners: form.owners.value.split(",").map((a) => a.trim()).filter(Boolean),
+    dryRun: form.dryRun.checked,
+  };
+  for (const key of numbers) patch[key] = Number(form[key].value);
+  await savePatch(patch, "saved; the next poll uses it");
+}
+
+document.addEventListener("input", (event) => {
+  if (!event.target.closest("#behaviour")) return;
+  state.dirty = true;
+  $("#saveBar").classList.add("show");
+});
+
+document.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.target;
+  try {
+    if (form.dataset.form === "add-repo") {
+      const repo = form.repo.value.trim();
+      if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return toast("that is not owner/name", true);
+      if (state.config.repos.includes(repo)) return toast("already watched", true);
+      state.config = await api("/repos", { method: "PUT", body: JSON.stringify({ repos: [...state.config.repos, repo] }) });
+      form.reset();
+      toast(`watching ${repo}`);
+      return await load();
+    }
+    if (form.dataset.form === "add-backend") {
+      const name = form.name.value.trim();
+      const backend = { type: form.type.value, baseUrl: form.baseUrl.value.trim(), key: form.key.value };
+      if (!name) return toast("a backend needs a name", true);
+      if (backend.type !== "none" && !backend.baseUrl) return toast("a backend needs an address", true);
+      form.reset();
+      return await savePatch({ backends: { [name]: backend } }, `backend ${name} saved`);
+    }
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+// The trace, as turns. Clicking a turn header folds it; the newest turn of a live run is marked.
+let collapsed = new Set();
+
+function renderTrace(session) {
+  const body = $("#viewer-body");
+  $("#viewer-summary").textContent = session.summary || (session.live ? "waiting for the first turn…" : "");
+  const promptBlock = session.prompt
+    ? `<details class="prompt"><summary>the prompt · ${esc(session.prompt.length)} chars${session.model ? ` · ${esc(session.model)}` : ""}</summary><pre>${esc(session.prompt)}</pre></details>`
+    : "";
+  const turns = session.turns || [];
+  if (!turns.length) {
+    body.innerHTML = promptBlock + `<p class="muted small">${session.live ? "The review has started; its first turn is still running." : "No turns were recorded."}</p>`;
+    return;
+  }
+
+  // The spine of a turn stays visible: its number, its cost, and the tools it used. Everything a reader might want to read
+  // opens on a click — arguments, results, reasoning — because a hundred turns of expanded tool output is not a trace, it
+  // is a dump. Runs of consecutive tools collapse into one row for the same reason.
+  const turnHtml = (t, isLast) => {
+    // Not `collapsed`: that name is the set of folded turns, and a local of the same name reads itself in its own
+    // temporal dead zone — which threw on every render and left the panel empty.
+    const folded = collapsed.has(t.n);
+    const tools = (t.blocks || []).filter((b) => b.kind === "tool");
+    const failed = (t.blocks || []).filter((b) => b.kind === "result" && b.error).length;
+
+    // walk the blocks, gathering consecutive tool+result pairs into a run
+    const parts = [];
+    let run = null;
+    const flush = () => {
+      if (!run) return;
+      if (run.items.length === 1) {
+        const only = run.items[0];
+        parts.push(
+          `<div class="tool-row${only.failed ? " failed" : ""}"><span class="name">${esc(only.name)}</span>` +
+            `<span class="args">${esc(only.args || "")}</span>` +
+            `<span class="glyph" title="${only.failed ? "failed" : only.result ? "ok" : "running"}">${only.failed ? "✗" : only.result ? "✓" : "·"}</span></div>` +
+            (only.result ? resultBlock(only.result, only.failed) : ""),
+        );
+      } else {
+        const ok = run.items.filter((i) => !i.failed).length;
+        parts.push(
+          `<details class="tool-run"><summary><span class="chev">▾</span>${run.items.length} tool calls · ${esc([...new Set(run.items.map((i) => i.name))].join(" "))}${ok < run.items.length ? ` · ${run.items.length - ok} failed` : ""}</summary>` +
+            run.items
+              .map(
+                (i) =>
+                  `<div class="tool-row${i.failed ? " failed" : ""}"><span class="name">${esc(i.name)}</span><span class="args">${esc(i.args || "")}</span>` +
+                  `<span class="glyph" title="${i.failed ? "failed" : i.result ? "ok" : "running"}">${i.failed ? "✗" : i.result ? "✓" : "·"}</span></div>` +
+                  (i.result ? resultBlock(i.result, i.failed) : ""),
+              )
+              .join("") +
+            `</details>`,
+        );
+      }
+      run = null;
+    };
+
+    for (const b of t.blocks || []) {
+      if (b.kind === "tool") {
+        if (!run) run = { items: [] };
+        run.items.push({ name: b.text, args: b.args, result: null, failed: false });
+        continue;
+      }
+      if (b.kind === "result") {
+        const last = run?.items[run.items.length - 1];
+        if (last && !last.result) {
+          last.result = b.text;
+          last.failed = Boolean(b.error);
+        } else {
+          parts.push(resultBlock(b.text, b.error));
+        }
+        continue;
+      }
+      flush();
+      if (b.kind === "thinking") {
+        parts.push(
+          `<details class="blk-think"><summary><span class="chev">▾</span>thought · ${esc(String(b.text || "").length)} chars</summary><div>${esc(b.text)}</div></details>`,
+        );
+      } else {
+        parts.push(`<div class="blk-text">${esc(b.text)}</div>`);
+      }
+    }
+    flush();
+
+    // meta is [duration, tokens out, cached, stopReason]; the duration is the one ending in "s", and picking meta[0]
+    // blindly printed "116 out · 116 out" on a turn with no duration recorded.
+    const spine = [
+      (t.meta || []).find((m) => /^\d+(\.\d+)?s$/.test(m)),
+      (t.meta || []).find((m) => /out$/.test(m)),
+      tools.length ? `${tools.length} tool${tools.length === 1 ? "" : "s"}` : null,
+      failed ? `${failed} failed` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
+    return `<div class="turn${folded ? " collapsed" : ""}${isLast ? " live" : ""}" data-turn="${t.n}">
+      <div class="turn-head" data-action="toggle-turn" data-n="${t.n}">
+        <span class="chev">▾</span>
+        <span class="n">turn ${t.n}</span>
+        <span class="meta">${esc(spine)}</span>
+        <span class="tools">${esc(tools.slice(0, 3).map((x) => x.text).join(" "))}${tools.length > 3 ? " …" : ""}</span>
+      </div>
+      <div class="turn-body">${parts.join("")}</div>
+    </div>`;
+  };
+
+  const resultBlock = (text, error) => {
+    const first = String(text || "").split(String.fromCharCode(10))[0].slice(0, 90);
+    return `<details class="result"><summary><span class="chev">▾</span>${esc(first)}${String(text || "").length > 90 ? " …" : ""}</summary><div class="blk-result${error ? " error" : ""}">${esc(text)}</div></details>`;
+  };
+
+  body.innerHTML = promptBlock + turns.map((t, i) => turnHtml(t, session.live && i === turns.length - 1)).join("");
+}
+
+// Following: a live trace scrolls itself to the newest turn, and stops the moment the reader scrolls up — nothing is more
+// annoying than a page that moves under your eyes while you read it. "jump to latest" turns following back on.
+const traceBody = $("#viewer-body");
+const followBtn = $("#followBtn");
+let follow = true;
+let viewerTimer = null;
+let lastTrace = null;
+let currentSession = null;
+
+const nearBottom = () => traceBody.scrollHeight - traceBody.scrollTop - traceBody.clientHeight < 64;
+
+traceBody.addEventListener("scroll", () => {
+  if (!currentSession || !currentSession.live) return;
+  follow = nearBottom();
+  followBtn.hidden = follow;
+});
+
+async function openViewer(id) {
+  $("#tracePanel").hidden = false;
+  $("#viewer-body").innerHTML = `<p class="muted small">loading…</p>`;
+  currentSession = null;
+  lastTrace = null;
+  follow = true;
+  followBtn.hidden = true;
+  clearInterval(viewerTimer);
+
+  const draw = async () => {
+    try {
+      const session = await api(`/sessions/${encodeURIComponent(id)}`);
+      currentSession = session;
+      $("#viewer-h").textContent = session.live ? "live trace" : "trace";
+      $("#viewer-sub").textContent = `${session.repo || ""} #${session.pr ?? ""} ${String(session.sha || "").slice(0, 7)}`;
+      // Rebuild only when something changed: a re-render steals text selection mid-read.
+      const fingerprint = JSON.stringify([session.summary, (session.turns || []).map((t) => [t.n, t.meta, (t.blocks || []).length])]);
+      if (fingerprint !== lastTrace) {
+        lastTrace = fingerprint;
+        renderTrace(session);
+        if (follow) traceBody.scrollTop = traceBody.scrollHeight;
+        if (session.live) followBtn.hidden = follow;
+      }
+      if (!session.live) {
+        clearInterval(viewerTimer);
+        viewerTimer = null;
+      }
+    } catch (err) {
+      $("#viewer-body").innerHTML = `<p class="bad small">${esc(err.message)}</p>`;
+    }
+  };
+
+  await draw();
+  if (currentSession?.live) {
+    viewerTimer = setInterval(draw, 2000);
+    // Only a live trace opens at the end: a finished one should open where it started, which is the beginning of the review.
+    traceBody.scrollTop = traceBody.scrollHeight;
+  } else {
+    traceBody.scrollTop = 0;
+  }
+}
+
+function closeViewer() {
+  clearInterval(viewerTimer);
+  viewerTimer = null;
+  currentSession = null;
+  $("#tracePanel").hidden = true;
+}
+
+function followLatest() {
+  follow = true;
+  followBtn.hidden = true;
+  traceBody.scrollTop = traceBody.scrollHeight;
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("#tracePanel").hidden) closeViewer();
+});
+
+if (token()) load();
+else showAuth();
+setInterval(() => {
+  if (token()) load({ quiet: true });
+}, 15000);
+</script>

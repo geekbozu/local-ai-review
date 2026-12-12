@@ -1,17 +1,31 @@
 // The posting policy, as pure functions: what a finding becomes, and what is said about the ones that are not posted.
 //
-// Kept apart from the workflow that calls them, because this is the part worth testing and the part where every security
+// Kept apart from the process that calls them, because this is the part worth testing and the part where every security
 // decision lives — floors, anchoring, sanitising, markers.
 
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { parseDiff, resolveLine, resolveRange, resolveQuote, normalise } from "./diff.mjs";
+import { parseDiff, resolveRange, normalise } from "./diff.mjs";
 import { matchesAny } from "./config.mjs";
+
+// The findings file is a writable bind inside the sandbox, so it is attacker-controlled in size as well as content. A read cap
+// keeps one hand-written gigabyte from becoming the reviewer's memory; the count cap keeps a thousand filings from becoming one
+// review POST.
+const FINDINGS_BYTES = 2 * 1024 * 1024;
+export const FINDINGS_MAX = 200;
 
 export function loadFindings(file) {
   let raw = "";
   try {
-    raw = readFileSync(file, "utf8");
+    // Bounded read: open, read a cap, stop. `readFileSync` on an attacker-sized file is the memory before the cap can apply.
+    const fd = openSync(file, "r");
+    try {
+      const buffer = Buffer.alloc(FINDINGS_BYTES);
+      const read = readSync(fd, buffer, 0, FINDINGS_BYTES, 0);
+      raw = buffer.subarray(0, read).toString("utf8");
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return [];
   }
@@ -28,26 +42,25 @@ export function loadFindings(file) {
     });
 }
 
-// The identity of a finding for de-duplication: the line it lands on, its severity, and the first quoted line
-// without indentation. Identity used to be the raw quote, which is stricter than the anchor matcher — a run that
-// quoted `"npm:pi-background"` and a run that quoted it with its four leading spaces were two comments on one line.
-// The body is deliberately not in the key: the same defect in different words is the same defect. Severity is,
-// because a re-rating across the floor is a finding that just became visible and should post. Two distinct defects on
-// Two identities, because they answer two questions.
+// The identity of a finding, for de-duplication, and the two questions it has to answer are different.
 //
-// `marker` is what a re-run reads back, so it has to be stable across runs: path, line and severity. It used to hash the
-// body, which meant the same defect re-posted whenever the model reworded it — and the model rewords constantly.
-// `content` is what decides whether two filings inside ONE run are the same finding: the body is part of it, so two
-// different defects on one line both post, while the same finding filed twice does not.
+// `marker` is what a re-run reads back out of a comment, so it has to be stable across runs and must not change when the model
+// rewords: the model rewords constantly, and a body hash meant every reword posted a second comment at the same line. It is
+// path, line, severity and the finding's *name* - the label the model chooses for a defect and replaces by, so a re-filing of the
+// same defect keeps it and a second, different defect at the same line and severity gets its own. Without the name, that second
+// defect would be suppressed with no trace.
+//
+// One identity for both questions: a re-run and two filings inside one run are the same finding when the marker matches. Two
+// different defects on one line differ by name, which is what the model replaces by when it revises one.
+const label = (f) =>
+  normalise(String(f.name ?? "")).trim() || normalise(String(f.body ?? "").replace(/\s+/g, " ").trim());
 const place = (f, line) =>
-  createHash("sha256").update(`${normalise(f.path)}\u0000${line}\u0000${normalise(f.severity)}`).digest("hex").slice(0, 16);
-const content = (f, line) =>
   createHash("sha256")
-    .update(`${normalise(f.path)}\u0000${line}\u0000${normalise(f.severity)}\u0000${normalise(String(f.body ?? "").replace(/\s+/g, " ").trim())}`)
+    .update(`${normalise(f.path)}\u0000${line}\u0000${normalise(f.severity)}\u0000${label(f)}`)
     .digest("hex")
     .slice(0, 16);
 
-const SEVERITY = { critical: 0, high: 1, medium: 2, low: 3 };
+const SEVERITY = new Map([["critical", 0], ["high", 1], ["medium", 2], ["low", 3]]);
 
 // A finding's body is model output, and the model has read a pull request written by someone who wanted a comment
 // posted. Markdown is not inert: `@` pings people and teams, a remote image beacons each reader's address back to its
@@ -76,9 +89,11 @@ export const sanitise = (body) =>
     .replace(/@/g, "\\@")
     .slice(0, MAX_BODY);
 
-export function buildReview({ findings, diff, floor = "low", ignore = [], confidenceFloor = 7 }) {
+export function buildReview({ findings: all = [], diff, floor = "low", ignore = [], confidenceFloor = 7 }) {
+  // A bound on what one review will consider, not a policy about what is worth filing: past this the file is not a review.
+  const findings = all.slice(0, FINDINGS_MAX);
   const files = parseDiff(diff);
-  const min = SEVERITY[floor] ?? 3;
+  const min = SEVERITY.get(floor) ?? 3;
 
   const posted = [];
   const dropped = [];
@@ -89,48 +104,47 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
     // `ignore` is the repository's own list of paths it does not want commented on. It was documented, validated and
     // then never read, which is worse than not having it: the config said something the bot did not do.
     if (f.path && matchesAny(normalise(f.path), ignore)) {
-      dropped.push({ reason: "ignored path", path: f.path, quote: f.quote });
+      dropped.push({ reason: "ignored path", path: f.path });
       continue;
     }
     if (f._malformed !== undefined) {
       dropped.push({ reason: "not JSON", raw: String(f._malformed).slice(0, 120) });
       continue;
     }
-    // A place, not a text match: `line` is what the model names, and `quote` stays accepted for findings written before
-    // the schema changed. The check is the same strict one used below, so a present-but-unusable line (`""`, `true`,
-    // `null`) is a missing field rather than a finding with no location that still gets reported somewhere.
+    // A place, not a text match: `line` is the only anchor there is. The strict check matters because the findings file is a
+    // writable bind, so a hand-written `"line": ""` or `true` must be a missing field rather than something that resolves.
     const hasLine = typeof f.line === "number" && Number.isInteger(f.line) && f.line >= 1;
-    if (!(f.path && (hasLine || f.quote) && f.body && f.severity)) {
-      dropped.push({ reason: "missing field", path: f.path, line: f.line, quote: f.quote });
+    if (!(f.path && hasLine && f.body && f.severity)) {
+      dropped.push({ reason: "missing field", path: f.path, line: f.line });
       continue;
     }
-    // A finding the agent is not confident in is not a finding to act on, and it used to arrive indistinguishable from
-    // one it was sure of. Missing is treated as confident, so a hand-written line or an older run still posts.
-    // Any confidence that is present and not a usable number fails closed: the findings file is a writable bind, so the
-    // tool schema is not the only producer, and `"9"`, `7.5` or `true` all used to skip the floor entirely.
-    if (f.confidence !== undefined && (!Number.isFinite(Number(f.confidence)) || Number(f.confidence) < confidenceFloor)) {
+    // A finding the agent is not confident in is not a finding to act on. Missing used to mean confident, which let the one
+    // frozen policy this file protects be bypassed by a line the tool never wrote: the findings file is a writable bind, so
+    // the schema is not the only producer. No confidence is now the same as confidence zero - it does not post.
+    const confidence = Number(f.confidence);
+    if (!Number.isFinite(confidence) || f.confidence === undefined || f.confidence === null || confidence < confidenceFloor) {
       dropped.push({
         reason: `below confidence ${confidenceFloor}`,
         path: f.path,
-        quote: f.quote,
         severity: f.severity,
         body: f.body,
         confidence: f.confidence,
       });
       continue;
     }
-    if ((SEVERITY[f.severity] ?? 99) > min) {
-      dropped.push({ reason: `below ${floor}`, path: f.path, quote: f.quote, severity: f.severity, body: f.body });
+    // An object lookup answered for `constructor` and `toString`, so a hand-written severity graded as a real one. A severity
+    // that is not one of the four is a malformed finding, and saying so is more useful than calling it "below the floor".
+    if (!SEVERITY.has(f.severity)) {
+      dropped.push({ reason: "severity is not critical, high, medium or low", path: f.path, line: f.line, severity: f.severity, body: f.body });
+      continue;
+    }
+    if (SEVERITY.get(f.severity) > min) {
+      dropped.push({ reason: `below ${floor}`, path: f.path, severity: f.severity, body: f.body });
       continue;
     }
 
-    // A finding carries a line. The quote is still accepted for findings written before the schema changed, and it
-    // resolves exactly as it always did — but a model is no longer asked to reproduce text, only to name the place.
-    // The gate is an integer: `Number("")`, `Number(true)` and `Number(null)` are all finite, and the findings file is a
-    // writable bind inside the sandbox, so a hand-written line could otherwise anchor itself at the top of the first hunk.
-    const named = typeof f.line === "number" && Number.isInteger(f.line) && f.line >= 1;
     const end = typeof f.to === "number" && Number.isInteger(f.to) && f.to >= 1 ? f.to : undefined;
-    const hit = named ? resolveRange(files, f.path, f.line, end) : { start: resolveQuote(files, f.path, f.quote) };
+    const hit = resolveRange(files, f.path, f.line, end);
     if (!hit || !hit.start) {
       // A finding the diff cannot anchor is not a finding to throw away. GitHub will not carry an inline comment to a
       // file this pull request never touched — not with a line, and not with subject_type file, which also has to be in
@@ -140,23 +154,22 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
       unplaced.push({
         reason: "cannot be placed in the diff",
         path: f.path,
-        line: named ? Number(f.line) : undefined,
-        quote: f.quote,
+        line: f.line,
         severity: f.severity,
         body: f.body,
         // Carried into the summary so a later run can tell which outside findings it has already reported. Without it the
         // same paragraph is repeated in every review body.
-        marker: place(f, named ? Number(f.line) : 0),
+        marker: place(f, Number(f.line) || 0),
       });
       continue;
     }
 
     const id = place(f, hit.start.line);
-    if (seen.has(content(f, hit.start.line))) {
-      dropped.push({ reason: "duplicate within this review", path: f.path, quote: f.quote, severity: f.severity, body: f.body });
+    if (seen.has(place(f, hit.start.line))) {
+      dropped.push({ reason: "duplicate within this review", path: f.path, line: f.line, severity: f.severity, body: f.body });
       continue;
     }
-    seen.add(content(f, hit.start.line));
+    seen.add(place(f, hit.start.line));
 
     posted.push({
       path: normalise(f.path),
@@ -177,34 +190,14 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
 
 // Re-runs are normal: a push triggers another review. The hidden marker is the only reliable way to tell "we
 // already said this" from "we are saying it again", so it is written into every body and read back here.
-// Only comments this token wrote count as "we already said that". The marker is a hash of path, line and severity — values
-// readable from the diff — so anyone who can comment on the pull request can compute one and suppress a real finding by
-// posting it first. `login` is the account the token resolves to.
+// Only comments this token wrote count as "we already said that". The marker is a hash of path, line, severity and the model's
+// name for the defect, and the name is not in the diff: an attacker cannot compute a marker to post a finding first and suppress
+// it. The login check is the second half of the same guard - it is the account the token resolves to.
 //
-// Word overlap, so "already said" can be checked against what was actually said. The marker is a place, and two different
-// defects can share one; posting the second is right, posting the same one twice is not.
-export function similar(a, b) {
-  const words = (text) =>
-    new Set(
-      String(text || "")
-        .replace(/<!--[\s\S]*?-->/g, " ")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, " ")
-        .split(" ")
-        .filter((word) => word.length > 2),
-    );
-  const left = words(a);
-  const right = words(b);
-  if (!left.size || !right.size) return false;
-  let shared = 0;
-  for (const word of left) if (right.has(word)) shared += 1;
-  return shared / Math.min(left.size, right.size) >= 0.6;
-}
-
 export function existingMarkers(comments, { login = null } = {}) {
-  // Marker -> the bodies already carrying it. Every marker in a body is read: a review summary can carry several, and a
-  // single `exec` saw only the first, so all but one were re-posted on every push.
-  const found = new Map();
+  // Every marker in a body is read: a review summary can carry several, and a single match saw only the first, so all but one
+  // were re-posted on every push.
+  const found = new Set();
   for (const c of comments) {
     // Ours by name, and nothing counts if we cannot name ourselves. Trusting any bot was the earlier fallback and it is
     // not safe: a GitHub App the attacker controls is type "Bot" too, and the marker is a hash of values visible in the
@@ -212,25 +205,14 @@ export function existingMarkers(comments, { login = null } = {}) {
     // be suppressed — noise instead of silence.
     if (!login || c.user?.login !== login) continue;
     const text = String(c.body || "");
-    for (const m of text.matchAll(/<!-- ai-review:([0-9a-f]{16}) -->/g)) {
-      // The text that belongs to THIS marker, not the whole comment: a review summary carries several markers, and
-      // comparing a new finding against all of them would call two unrelated statements similar.
-      const around = text.slice(Math.max(0, m.index - 400), m.index);
-      if (!found.has(m[1])) found.set(m[1], []);
-      found.get(m[1]).push(around);
-    }
+    for (const m of text.matchAll(/<!-- ai-review:([0-9a-f]{16}) -->/g)) found.add(m[1]);
   }
   return found;
 }
 
-// Has this exact finding already been posted? A shared marker is a shared place, not a duplicate: a later run can find a
-// different defect on the same line, or a different sentence about the same untouched file.
-export function wasReported(found, marker, body) {
-  const prior = found.get(marker);
-  return Boolean(prior && prior.some((text) => similar(text, body)));
-}
 
-export function summarise({ posted, unplaced = [], dropped, uncovered: missing = [], turns, clamped = 0 }) {
+
+export function summarise({ posted, unplaced = [], dropped, turns, clamped = 0 }) {
   const lines = [`AI review: ${posted.length} inline comment${posted.length === 1 ? "" : "s"}.`];
   // A clamped comment is not on the line the model named. It is posted anyway, and the reader is told how many moved,
   // because a comment that silently drifts is worse than one that says it drifted.
@@ -248,18 +230,11 @@ export function summarise({ posted, unplaced = [], dropped, uncovered: missing =
       ...unplaced.slice(0, 15).map((u) => {
         const sev = u.severity ? `**${inline(u.severity, 40)}** ` : "";
         const where = u.path ? `\`${inline(u.path, 200)}\` ` : "";
-        const quote = u.quote ? `\`${inline(String(u.quote).split("\n")[0], 120)}\`` : "";
         // The marker lets the next run tell "already reported" from "new", so this paragraph is not repeated every push.
         const marker = u.marker ? ` <!-- ai-review:${u.marker} -->` : "";
-        return `- ${sev}${where}${quote}\n  ${sanitise(u.body || "").slice(0, 400)}${marker}`;
+        return `- ${sev}${where}\n  ${sanitise(u.body || "").slice(0, 400)}${marker}`;
       }),
-      unplaced.length > 15 ? `- …and ${unplaced.length - 15} more, in this run's notes` : "",
-    );
-  }
-  if (missing.length) {
-    lines.push(
-      `**Not reviewed:** the agent never opened ${missing.length} changed file${missing.length === 1 ? "" : "s"} — ` +
-        missing.map((p) => `\`${p}\``).join(", "),
+      unplaced.length > 15 ? `- …and ${unplaced.length - 15} more` : "",
     );
   }
   if (dropped.length) {
@@ -267,7 +242,7 @@ export function summarise({ posted, unplaced = [], dropped, uncovered: missing =
       "",
       `<details><summary>${dropped.length} finding${dropped.length === 1 ? "" : "s"} not posted</summary>`,
       "",
-      // The body, not just the quote: severity is the model's own rating and it is not stable — the same defect came
+      // The body, not a one-line label: severity is the model's own rating and it is not stable — the same defect came
       // back medium, medium and low across three runs of one diff. A low that is really a medium has to be readable
       // here, because the artifact is not where anyone looks.
       ...dropped.slice(0, 25).map((d) => {
@@ -281,13 +256,126 @@ export function summarise({ posted, unplaced = [], dropped, uncovered: missing =
         // is not a safe finding, and an uncapped list of them is a way to make the POST fail entirely.
         if (d.body) return `- ${head}\n  ${sanitise(d.body).slice(0, 400)}`;
         if (d.raw) return `- ${head}: \`${inline(d.raw, 200)}\``;
-        return `- ${head}${d.quote ? `: \`${inline(d.quote, 120)}\`` : ""}`;
+        return `- ${head}`;
       }),
-      dropped.length > 25 ? `- …and ${dropped.length - 25} more, in this run's notes` : "",
+      dropped.length > 25 ? `- …and ${dropped.length - 25} more` : "",
       "",
       "</details>",
     );
   }
   if (turns) lines.push("", `<sub>${turns} turns, advisory only — this never blocks a merge.</sub>`);
   return lines.join("\n");
+}
+
+// The anchor: one comment per pull request, edited by every review.
+//
+// A review body cannot be edited — GitHub has no PATCH for a review — so a *current* state can only live in an issue
+// comment. Without it every push leaves another "AI review: 0 inline comments" and the pull request turns into a wall of
+// the bot talking to itself. The anchor is that comment, and it is keyed by commit: a commit appears once, and a later
+// review of the same commit replaces its row rather than adding a second one.
+export const ANCHOR = "ai-review-anchor";
+
+// Below-floor findings are stored with the anchor, compactly, so the list survives the run that found them: they have no other
+// durable copy - the review body that would carry them is only posted when there is something inline to say.
+export function anchorBelow(body) {
+  const marked = String(body || "").match(new RegExp(`ai-review:${ANCHOR}:below:([A-Za-z0-9_-]+)`));
+  if (!marked) return [];
+  try {
+    const items = JSON.parse(Buffer.from(marked[1], "base64url").toString("utf8"));
+    return Array.isArray(items) ? items : [];
+  } catch {
+    return [];
+  }
+}
+
+export function anchorBody({ entries, cap = 10, total = entries.length, below = [] }) {
+  const recent = entries.slice(0, cap);
+  const lines = [
+    // The marker is how the next run finds this comment again, and it carries the count of reviews this table has ever held:
+    // the rows are capped for readability, so the rows alone cannot say how many there were. The login check is separate: the
+    // marker alone would let a pull request author point the bot at a comment of their own.
+    `<!-- ai-review:${ANCHOR} total=${total} -->`,
+    `**AI review** — ${total} review${total === 1 ? "" : "s"}, last at \`${recent[0]?.sha || "?"}\``,
+    "",
+    "| commit | result |",
+    "|---|---|",
+    ...recent.map((e) => `| \`${inline(e.sha, 40)}\` | ${inline(e.result, 60).replace(/\|/g, "\\|")} |`),
+  ];
+  // What was found and not posted. The anchor is edited in place, so this is the one channel that can say it without adding a
+  // comment per push - a review cannot be edited, and one review per commit saying "1 finding not posted" is the wall of bot
+  // comments the anchor exists to prevent. The list is cumulative and keyed by commit, because a finding reported for commit A
+  // has no other durable copy: dropping it when B is reviewed loses it silently.
+  if (below.length) {
+    // Stored whole (bounded), rendered in full only for the first few. The summary counts what is stored, never what the run
+    // found, so it cannot claim entries the anchor does not hold; past twenty commits with something below the floor, the oldest
+    // entries fall off the end and the summary says twenty, which is the truth about the list.
+    const stored = below.slice(0, 20);
+    const recentBelow = stored.slice(0, 6);
+    lines.push(
+      "",
+      `<details><summary>${stored.length} not posted</summary>`,
+      "",
+      ...recentBelow.map((d) => {
+        const sev = d.severity ? `**${inline(d.severity, 40)}** ` : "";
+        const where = d.path ? `\`${inline(d.path, 200)}\` ` : "";
+        const why = d.reason ? ` _(${inline(d.reason, 40)})_` : "";
+        return `- \`${inline(d.sha || "?", 7)}\` ${sev}${where}${inline(d.body || "", 300)}${why}`;
+      }),
+      stored.length > recentBelow.length ? `- …and ${stored.length - recentBelow.length} more` : "",
+      "",
+      "</details>",
+      `<!-- ai-review:${ANCHOR}:below:${Buffer.from(JSON.stringify(stored)).toString("base64url")} -->`,
+    );
+  }
+
+  const hidden = total - recent.length;
+  if (hidden > 0) {
+    lines.push("", `<sub>${hidden} earlier review${hidden === 1 ? "" : "s"} not shown.</sub>`);
+  }
+  lines.push("", "<sub>advisory only — this never blocks a merge</sub>");
+  return lines.join("\n");
+}
+
+// Read the table back out. The anchor is the state: the service keeps no second copy of the history.
+export function anchorEntries(body) {
+  // Unescaped on the way in: `anchorBody` escapes a pipe for the table, and reading the escaped form back as the value means the
+  // next write escapes the escape, so each review added a backslash to any result that contained one.
+  return [...String(body || "").matchAll(/^\| `([0-9a-f]{7,40})` \| (.+?) \|$/gm)].map((m) => ({
+    sha: m[1],
+    // Both escapes `inline()` adds to a table cell: a pipe for the table, and `@` so a result cannot mention anyone. Reading
+    // back only one of them re-escaped the other on every write.
+    result: m[2].replace(/\\\|/g, "|").replace(/\\@/g, "@"),
+  }));
+}
+
+// How many reviews this table has held, which is more than the rows it shows once the cap is reached.
+// The row that says what this commit's review found. `outsideAlreadyReported` counts findings the summary already carries from an
+// earlier run: they were found, and a re-run that suppresses the duplicate must not rewrite the row as "clean". `dropped` is
+// everything below a floor - severity or confidence - because the row is a count of findings that exist, not of one reason.
+export function anchorRow({ fresh = 0, skipped = 0, dropped = 0, outside = 0, outsideAlreadyReported = 0 }) {
+  // The row describes the commit's review, not this run: a comment that was already there and one posted now both mean the commit
+  // has one inline comment, so a re-run does not rewrite the row into "already posted" and the anchor stays as it was.
+  const inline = fresh + skipped;
+  const found = inline + dropped + outsideAlreadyReported;
+  const result = [
+    inline ? `${inline} inline comment${inline === 1 ? "" : "s"}` : null,
+    dropped ? `${dropped} not posted` : null,
+    outside + outsideAlreadyReported ? `${outside + outsideAlreadyReported} outside` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return { row: found || outside ? result : "clean" };
+}
+
+// Ours by name, and nothing if we cannot name ourselves: every identity check in this file fails closed, because a review body
+// carries the only copy of an outside-the-diff finding and a stranger's identical words must not suppress it.
+export const oursOnly = (reviews, me) => (me ? reviews.filter((r) => r.user?.login === me) : []);
+
+export function anchorTotal(body, rows = anchorEntries(body)) {
+  const text = String(body || "");
+  const marked = text.match(new RegExp(`ai-review:${ANCHOR} total=(\\d+)`));
+  // The count lives in the marker, but an anchor written before it existed still says its total in the header. Reading that as a
+  // fallback is what stops the number going backwards the first time a new deployment updates an old comment.
+  const header = text.match(/\*\*AI review\*\* — (\d+) review/);
+  return Math.max(marked ? Number(marked[1]) : 0, header ? Number(header[1]) : 0, rows.length);
 }

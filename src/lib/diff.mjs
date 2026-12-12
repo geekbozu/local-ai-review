@@ -6,7 +6,7 @@ const FILE_HEADER = /^diff --git a\/(.+) b\/(.+)$/;
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
 // Line endings are inconsistent by nature here: the checkout is Windows, the diff may be CRLF, mixed, or LF, and
-// the model quotes whatever it read. Every comparison in this file and in the poster goes through one of these,
+// the model reads whatever it likes. Every comparison in this file and in the poster goes through one of these,
 // so no code path depends on which ending turned up.
 export const stripCr = (s) => (s.endsWith("\r") ? s.slice(0, -1) : s);
 export const normalise = (s) => stripCr(String(s)).trimEnd();
@@ -15,7 +15,6 @@ export function parseDiff(text) {
   const files = new Map();
   let file = null;
   let newLine = 0;
-  let oldLine = 0;
   let hunkSeen = false;
 
   for (const line of text.split("\n")) {
@@ -29,14 +28,13 @@ export function parseDiff(text) {
     }
     if (!file) continue;
     // Everything before a hunk is metadata: `index`, `old mode`, `new file mode`, `rename from/to`, `similarity index`,
-    // `Binary files ... differ`. Any of it landing in `context` invents a line number, and a quote matching that text
+    // `Binary files ... differ`. Any of it landing in `context` invents a line number, and a text match on that line
     // would anchor a finding to line 1.
     if (!hunkSeen && !HUNK.test(raw)) continue;
     if (raw.startsWith("+++") || raw.startsWith("---") || raw.startsWith("index ")) continue;
 
     const hunk = HUNK.exec(raw);
     if (hunk) {
-      oldLine = Number(hunk[1]);
       newLine = Number(hunk[2]);
       hunkSeen = true;
       file.hunks += 1;
@@ -53,7 +51,6 @@ export function parseDiff(text) {
       continue;
     }
     if (raw.startsWith("-")) {
-      oldLine++;
       file.removed += 1;
       // The new-file position a removal sits at. A deletion-only hunk adds nothing, and a comment still belongs
       // beside the deletion.
@@ -66,7 +63,7 @@ export function parseDiff(text) {
   return files;
 }
 
-// The legacy path: findings written before the schema changed carry a quote, and it still resolves. New findings carry
+// A finding carries a line. Nothing here matches text any more: the model names the place, and a quote is not an anchor.
 // a line, which is what `resolveLine` handles.
 // Trailing whitespace and line endings are ignored on both sides, because neither survives a round trip through a model
 // reliably. Full match first, then leading-whitespace-insensitive — each only when it lands on exactly one line, because
@@ -123,38 +120,7 @@ export function resolveRange(files, path, from, to, options = {}) {
   return { start, end };
 }
 
-export function resolveQuote(files, path, quote) {
-  const file = files.get(normalise(path));
-  if (!file) return null;
-
-  const postable = new Set(file.added.map((l) => l.line));
-  for (const at of [...file.added.map((l) => l.line), ...(file.removedAt || [])]) {
-    for (let d = 0; d <= 3; d += 1) {
-      postable.add(at - d);
-      postable.add(at + d);
-    }
-  }
-  const candidates = [
-    ...file.added.map((l) => ({ ...l, side: "added" })),
-    ...file.context.filter((l) => postable.has(l.line)).map((l) => ({ ...l, side: "context" })),
-  ];
-
-  // A model quoting two lines is quoting the line it means plus the one under it. Only the first can carry the
-  // anchor, and the uniqueness rules below still refuse to guess. Dropping multi-line quotes instead lost the one
-  // medium finding on the planted-defect run — it was reported, correct, and thrown away at posting.
-  const wanted = normalise(String(quote).split("\n")[0]);
-  if (!wanted) return null;
-
-  const exact = candidates.filter((c) => normalise(c.text) === wanted);
-  if (exact.length === 1) return exact[0];
-  if (exact.length > 1) return null;
-
-  const loose = wanted.trimStart();
-  const trimmed = candidates.filter((c) => normalise(c.text).trimStart() === loose);
-  return trimmed.length === 1 ? trimmed[0] : null;
-}
-
-// Every file the diff touches. The coverage gate asks which of these the agent never opened, so a review that
+// Every file the diff touches. Reported for the run's own record; a review that
 // read one third of a change cannot present itself as a review of the change.
 export function touchedPaths(files) {
   return [...files.keys()];

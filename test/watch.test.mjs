@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { dirname } from "node:path";
 import { watch } from "../src/steps/agent-run.mjs";
 import { resolveExecutable } from "../src/steps/sandbox.mjs";
-import { startKeyProxy } from "../src/steps/proxy.mjs";
 
 // The line this produces is the only per-run record that survives a rerun — artifacts are replaced by the next
 // attempt — so it has to say which finding was found. It said `undefined undefined` twice: first because the
@@ -39,7 +38,7 @@ test("a failed report_finding is not counted", () => {
 });
 
 // The sandbox sets its own PATH, so a bare "pi" is found by the parent and not by the child. Resolved to an absolute
-// path, the same command works in both. Measured on a board as "bwrap: execvp pi: No such file or directory".
+// path, the same command works in both.
 test("an executable is resolved against the path it is given", () => {
   const looksAbsolute = resolveExecutable("pi", "/nowhere");
   assert.equal(looksAbsolute, "pi", "nothing on that path, so the name is returned unchanged");

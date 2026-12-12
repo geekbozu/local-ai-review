@@ -10,7 +10,7 @@
 //
 // Rows written before evidence was kept point at a tmpdir that is usually gone; those are reported as unscoreable rather
 // than silently dropped, because the count is the reason the evidence is kept now.
-import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { reviewOutcome } from "../src/lib/outcome.mjs";
 

@@ -47,7 +47,8 @@ if (!Number.isInteger(runs) || runs < 1) {
   console.error("--runs must be an integer of 1 or more");
   process.exit(2);
 }
-for (const key of ["AI_REVIEW_BASE_URL", "AI_REVIEW_API_KEY"]) {
+// The key is optional: a keyless endpoint is a documented deployment, and a sweep that refused one could not measure it.
+for (const key of ["AI_REVIEW_BASE_URL"]) {
   if (!process.env[key]) {
     console.error(`${key} must be set: the container needs an endpoint to talk to`);
     process.exit(2);
@@ -164,7 +165,7 @@ for (const combo of combos) {
         "-v", `${host(repo)}:/action:ro`,
         "-w", "/work",
         "-e", `AI_REVIEW_BASE_URL=${process.env.AI_REVIEW_BASE_URL}`,
-        "-e", `AI_REVIEW_API_KEY=${process.env.AI_REVIEW_API_KEY}`,
+        ...(process.env.AI_REVIEW_API_KEY ? ["-e", `AI_REVIEW_API_KEY=${process.env.AI_REVIEW_API_KEY}`] : []),
         "-e", `AI_REVIEW_BASE_REF=${base}`,
         // The loader is the deployment's, and this container is the deployment: `--loader tiiny` used to be written into the
         // fixture's config as a repository key, which the review no longer reads, so the sweep measured a backend it never made

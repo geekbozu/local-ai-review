@@ -89,6 +89,9 @@ export async function run(options = {}) {
   const model = env.AI_REVIEW_MODEL_RESOLVED || config.model || env.AI_REVIEW_MODEL;
   const baseUrl = normaliseBaseUrl(env.AI_REVIEW_BASE_URL);
   const apiKeyEnv = env.AI_REVIEW_API_KEY_ENV || "AI_REVIEW_API_KEY";
+  // Trimmed once, here: a whitespace-only key is a keyless endpoint, and "Bearer   " sent to a keyless server is a 401 that reads
+  // as "the model never answered" and burns the retry ladder.
+  const realKey = String(env[apiKeyEnv] ?? "").trim();
   if (!model) throw new Error("no model: set AI_REVIEW_MODEL or .ai-review.json's model");
   if (!baseUrl) throw new Error("no endpoint: set AI_REVIEW_BASE_URL");
   // No key is a keyless endpoint, which the docs allow: the proxy adds an Authorization header only when there is one. What the
@@ -141,7 +144,7 @@ export async function run(options = {}) {
   if (modelSocket) rmSync(modelSocket, { force: true });
   const proxy = await startKeyProxy({
     target: baseUrl,
-    realKey: env[apiKeyEnv],
+    realKey,
     ...(modelSocket ? { socketPath: modelSocket } : {}),
   });
 
@@ -161,7 +164,7 @@ export async function run(options = {}) {
   let loaderNote = "none";
   if (!options.dry) {
     // The service states its own hardware; a repository cannot name a loader the deployment does not run.
-    const backend = makeLoader({ kind: env.AI_REVIEW_LOADER, baseUrl, key: env[apiKeyEnv] });
+    const backend = makeLoader({ kind: env.AI_REVIEW_LOADER, baseUrl, key: realKey });
     loaderNote = backend.describe();
     const loadStarted = Date.now();
     try {
@@ -420,7 +423,8 @@ export async function run(options = {}) {
   const ending = reviewOutcome(decoded, findings);
   if (ending.outcome === "stalled") {
     throw new Error(
-      `the review stalled: ${ending.calls} tool call(s), no finding and no finish_review` +
+      `the review stalled: ${ending.calls} tool call(s), no finding and ` +
+        (ending.finish ? "a clean claim with nothing read" : "no finish_review") +
         (ending.truncated
           ? ` -- ${ending.truncated} turn(s) hit the output ceiling, so the model reasoned and returned nothing; ` +
             `raise maxTokens rather than changing the prompt`

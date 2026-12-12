@@ -18,9 +18,14 @@ const textOf = (message) =>
     .map((block) => block.text || "")
     .join("\n");
 
+// A codemode run wraps every inner call in one `codemode` start, and the inner calls emit their own events - so the wrapper is
+// the claim, not the work. A tool the model names as `tools.finish_review` (a codemode habit) is the same tool.
+const NOT_WORK = new Set(["report_finding", "list_findings", "finish_review", "codemode"]);
+const bare = (name) => String(name || "").replace(/^tools\./, "");
+
 export function reviewOutcome(events, findings = 0) {
   const calls = events.filter((event) => event.type === "tool_execution_start");
-  const finish = calls.find((event) => event.toolName === "finish_review");
+  const finish = calls.find((event) => bare(event.toolName) === "finish_review");
   const assistant = events.filter((event) => event.type === "message_end" && event.message?.role === "assistant");
   // A turn cut off at the output ceiling is a different failure from a turn that ended with nothing to say, and the fix
   // is different too: more maxTokens, not a prompt. Measured on gemma-4-26B-A4B-Turbo, two of three stalls were this,
@@ -39,8 +44,14 @@ export function reviewOutcome(events, findings = 0) {
   // What counts is a call that looked at the change. `finish_review` and the reporting tools are the claim, not the work, so a run
   // whose only call is finish_review(clean) read nothing and is a stall - counting every tool call made that guard unfirable,
   // because the claim was always one of the calls it counted.
-  const REPORTING = new Set(["report_finding", "list_findings", "finish_review"]);
-  const worked = calls.some((event) => !REPORTING.has(event.toolName));
+  // A call that errored read nothing: a `read` that failed, or a tool that does not exist, was an attempt and not work. The end
+  // event carries the verdict, matched by the id the start carried.
+  const errored = new Map(
+    events
+      .filter((event) => event.type === "tool_execution_end")
+      .map((event) => [event.toolCallId, Boolean(event.isError)]),
+  );
+  const worked = calls.some((event) => !NOT_WORK.has(bare(event.toolName)) && !errored.get(event.toolCallId));
   if (finish && finish.args?.clean === true) {
     return worked ? { outcome: "clean", findings, ...ended } : { outcome: "stalled", findings, ...ended };
   }

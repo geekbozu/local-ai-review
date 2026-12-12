@@ -6,7 +6,7 @@ const FILE_HEADER = /^diff --git a\/(.+) b\/(.+)$/;
 const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
 
 // Line endings are inconsistent by nature here: the checkout is Windows, the diff may be CRLF, mixed, or LF, and
-// the model quotes whatever it read. Every comparison in this file and in the poster goes through one of these,
+// the model reads whatever it likes. Every comparison in this file and in the poster goes through one of these,
 // so no code path depends on which ending turned up.
 export const stripCr = (s) => (s.endsWith("\r") ? s.slice(0, -1) : s);
 export const normalise = (s) => stripCr(String(s)).trimEnd();
@@ -29,7 +29,7 @@ export function parseDiff(text) {
     }
     if (!file) continue;
     // Everything before a hunk is metadata: `index`, `old mode`, `new file mode`, `rename from/to`, `similarity index`,
-    // `Binary files ... differ`. Any of it landing in `context` invents a line number, and a quote matching that text
+    // `Binary files ... differ`. Any of it landing in `context` invents a line number, and a text match on that line
     // would anchor a finding to line 1.
     if (!hunkSeen && !HUNK.test(raw)) continue;
     if (raw.startsWith("+++") || raw.startsWith("---") || raw.startsWith("index ")) continue;
@@ -66,7 +66,7 @@ export function parseDiff(text) {
   return files;
 }
 
-// The legacy path: findings written before the schema changed carry a quote, and it still resolves. New findings carry
+// A finding carries a line. Nothing here matches text any more: the model names the place, and a quote is not an anchor.
 // a line, which is what `resolveLine` handles.
 // Trailing whitespace and line endings are ignored on both sides, because neither survives a round trip through a model
 // reliably. Full match first, then leading-whitespace-insensitive — each only when it lands on exactly one line, because

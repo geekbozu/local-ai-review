@@ -144,7 +144,7 @@ export function buildReview({ findings, diff, floor = "low", ignore = [], confid
 
     const id = place(f, hit.start.line);
     if (seen.has(place(f, hit.start.line))) {
-      dropped.push({ reason: "duplicate within this review", path: f.path, quote: f.quote, severity: f.severity, body: f.body });
+      dropped.push({ reason: "duplicate within this review", path: f.path, line: f.line, severity: f.severity, body: f.body });
       continue;
     }
     seen.add(place(f, hit.start.line));
@@ -208,7 +208,6 @@ export function summarise({ posted, unplaced = [], dropped, turns, clamped = 0 }
       ...unplaced.slice(0, 15).map((u) => {
         const sev = u.severity ? `**${inline(u.severity, 40)}** ` : "";
         const where = u.path ? `\`${inline(u.path, 200)}\` ` : "";
-        const quote = u.quote ? `\`${inline(String(u.quote).split("\n")[0], 120)}\`` : "";
         // The marker lets the next run tell "already reported" from "new", so this paragraph is not repeated every push.
         const marker = u.marker ? ` <!-- ai-review:${u.marker} -->` : "";
         return `- ${sev}${where}${quote}\n  ${sanitise(u.body || "").slice(0, 400)}${marker}`;
